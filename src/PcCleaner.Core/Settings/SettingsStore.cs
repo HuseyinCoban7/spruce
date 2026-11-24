@@ -12,7 +12,13 @@ public sealed class SettingsStore
     public static string DefaultPath { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCCleaner", "settings.json");
 
-    /// <summary>Missing or corrupt file yields defaults; never throws.</summary>
+    /// <summary>
+    /// True once <see cref="Load"/> found unparseable JSON: the file was moved to <c>&lt;name&gt;.bad</c> and
+    /// defaults were returned, so the user's protection list is gone and they should be told.
+    /// </summary>
+    public bool LoadedFromCorruptFile { get; private set; }
+
+    /// <summary>Missing or corrupt file yields defaults; never throws. A corrupt file is kept as <c>&lt;name&gt;.bad</c>.</summary>
     public AppSettings Load()
     {
         try
@@ -21,7 +27,14 @@ public sealed class SettingsStore
             var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_filePath), Json);
             return s is null ? new AppSettings() : s with { UserProtectedPaths = s.UserProtectedPaths ?? new() };
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (JsonException)
+        {
+            LoadedFromCorruptFile = true;
+            try { File.Move(_filePath, _filePath + ".bad", overwrite: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* keep defaults; next Save overwrites */ }
+            return new AppSettings();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             return new AppSettings();
         }

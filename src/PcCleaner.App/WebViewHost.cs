@@ -5,6 +5,7 @@ using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using PcCleaner.Core.Bridge;
+using PcCleaner.Core.Hosting;
 
 namespace PcCleaner.App;
 
@@ -17,6 +18,7 @@ public sealed class WebViewHost
     private readonly string _userDataFolder;
     private readonly string _expectedOrigin;
     private readonly string _startUrl;
+    private readonly bool _usesDevServer;
     private WebView2? _webView;
     private volatile bool _closed;
 
@@ -25,22 +27,32 @@ public sealed class WebViewHost
         _router = router;
         _userDataFolder = userDataFolder;
 
-        var devUrl = Environment.GetEnvironmentVariable("PCCLEANER_UI_URL");
-        if (!string.IsNullOrWhiteSpace(devUrl) && Uri.TryCreate(devUrl, UriKind.Absolute, out var dev))
+        _startUrl = $"https://{VirtualHost}/index.html";
+        _expectedOrigin = $"https://{VirtualHost}";
+        _usesDevServer = false;
+#if DEBUG
+        // Dev-server override: Debug builds only, loopback http origins only; anything else is ignored.
+        if (DevUiUrl.TryParse(Environment.GetEnvironmentVariable("PCCLEANER_UI_URL"), out var dev))
         {
-            _startUrl = dev.AbsoluteUri;
+            _startUrl = dev!.AbsoluteUri;
             _expectedOrigin = dev.GetLeftPart(UriPartial.Authority);
+            _usesDevServer = true;
         }
-        else
-        {
-            _startUrl = $"https://{VirtualHost}/index.html";
-            _expectedOrigin = $"https://{VirtualHost}";
-        }
+#endif
     }
+
+    private static string WwwRoot => Path.Combine(AppContext.BaseDirectory, "wwwroot");
 
     public async Task InitializeAsync(WebView2 webView)
     {
         _webView = webView;
+        if (!_usesDevServer && !File.Exists(Path.Combine(WwwRoot, "index.html")))
+        {
+            MessageBox.Show("Arayüz dosyaları bulunamadı. Önce 'npm --prefix ui run build' çalıştırın.",
+                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+            Application.Current.Shutdown();
+            return;
+        }
         try
         {
             var env = await CoreWebView2Environment.CreateAsync(null, _userDataFolder);
@@ -63,11 +75,11 @@ public sealed class WebViewHost
 #else
         settings.AreDevToolsEnabled = false;
         settings.AreDefaultContextMenusEnabled = false;
+        settings.AreBrowserAcceleratorKeysEnabled = false;
 #endif
         settings.IsStatusBarEnabled = false;
 
-        core.SetVirtualHostNameToFolderMapping(VirtualHost,
-            Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.Deny);
+        core.SetVirtualHostNameToFolderMapping(VirtualHost, WwwRoot, CoreWebView2HostResourceAccessKind.Deny);
 
         core.NavigationStarting += OnNavigationStarting;
         core.NewWindowRequested += OnNewWindowRequested;

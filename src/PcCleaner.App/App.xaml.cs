@@ -52,14 +52,20 @@ public partial class App : Application
         Directory.CreateDirectory(dataDir);
 
         var env = new WindowsEnvironmentInfo();
-        var protection = new ProtectionService(env, new SettingsStore(Path.Combine(dataDir, "settings.json")));
+        var settingsStore = new SettingsStore(Path.Combine(dataDir, "settings.json"));
+        var protection = new ProtectionService(env, settingsStore);
+        if (settingsStore.LoadedFromCorruptFile)
+            MessageBox.Show("Ayar dosyası bozuktu; koruma listen sıfırlandı. Eski dosya settings.json.bad olarak saklandı.",
+                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Warning);
         var personal = new PersonalDataClassifier(env);
         var actions = new DiskActions(protection, personal, new ShellRecycleBin());
         var appHost = new AppHost();
         var router = new BridgeRouter(new DiskMapService(), actions, protection, personal,
             appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"));
 
-        var host = new WebViewHost(router, Path.Combine(dataDir, "WebView2"));
+        // Elevated and non-elevated instances never share a WebView2 profile: the old instance's
+        // browser processes may still hold the non-elevated folder right after an elevated relaunch.
+        var host = new WebViewHost(router, WebViewDataFolder.Get(dataDir, appHost.IsElevated));
         new MainWindow(host).Show();
     }
 }
