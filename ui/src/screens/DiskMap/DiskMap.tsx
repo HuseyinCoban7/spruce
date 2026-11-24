@@ -1,0 +1,239 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
+import { formatBytes, shortenPath } from '../../format'
+import { tr } from '../../strings/tr'
+import Breadcrumb from './Breadcrumb'
+import ConfirmDialog from './ConfirmDialog'
+import ItemList from './ItemList'
+import Treemap from './Treemap'
+import type { AppInfo, Crumb, DiskItem, Listing } from './types'
+
+const ROOT_PATH = 'C:\\'
+const ROOT_CRUMB: Crumb = { name: ROOT_PATH, path: ROOT_PATH }
+
+type Toast = { kind: 'info' | 'error'; text: string }
+type Phase = 'idle' | 'scanning' | 'done'
+interface Progress {
+  filesSeen: number
+  bytesSeen: number
+  currentPath: string
+}
+interface ScanDone {
+  totalBytes: number
+  elapsedMs: number
+}
+
+function errorText(e: unknown): string {
+  return (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
+}
+
+export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge }) {
+  const [info, setInfo] = useState<AppInfo | null>(null)
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [progress, setProgress] = useState<Progress | null>(null)
+  const [summary, setSummary] = useState<string | null>(null)
+  const [crumbs, setCrumbs] = useState<Crumb[]>([ROOT_CRUMB])
+  const [listing, setListing] = useState<Listing | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [toast, setToast] = useState<Toast | null>(null)
+  const [confirming, setConfirming] = useState<DiskItem | null>(null)
+  const latest = useRef(0)
+
+  const fail = useCallback((e: unknown) => setToast({ kind: 'error', text: errorText(e) }), [])
+
+  const load = useCallback(
+    async (path: string) => {
+      const ticket = ++latest.current
+      setLoading(true)
+      try {
+        const l = await bridge.call<Listing>('disk.children', { path })
+        if (ticket !== latest.current) return
+        setListing({ ...l, items: [...l.items].sort((a, b) => b.sizeBytes - a.sizeBytes) })
+      } catch (e) {
+        if (ticket === latest.current) fail(e)
+      } finally {
+        if (ticket === latest.current) setLoading(false)
+      }
+    },
+    [bridge, fail],
+  )
+
+  useEffect(() => {
+    bridge.call<AppInfo>('app.info').then(setInfo, fail)
+    const offs = [
+      bridge.onEvent('scan.progress', (d: Progress) => setProgress(d)),
+      bridge.onEvent('scan.done', (d: ScanDone) => {
+        setPhase('done')
+        setSummary(tr.scan.done(d.totalBytes, d.elapsedMs / 1000))
+        setCrumbs([ROOT_CRUMB])
+        void load(ROOT_PATH)
+      }),
+      bridge.onEvent('scan.failed', (d: { message: string }) => {
+        setPhase('idle')
+        setToast({ kind: 'error', text: tr.scan.failed(d.message) })
+      }),
+    ]
+    return () => offs.forEach((off) => off())
+  }, [bridge, fail, load])
+
+  const currentPath = crumbs[crumbs.length - 1].path
+
+  async function startScan() {
+    setToast(null)
+    setProgress(null)
+    setPhase('scanning')
+    try {
+      await bridge.call('scan.start')
+    } catch (e) {
+      setPhase('idle')
+      fail(e)
+    }
+  }
+
+  function openDir(item: DiskItem) {
+    setCrumbs((c) => [...c, { name: item.name, path: item.fullPath }])
+    void load(item.fullPath)
+  }
+
+  function navigate(index: number) {
+    const next = crumbs.slice(0, index + 1)
+    setCrumbs(next)
+    void load(next[next.length - 1].path)
+  }
+
+  async function openInExplorer(item: DiskItem) {
+    try {
+      const r = await bridge.call<{ opened: boolean }>('disk.openInExplorer', { path: item.fullPath })
+      if (!r.opened) setToast({ kind: 'error', text: tr.toast.explorerFailed })
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  async function addProtection(item: DiskItem) {
+    try {
+      await bridge.call('protection.add', { path: item.fullPath })
+      setToast({ kind: 'info', text: tr.toast.protectAdded(item.name) })
+      await load(currentPath)
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  async function recycle(item: DiskItem) {
+    setConfirming(null)
+    try {
+      const r = await bridge.call<{ outcome: string }>('disk.recycle', {
+        path: item.fullPath,
+        sizeBytes: item.sizeBytes,
+        personalConfirmed: item.isPersonal,
+      })
+      const msg = tr.outcome[r.outcome]
+      const text = msg ?? tr.error.internal
+      const ok = r.outcome === 'Recycled'
+      setToast({ kind: ok ? 'info' : 'error', text })
+      if (ok) await load(currentPath)
+    } catch (e) {
+      fail(e)
+    }
+  }
+
+  const scanning = phase === 'scanning'
+  const used = info ? info.totalBytes - info.freeBytes : 0
+
+  return (
+    <main className="screen">
+      <header className="top">
+        <div>
+          <h1>{tr.diskMap.heading}</h1>
+          <p className="usage">{info ? tr.diskMap.usage(info.volume, used, info.totalBytes) : tr.diskMap.infoLoading}</p>
+          {info && (
+            <div
+              className="bar"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={info.totalBytes}
+              aria-valuenow={used}
+              aria-label={tr.diskMap.usage(info.volume, used, info.totalBytes)}
+            >
+              <div style={{ width: `${Math.min(100, (used / Math.max(1, info.totalBytes)) * 100)}%` }} />
+            </div>
+          )}
+        </div>
+        <button type="button" className="primary" disabled={scanning} onClick={startScan}>
+          {scanning ? tr.scan.scanning : phase === 'done' ? tr.scan.rescan : tr.scan.start}
+        </button>
+      </header>
+
+      {info && !info.isElevated && (
+        <div className="banner">
+          <span>{tr.elevation.banner}</span>
+          <button type="button" onClick={() => bridge.call('app.restartElevated').catch(fail)}>
+            {tr.elevation.button}
+          </button>
+        </div>
+      )}
+
+      {toast && (
+        <div className={`toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'}>
+          <span>{toast.text}</span>
+          <button type="button" className="link" aria-label={tr.toast.dismiss} onClick={() => setToast(null)}>
+            ✕
+          </button>
+        </div>
+      )}
+
+      {scanning && (
+        <section className="progress" aria-live="polite">
+          {progress ? (
+            <>
+              <strong>{tr.scan.progress(progress.filesSeen, progress.bytesSeen)}</strong>
+              <span className="path" title={progress.currentPath}>
+                {shortenPath(progress.currentPath)}
+              </span>
+            </>
+          ) : (
+            <strong>{tr.scan.scanning}</strong>
+          )}
+        </section>
+      )}
+
+      {!scanning && !listing && <p className="hint">{tr.diskMap.emptyHint}</p>}
+
+      {listing && (
+        <>
+          <div className="location">
+            <Breadcrumb crumbs={crumbs} onNavigate={navigate} />
+            <span className="muted">{loading ? tr.diskMap.loading : summary ?? formatBytes(listing.sizeBytes)}</span>
+          </div>
+          <Treemap items={listing.items} onOpen={openDir} />
+          {listing.items.length === 0 ? (
+            <p className="hint">{tr.diskMap.emptyFolder}</p>
+          ) : (
+            <ItemList
+              items={listing.items}
+              parentBytes={listing.sizeBytes}
+              onOpen={openDir}
+              onExplorer={openInExplorer}
+              onProtect={addProtection}
+              onRecycle={setConfirming}
+            />
+          )}
+          {listing.smallFilesCount > 0 && (
+            <p className="muted">{tr.diskMap.smallFiles(listing.smallFilesCount, listing.smallFilesBytes)}</p>
+          )}
+        </>
+      )}
+
+      {confirming && (
+        <ConfirmDialog
+          name={confirming.name}
+          sizeBytes={confirming.sizeBytes}
+          personal={confirming.isPersonal}
+          onConfirm={() => void recycle(confirming)}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+    </main>
+  )
+}

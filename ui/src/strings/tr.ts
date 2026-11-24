@@ -1,0 +1,82 @@
+// Single home for every user-visible string in the UI.
+import { formatBytes } from '../format'
+
+export const tr = {
+  app: { title: 'PC Cleaner' },
+  diskMap: {
+    heading: 'Disk Haritası',
+    usage: (volume: string, usedBytes: number, totalBytes: number) =>
+      `${volume.replace(/\\$/, '')} ${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}`,
+    infoLoading: 'Disk bilgisi yükleniyor…',
+    emptyHint: 'Henüz tarama yok. Diskin haritasını görmek için taramayı başlat.',
+    emptyFolder: 'Bu klasör boş.',
+    loading: 'Yükleniyor…',
+    smallFiles: (count: number, bytes: number) => `Küçük dosyalar: ${count} dosya, ${formatBytes(bytes)}`,
+    listHeading: 'İçerik',
+    treemapLabel: 'Klasör boyut haritası',
+  },
+  scan: {
+    start: 'Taramayı başlat',
+    rescan: 'Yeniden tara',
+    scanning: 'Taranıyor…',
+    progress: (files: number, bytes: number) => `${files.toLocaleString('tr-TR')} dosya · ${formatBytes(bytes)}`,
+    done: (bytes: number, seconds: number) => `Tarama bitti: ${formatBytes(bytes)} · ${seconds.toFixed(1).replace('.', ',')} sn`,
+    failed: (message: string) => `Tarama başarısız: ${message}`,
+  },
+  elevation: {
+    banner: 'Hızlı tarama için yönetici olarak yeniden başlat',
+    button: 'Yönetici olarak yeniden başlat',
+  },
+  breadcrumb: { label: 'Konum' },
+  item: {
+    folder: 'Klasör',
+    file: 'Dosya',
+    files: (n: number) => `${n.toLocaleString('tr-TR')} dosya`,
+    personalTag: 'Kişisel',
+    lock: '🔒',
+    protectedContains: (reason: string) => `Korunan öğeler içeriyor: ${reason}`,
+  },
+  actions: {
+    explorer: "Explorer'da aç",
+    recycle: "Geri Dönüşüm Kutusu'na gönder",
+    protect: 'Koruma listesine ekle',
+    forItem: (action: string, name: string) => `${action}: ${name}`,
+  },
+  protection: {
+    System: 'Windows sistem dosyası',
+    DevTool: 'Geliştirici aracı',
+    EnvironmentVariable: 'Ortam değişkeni (PATH vb.)',
+    DevConfig: 'Geliştirici yapılandırması',
+    Wsl: 'WSL / Docker diski',
+    User: 'Koruma listende',
+    unknown: 'Korumalı',
+  } as Record<string, string>,
+  confirm: {
+    title: 'Geri Dönüşüm Kutusu’na gönderilsin mi?',
+    body: (name: string, bytes: number) => `${name} (${formatBytes(bytes)}) Geri Dönüşüm Kutusu'na gönderilecek.`,
+    personal: "Bu klasör kişisel verilerinizin bulunduğu bir konumda. Geri Dönüşüm Kutusu'na göndermek istediğinize emin misiniz?",
+    ok: 'Gönder',
+    cancel: 'Vazgeç',
+  },
+  outcome: {
+    Recycled: "Geri Dönüşüm Kutusu'na gönderildi.",
+    RefusedProtected: 'Bu öğe korunuyor, silinemez.',
+    NeedsPersonalConfirmation: 'Kişisel veri konumu için ek onay gerekiyor.',
+    TooLargeForRecycleBin: 'Bu öğe Geri Dönüşüm Kutusu için çok büyük. Bu ekranda kalıcı silme yapılmaz.',
+    Failed: 'Silinemedi: öğe kullanımda olabilir.',
+    NotFound: 'Öğe artık yerinde değil.',
+  } as Record<string, string>,
+  toast: {
+    protectAdded: (name: string) => `${name} koruma listesine eklendi.`,
+    explorerFailed: "Explorer'da açılamadı.",
+    dismiss: 'Kapat',
+  },
+  error: {
+    bad_request: 'Geçersiz istek.',
+    unknown_method: 'Bilinmeyen işlem.',
+    scan_busy: 'Tarama zaten sürüyor.',
+    no_scan: 'Önce bir tarama yapmalısın.',
+    not_found: 'Öğe bulunamadı.',
+    internal: 'Beklenmeyen bir hata oluştu.',
+  } as Record<string, string>,
+} as const
