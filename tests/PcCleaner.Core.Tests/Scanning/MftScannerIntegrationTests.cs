@@ -7,9 +7,10 @@ namespace PcCleaner.Core.Tests.Scanning;
 /// <summary>Reads the real C: volume. Elevated tests are skipped in a normal terminal.</summary>
 public class MftScannerIntegrationTests
 {
-    [ElevatedFact] public async Task Mft_MatchesFolderWalk_OnSystem32_Within1Percent()
+    // Not System32: it is mostly WinSxS hard links, which the MFT scanner counts once (elsewhere) by design.
+    [ElevatedFact] public async Task Mft_MatchesFolderWalk_OnProgramFiles_Within1Percent()
     {
-        var path = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var path = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var mft = await new MftScanner().ScanAsync(path, null, default);
         var walk = await new FolderWalkScanner().ScanAsync(path, null, default);
         Assert.Equal("MFT", mft.ScannerName);
@@ -32,14 +33,27 @@ public class MftScannerIntegrationTests
         t.Junction("link", "a");
         var walk = await new FolderWalkScanner().ScanAsync(t.Root, null, default);
 
-        // Raw volume reads can lag the cache by a few seconds; retry until NTFS has flushed the new records.
-        ScanResult mft = null!;
-        for (int attempt = 0; attempt < 10; attempt++)
+        // Raw volume reads can lag the cache by a few seconds: until NTFS flushes, the new directory may be
+        // missing (DirectoryNotFoundException) or incomplete. Retry a bounded number of times.
+        const int attempts = 10;
+        ScanResult? mft = null;
+        DirectoryNotFoundException? notFound = null;
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
-            mft = await new MftScanner().ScanAsync(t.Root, null, default);
-            if (mft.Root.FileCount == walk.Root.FileCount && mft.Root.SizeBytes == walk.Root.SizeBytes) break;
+            try
+            {
+                mft = await new MftScanner().ScanAsync(t.Root, null, default);
+                notFound = null;
+                if (mft.Root.FileCount == walk.Root.FileCount && mft.Root.SizeBytes == walk.Root.SizeBytes) break;
+            }
+            catch (DirectoryNotFoundException e)
+            {
+                notFound = e;
+            }
             await Task.Delay(1000);
         }
+        Assert.True(mft is not null && notFound is null,
+            $"Temp tree {t.Root} never appeared in the MFT after {attempts} attempts: {notFound?.Message}");
         Assert.Equal(walk.Root.SizeBytes, mft.Root.SizeBytes);
         Assert.Equal(walk.Root.FileCount, mft.Root.FileCount);
         Assert.Equal(walk.Root.Children.Select(c => c.Name).Order(), mft.Root.Children.Select(c => c.Name).Order());

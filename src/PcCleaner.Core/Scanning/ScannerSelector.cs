@@ -2,16 +2,23 @@ using PcCleaner.Core.Scanning.Mft;
 
 namespace PcCleaner.Core.Scanning;
 
-/// <summary>Picks the fast MFT scanner when it can work (elevated, local NTFS drive), else the folder walk.</summary>
+/// <summary>
+/// Picks the fast MFT scanner (wrapped so any MFT failure falls back to the folder walk) when the
+/// process is elevated and the root is under an NTFS-formatted C:\; otherwise the folder walk.
+/// </summary>
 public static class ScannerSelector
 {
+    public const string FallbackName = "FolderWalk (MFT unavailable)";
+    private const string MftVolume = @"C:\";
+
     public static IDiskScanner Select(bool isElevated, string rootPath) => Select(isElevated, rootPath, GetDriveFormat);
 
     internal static IDiskScanner Select(bool isElevated, string rootPath, Func<string, string?> driveFormat)
     {
         if (isElevated && TryGetDriveRoot(rootPath) is { } root &&
+            string.Equals(root, MftVolume, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(driveFormat(root), "NTFS", StringComparison.OrdinalIgnoreCase))
-            return new MftScanner();
+            return new FallbackScanner(new MftScanner(), new FolderWalkScanner(), FallbackName);
         return new FolderWalkScanner();
     }
 

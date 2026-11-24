@@ -26,7 +26,7 @@ internal static class MftRecordStream
 
         foreach (var run in runs)
         {
-            long runBytes = run.ClusterCount * cluster;
+            long runBytes = checked(run.ClusterCount * cluster); // corrupt runs → OverflowException, not a bogus read
             for (long done = 0; done < runBytes && logical < mftBytes; )
             {
                 ct.ThrowIfCancellationRequested();
