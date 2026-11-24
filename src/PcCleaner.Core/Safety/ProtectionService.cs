@@ -145,6 +145,47 @@ public sealed class ProtectionService
         return best is { } b ? new ProtectionInfo(b.Reason, b.Rule) : null;
     }
 
+    /// <summary>
+    /// First protection rule whose root lies strictly below <paramref name="directoryPath"/>: recycling the
+    /// directory would take that protected item with it. Null for non-directories or when nothing protected is inside.
+    /// </summary>
+    public ProtectionInfo? FindProtectedWithin(string directoryPath)
+    {
+        var dir = PathUtil.Normalize(directoryPath);
+        if (!Directory.Exists(dir)) return null;
+
+        (string Root, ProtectionReason Reason, string Rule)[] user;
+        lock (_gate) user = _userRules;
+        foreach (var r in _autoRules.Concat(user))
+            if (!r.Root.Equals(dir, StringComparison.OrdinalIgnoreCase) && PathUtil.IsSameOrUnder(r.Root, dir))
+                return new ProtectionInfo(r.Reason, r.Rule);
+
+        if (PathUtil.IsDriveRoot(dir))
+            return new ProtectionInfo(ProtectionReason.System, @"<drive>:" + DriveRootNames[0]);
+
+        // %LOCALAPPDATA%\Packages\*CanonicalGroupLimited* (pattern rule, resolved on disk)
+        if (_packagesDir is not null && PathUtil.IsSameOrUnder(_packagesDir, dir) && Directory.Exists(_packagesDir))
+        {
+            try
+            {
+                var hit = Directory.EnumerateDirectories(_packagesDir, "*CanonicalGroupLimited*").FirstOrDefault();
+                if (hit is not null) return new ProtectionInfo(ProtectionReason.Wsl, @"%LOCALAPPDATA%\Packages\*CanonicalGroupLimited*");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        // ext4.vhdx anywhere below
+        try
+        {
+            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+            if (Directory.EnumerateFiles(dir, "ext4.vhdx", opts).Any())
+                return new ProtectionInfo(ProtectionReason.Wsl, "ext4.vhdx");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+
+        return null;
+    }
+
     private void RebuildUserRules() =>
         _userRules = _userPaths.Select(p => (p, ProtectionReason.User, p)).ToArray();
 

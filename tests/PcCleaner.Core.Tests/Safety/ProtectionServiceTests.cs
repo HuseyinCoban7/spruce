@@ -144,4 +144,55 @@ public class ProtectionServiceTests : IDisposable
     [Fact]
     public void Check_RejectsRelativePath() =>
         Assert.Throws<ArgumentException>(() => Svc().Check(@"foo\bar"));
+
+    private ProtectionService SvcAt(string profile, string[]? dev = null) =>
+        new(new FakeEnvironmentInfo
+        {
+            UserProfile = profile, LocalAppData = profile + @"\AppData\Local", RoamingAppData = profile + @"\AppData\Roaming",
+            DevToolInstallDirs = dev ?? [],
+        }, new SettingsStore(TempFile()));
+
+    [Fact]
+    public void FindProtectedWithin_ParentOfProtectedRule_ReturnsRule()
+    {
+        using var t = new TempTree();
+        Directory.CreateDirectory(Path.Combine(t.Root, "u", ".gradle"));
+        var r = SvcAt(Path.Combine(t.Root, "u")).FindProtectedWithin(Path.Combine(t.Root, "u", ".gradle"));
+        Assert.Equal(ProtectionReason.DevConfig, r!.Reason);
+    }
+
+    [Fact]
+    public void FindProtectedWithin_SiblingPrefix_IsNull()
+    {
+        using var t = new TempTree();
+        Directory.CreateDirectory(Path.Combine(t.Root, "pf", "GitHub"));
+        var s = SvcAt(Path.Combine(t.Root, "u"), dev: [Path.Combine(t.Root, "pf", "GitHub Desktop")]);
+        Assert.Null(s.FindProtectedWithin(Path.Combine(t.Root, "pf", "GitHub")));
+    }
+
+    [Fact]
+    public void FindProtectedWithin_FindsNestedExt4Vhdx_AndIgnoresFilesAndEmptyDirs()
+    {
+        using var t = new TempTree();
+        var f = t.File(@"a\b\ext4.vhdx", 1);
+        Directory.CreateDirectory(Path.Combine(t.Root, "empty"));
+        var s = SvcAt(Path.Combine(t.Root, "u"));
+        Assert.Equal("ext4.vhdx", s.FindProtectedWithin(Path.Combine(t.Root, "a"))!.MatchedRule);
+        Assert.Null(s.FindProtectedWithin(Path.Combine(t.Root, "empty")));
+        Assert.Null(s.FindProtectedWithin(f));
+    }
+
+    [Fact]
+    public void FindProtectedWithin_DriveRoot_IsProtected() =>
+        Assert.NotNull(Svc().FindProtectedWithin(Path.GetPathRoot(Path.GetTempPath())!));
+
+    [Fact]
+    public void FindProtectedWithin_UserPathBelow_ReturnsUserRule()
+    {
+        using var t = new TempTree();
+        Directory.CreateDirectory(Path.Combine(t.Root, "w", "keep"));
+        var s = SvcAt(Path.Combine(t.Root, "u"));
+        s.AddUserPath(Path.Combine(t.Root, "w", "keep"));
+        Assert.Equal(ProtectionReason.User, s.FindProtectedWithin(Path.Combine(t.Root, "w"))!.Reason);
+    }
 }

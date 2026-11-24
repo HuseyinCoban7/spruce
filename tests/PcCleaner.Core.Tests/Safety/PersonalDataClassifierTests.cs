@@ -21,4 +21,17 @@ public class PersonalDataClassifierTests
         Assert.True(c.IsPersonal(@"c:\users\u\downloads\"));
         Assert.False(c.IsPersonal(@"C:\Users\u\DocumentsBackup\a"));
     }
+
+    [Fact]
+    public void ContainsPersonal_TrueForStrictAncestors_FalseForSelfSiblingAndDescendants()
+    {
+        var c = new PersonalDataClassifier(new FakeEnvironmentInfo { OneDriveDir = @"C:\Data\OneDrive" });
+        Assert.True(c.ContainsPersonal(@"C:\Data"));
+        Assert.True(c.ContainsPersonal(@"C:\Users\u"));
+        Assert.True(c.ContainsPersonal(@"C:\"));
+        Assert.False(c.ContainsPersonal(@"C:\Data\OneDrive"));
+        Assert.False(c.ContainsPersonal(@"C:\Data\OneDrive\x"));
+        Assert.False(c.ContainsPersonal(@"C:\Data\One"));
+        Assert.False(c.ContainsPersonal(@"C:\Users\u\AppData"));
+    }
 }

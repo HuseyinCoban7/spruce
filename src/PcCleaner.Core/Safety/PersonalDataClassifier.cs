@@ -15,4 +15,11 @@ public sealed class PersonalDataClassifier
     }
 
     public bool IsPersonal(string path) => _roots.Any(r => PathUtil.IsSameOrUnder(path, r));
+
+    /// <summary>True when a personal root lies strictly below <paramref name="directoryPath"/>.</summary>
+    public bool ContainsPersonal(string directoryPath)
+    {
+        var d = PathUtil.Normalize(directoryPath);
+        return _roots.Any(r => !r.Equals(d, StringComparison.OrdinalIgnoreCase) && PathUtil.IsSameOrUnder(r, d));
+    }
 }
