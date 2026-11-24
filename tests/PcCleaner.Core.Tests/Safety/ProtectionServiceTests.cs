@@ -129,7 +129,7 @@ public class ProtectionServiceTests : IDisposable
         var pk = @"C:\Users\u\AppData\Local\Packages\";
         Assert.Equal(ProtectionReason.Wsl, s.Check(pk + @"CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc\LocalState\x")!.Reason);
         Assert.Null(s.Check(pk + @"Microsoft.WindowsStore_8wekyb3d8bbwe\x"));
-        Assert.Null(s.Check(@"C:\Users\u\AppData\Local\Packages"));
+        Assert.Equal(ProtectionReason.System, s.Check(@"C:\Users\u\AppData\Local\Packages")!.Reason); // exact rule
         Assert.Equal(ProtectionReason.Wsl, s.Check(@"C:\Users\u\AppData\Local\Docker\wsl\data")!.Reason);
     }
 
@@ -306,5 +306,45 @@ public class ProtectionServiceTests : IDisposable
             KnownFolders = new Dictionary<KnownFolder, string> { [KnownFolder.Documents] = Path.Combine(profile, "Documents") },
         }, new SettingsStore(TempFile()));
         Assert.NotNull(s.FindProtectedWithin(t.Root));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Microsoft\Protect\S-1-5-21\key")]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Microsoft\Protect")]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Microsoft\Credentials\ABC")]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Microsoft\Crypto\RSA\x")]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Microsoft\SystemCertificates\My")]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Microsoft\Windows\Start Menu")]
+    [InlineData(@"C:\Users\u\AppData\Local\Microsoft\Windows\Explorer\thumbcache_256.db")]
+    [InlineData(@"C:\Users\u\AppData\Local\Microsoft\Credentials\x")]
+    [InlineData(@"C:\Users\u\AppData\Local\PCCleaner\settings.json")]
+    [InlineData(@"C:\Users\u\AppData\Local\PCCleaner")]
+    [InlineData(@"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")]
+    [InlineData(@"C:\Program Files (x86)\Microsoft\EdgeWebView\Application")]
+    [InlineData(@"C:\Program Files (x86)\Microsoft\EdgeUpdate\x")]
+    public void Check_PerUserWindowsData_AppDataAndEdge_AreProtectedSubtrees(string path) =>
+        Assert.Equal(ProtectionReason.System, Svc().Check(path)!.Reason);
+
+    [Theory]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Microsoft\Teams\cache")]
+    [InlineData(@"C:\Users\u\AppData\Local\Microsoft\Edge\User Data\Default\Cache")]
+    [InlineData(@"C:\Users\u\AppData\Local\PCCleanerOther")]
+    [InlineData(@"C:\Program Files (x86)\Microsoft\Other")]
+    public void Check_NeighboursOfPerUserWindowsData_AreNotProtected(string path) => Assert.Null(Svc().Check(path));
+
+    [Theory]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Microsoft")]
+    [InlineData(@"C:\Users\u\AppData\Local\Microsoft")]
+    [InlineData(@"C:\Program Files (x86)\Microsoft")]
+    public void FindRuleRootWithin_ParentsOfPerUserWindowsData_ReportContainedRule(string dir) =>
+        Assert.Equal(ProtectionReason.System, Svc().FindRuleRootWithin(dir)!.Reason);
+
+    [Fact]
+    public void Check_PackagesIsExact_ChildrenStayRecyclable()
+    {
+        var s = Svc();
+        Assert.Equal(ProtectionReason.System, s.Check(@"C:\Users\u\AppData\Local\Packages")!.Reason);
+        Assert.Null(s.Check(@"C:\Users\u\AppData\Local\Packages\Microsoft.WindowsStore_8wekyb3d8bbwe"));
+        Assert.Null(s.Check(@"C:\Users\u\AppData\Local\Packages\SomeApp_abc\LocalCache\x"));
     }
 }

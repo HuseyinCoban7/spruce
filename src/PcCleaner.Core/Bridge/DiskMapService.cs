@@ -29,6 +29,21 @@ public sealed class DiskMapService
         }
     }
 
+    /// <summary>
+    /// The scanned tree's own spelling and size of the directory or large file at the path, or null when the tree
+    /// has no such node. Scanners never list 8.3 aliases, alternate data streams or reparse points, so membership
+    /// here rules those out.
+    /// </summary>
+    public (string FullPath, long SizeBytes)? FindItem(string fullPath)
+    {
+        lock (_gate)
+        {
+            var hit = Locate(fullPath);
+            if (hit is null) return null;
+            return hit.Value.File is { } f ? (f.FullPath, f.SizeBytes) : (hit.Value.Dir!.FullPath, hit.Value.Dir!.SizeBytes);
+        }
+    }
+
     /// <summary>Sorted (size descending) snapshot of a directory's subfolders and large files, or null when not found.</summary>
     public ChildListing? ListChildren(string fullPath)
     {

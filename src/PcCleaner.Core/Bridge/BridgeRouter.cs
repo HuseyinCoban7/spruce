@@ -152,12 +152,18 @@ public sealed class BridgeRouter
 
     private object Recycle(JsonElement p)
     {
-        var path = Path(p);
-        var callerSize = OptionalLong(p, "sizeBytes"); // validated even when the tree size wins
+        var requested = Path(p);
+        _ = OptionalLong(p, "sizeBytes"); // validated for shape only: the tree size is authoritative
         var confirmed = OptionalBool(p, "personalConfirmed");
-        var size = _map.FindSize(path) ?? callerSize;
+        if (_map.Last is null) throw new BridgeException("no_scan", "No scan result yet");
+        bool underRoot;
+        try { underRoot = PathUtil.IsSameOrUnder(requested, _scanRoot); }
+        catch (ArgumentException) { underRoot = false; }
+        if (!underRoot) throw new BridgeException("bad_request", "'path' is outside the scanned volume");
+        // Only items the scanner listed may be recycled; act on the tree's own spelling of the path.
+        var (path, size) = _map.FindItem(requested) ?? throw new BridgeException("not_found", "Item not in scan result");
         var r = _actions.SendToRecycleBin(path, size, confirmed);
-        if (r.Outcome == DeleteOutcome.Recycled) _map.RemoveAndPropagate(path, size);
+        if (r.Outcome is DeleteOutcome.Recycled or DeleteOutcome.NotFound) _map.RemoveAndPropagate(path, size); // NotFound: prune stale node
         return new { outcome = r.Outcome, detail = r.Detail };
     }
 

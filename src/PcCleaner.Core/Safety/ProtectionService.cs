@@ -255,6 +255,19 @@ public sealed class ProtectionService
             Tree(Sub(pf, "Common Files"), label + @"\Common Files");
             Tree(Sub(pf, "Windows Defender"), label + @"\Windows Defender");
         }
+
+        // Per-user Windows data: DPAPI keys, credentials, certificates, shell state.
+        foreach (var rel in new[] { "Protect", "Credentials", "Crypto", "SystemCertificates", "Windows" })
+            Tree(Sub(env.RoamingAppData, @"Microsoft\" + rel), @"%APPDATA%\Microsoft\" + rel);
+        Tree(Sub(env.LocalAppData, @"Microsoft\Windows"), @"%LOCALAPPDATA%\Microsoft\Windows");
+        Tree(Sub(env.LocalAppData, @"Microsoft\Credentials"), @"%LOCALAPPDATA%\Microsoft\Credentials");
+        // This app's own data (settings, WebView2 profiles).
+        Tree(Sub(env.LocalAppData, "PCCleaner"), @"%LOCALAPPDATA%\PCCleaner");
+        // Edge / WebView2 runtime (this app's UI depends on it) and its updater.
+        foreach (var rel in new[] { "Edge", "EdgeWebView", "EdgeUpdate" })
+            Tree(Sub(env.ProgramFilesX86, @"Microsoft\" + rel), @"%ProgramFiles(x86)%\Microsoft\" + rel);
+        // The Store-app container root itself; individual app packages stay recyclable.
+        Exact(Sub(env.LocalAppData, "Packages"), @"%LOCALAPPDATA%\Packages");
     }
 
     private void RebuildUserRules() =>
