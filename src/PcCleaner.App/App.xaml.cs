@@ -55,8 +55,9 @@ public partial class App : Application
         var protection = new ProtectionService(env, new SettingsStore(Path.Combine(dataDir, "settings.json")));
         var personal = new PersonalDataClassifier(env);
         var actions = new DiskActions(protection, personal, new ShellRecycleBin());
+        var appHost = new AppHost();
         var router = new BridgeRouter(new DiskMapService(), actions, protection, personal,
-            new AppHost(), () => new FolderWalkScanner());
+            appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"));
 
         var host = new WebViewHost(router, Path.Combine(dataDir, "WebView2"));
         new MainWindow(host).Show();
