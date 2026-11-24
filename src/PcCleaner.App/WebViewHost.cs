@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
 using Microsoft.Web.WebView2.Core;
@@ -68,11 +69,8 @@ public sealed class WebViewHost
         core.SetVirtualHostNameToFolderMapping(VirtualHost,
             Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.Deny);
 
-        core.NavigationStarting += (_, e) =>
-        {
-            if (!BridgeOriginPolicy.IsAllowed(e.Uri, _expectedOrigin)) e.Cancel = true;
-        };
-        core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.NavigationStarting += OnNavigationStarting;
+        core.NewWindowRequested += OnNewWindowRequested;
         core.WebMessageReceived += OnWebMessageReceived;
         _router.EventEmitted += OnRouterEvent;
 
@@ -83,23 +81,72 @@ public sealed class WebViewHost
     {
         _closed = true;
         _router.EventEmitted -= OnRouterEvent;
+        if (_webView?.CoreWebView2 is { } core)
+        {
+            core.WebMessageReceived -= OnWebMessageReceived;
+            core.NavigationStarting -= OnNavigationStarting;
+            core.NewWindowRequested -= OnNewWindowRequested;
+        }
     }
+
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!BridgeOriginPolicy.IsAllowed(e.Uri, _expectedOrigin)) e.Cancel = true;
+    }
+
+    private static void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+        => e.Handled = true;
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
-        if (!BridgeOriginPolicy.IsAllowed(e.Source, _expectedOrigin)) return;
-        string request;
-        try { request = e.TryGetWebMessageAsString(); }
-        catch (ArgumentException) { return; }
+        if (_closed) return;
+        string? request = null;
+        try
+        {
+            if (!BridgeOriginPolicy.IsAllowed(e.Source, _expectedOrigin)) return;
+            request = e.TryGetWebMessageAsString();
+            var response = await _router.HandleAsync(request); // resumes on the UI thread
+            Post(response);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Bridge message failed: {ex}");
+            TryPostInternalError(request, ex.Message);
+        }
+    }
 
-        var response = await _router.HandleAsync(request); // resumes on the UI thread
-        Post(response);
+    private void TryPostInternalError(string? request, string message)
+    {
+        try
+        {
+            if (request is null) return;
+            using var doc = JsonDocument.Parse(request);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("id", out var id)) return;
+            Post(JsonSerializer.Serialize(new
+            {
+                id,
+                error = new { code = "internal", message },
+            }));
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Posting error response failed: {ex}");
+        }
     }
 
     private void OnRouterEvent(string json)
     {
         if (_closed) return;
-        Application.Current?.Dispatcher.InvokeAsync(() => Post(json));
+        Application.Current?.Dispatcher.InvokeAsync(() =>
+        {
+            try { Post(json); }
+            catch (Exception ex) when (!_closed)
+            {
+                System.Diagnostics.Debug.WriteLine($"Posting event failed: {ex}");
+            }
+            catch { /* window closed meanwhile */ }
+        });
     }
 
     private void Post(string json)

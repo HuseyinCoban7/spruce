@@ -16,8 +16,32 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        DispatcherUnhandledException += (_, args) =>
+        {
+            System.Diagnostics.Debug.WriteLine($"Unhandled: {args.Exception}");
+            MessageBox.Show($"Beklenmeyen bir hata oluştu: {args.Exception.Message}", "PC Cleaner",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            args.Handled = true;
+        };
+
+        try
+        {
+            Compose(e.Args);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Startup failed: {ex}");
+            MessageBox.Show($"Uygulama başlatılamadı: {ex.Message}", "PC Cleaner",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
+        }
+    }
+
+    private void Compose(string[] args)
+    {
+
         // After an elevated relaunch, let the old instance release its WebView2 profile first.
-        if (StartupArgs.TryGetWaitPid(e.Args, out var pid))
+        if (StartupArgs.TryGetWaitPid(args, out var pid))
         {
             try { Process.GetProcessById(pid).WaitForExit(10_000); }
             catch (ArgumentException) { /* already gone */ }
