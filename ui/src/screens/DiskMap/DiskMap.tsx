@@ -12,6 +12,10 @@ const ROOT_PATH = 'C:\\'
 const ROOT_CRUMB: Crumb = { name: ROOT_PATH, path: ROOT_PATH }
 
 type Toast = { kind: 'info' | 'error'; text: string }
+interface View {
+  crumbs: Crumb[]
+  listing: Listing
+}
 type Phase = 'idle' | 'scanning' | 'done'
 interface Progress {
   filesSeen: number
@@ -32,8 +36,9 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
   const [phase, setPhase] = useState<Phase>('idle')
   const [progress, setProgress] = useState<Progress | null>(null)
   const [summary, setSummary] = useState<string | null>(null)
-  const [crumbs, setCrumbs] = useState<Crumb[]>([ROOT_CRUMB])
-  const [listing, setListing] = useState<Listing | null>(null)
+  // Crumbs and listing are committed together, only after a successful load.
+  const [view, setView] = useState<View | null>(null)
+  const viewRef = useRef<View | null>(null)
   const [loading, setLoading] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
   const [confirming, setConfirming] = useState<DiskItem | null>(null)
@@ -42,13 +47,15 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
   const fail = useCallback((e: unknown) => setToast({ kind: 'error', text: errorText(e) }), [])
 
   const load = useCallback(
-    async (path: string) => {
+    async (crumbs: Crumb[]) => {
       const ticket = ++latest.current
       setLoading(true)
       try {
-        const l = await bridge.call<Listing>('disk.children', { path })
+        const l = await bridge.call<Listing>('disk.children', { path: crumbs[crumbs.length - 1].path })
         if (ticket !== latest.current) return
-        setListing({ ...l, items: [...l.items].sort((a, b) => b.sizeBytes - a.sizeBytes) })
+        const next = { crumbs, listing: { ...l, items: [...l.items].sort((a, b) => b.sizeBytes - a.sizeBytes) } }
+        viewRef.current = next
+        setView(next)
       } catch (e) {
         if (ticket === latest.current) fail(e)
       } finally {
@@ -65,8 +72,7 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
       bridge.onEvent('scan.done', (d: ScanDone) => {
         setPhase('done')
         setSummary(tr.scan.done(d.totalBytes, d.elapsedMs / 1000))
-        setCrumbs([ROOT_CRUMB])
-        void load(ROOT_PATH)
+        void load([ROOT_CRUMB])
       }),
       bridge.onEvent('scan.failed', (d: { message: string }) => {
         setPhase('idle')
@@ -76,7 +82,10 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
     return () => offs.forEach((off) => off())
   }, [bridge, fail, load])
 
-  const currentPath = crumbs[crumbs.length - 1].path
+  // Post-action reloads read the folder the user is in *now*, not at click time.
+  const reload = () => (viewRef.current ? load(viewRef.current.crumbs) : Promise.resolve())
+  const crumbs = view?.crumbs ?? [ROOT_CRUMB]
+  const listing = view?.listing ?? null
 
   async function startScan() {
     setToast(null)
@@ -91,14 +100,11 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
   }
 
   function openDir(item: DiskItem) {
-    setCrumbs((c) => [...c, { name: item.name, path: item.fullPath }])
-    void load(item.fullPath)
+    void load([...crumbs, { name: item.name, path: item.fullPath }])
   }
 
   function navigate(index: number) {
-    const next = crumbs.slice(0, index + 1)
-    setCrumbs(next)
-    void load(next[next.length - 1].path)
+    void load(crumbs.slice(0, index + 1))
   }
 
   async function openInExplorer(item: DiskItem) {
@@ -114,7 +120,7 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
     try {
       await bridge.call('protection.add', { path: item.fullPath })
       setToast({ kind: 'info', text: tr.toast.protectAdded(item.name) })
-      await load(currentPath)
+      await reload()
     } catch (e) {
       fail(e)
     }
@@ -132,7 +138,7 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
       const text = msg ?? tr.error.internal
       const ok = r.outcome === 'Recycled'
       setToast({ kind: ok ? 'info' : 'error', text })
-      if (ok) await load(currentPath)
+      if (ok) await reload()
     } catch (e) {
       fail(e)
     }

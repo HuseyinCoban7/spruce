@@ -178,3 +178,32 @@ test('add to protection list calls protection.add and reloads', async () => {
   await waitFor(() => expect(calls).toContainEqual(['protection.add', { path: 'C:\\big.iso' }]))
   await waitFor(() => expect(calls.filter(([m]) => m === 'disk.children').length).toBe(2))
 })
+
+test('failed disk.children on openDir leaves crumbs and list on the previous folder', async () => {
+  const user = userEvent.setup()
+  await renderLoaded()
+  responses['disk.children'] = () => new BridgeError('not_found', 'gone')
+  await user.click(screen.getByRole('button', { name: 'Users' }))
+  expect(await screen.findByText(tr.error.not_found)).toBeInTheDocument()
+  const nav = screen.getByRole('navigation', { name: tr.breadcrumb.label })
+  expect(within(nav).queryByText('Users')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Windows' })).toBeInTheDocument()
+})
+
+test('navigating while a recycle is pending: the late reload shows the folder the user is in', async () => {
+  const user = userEvent.setup()
+  await renderLoaded()
+  let finish!: (v: unknown) => void
+  const gate = new Promise((res) => (finish = res))
+  responses['disk.recycle'] = () => gate
+  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
+  await user.click(screen.getByRole('button', { name: 'Users' }))
+  expect(await screen.findByRole('button', { name: 'docs' })).toBeInTheDocument()
+  await act(async () => finish({ outcome: 'Recycled', detail: null }))
+  await screen.findByText(tr.outcome.Recycled)
+  expect(screen.getByRole('button', { name: 'docs' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Windows' })).toBeNull()
+  const nav = screen.getByRole('navigation', { name: tr.breadcrumb.label })
+  expect(within(nav).getByText('Users')).toHaveAttribute('aria-current', 'page')
+})
