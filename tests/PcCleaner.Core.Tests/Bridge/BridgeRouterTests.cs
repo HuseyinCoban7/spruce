@@ -181,6 +181,61 @@ public class BridgeRouterTests : IDisposable
         Assert.Equal("bad_request", ErrCode(await R().HandleAsync(Req("disk.openInExplorer", new { path = "rel" }))));
     }
 
+    [Theory]
+    [InlineData(@"C:\Windows")]
+    [InlineData(@"C:\Users\u\Documents\..\..\..\Windows")]
+    public async Task Recycle_ProtectedPath_IsRefused_BinUntouched_TreeUnchanged(string path)
+    {
+        var (r, bin) = Scanned();
+        var before = Result(await r.HandleAsync(Req("disk.children", new { path = @"C:\" }))).GetProperty("sizeBytes").GetInt64();
+        var res = Result(await r.HandleAsync(Req("disk.recycle", new { path, sizeBytes = 500, personalConfirmed = true })));
+        Assert.Equal("RefusedProtected", res.GetProperty("outcome").GetString());
+        Assert.Empty(bin.Sent);
+        var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\" }));
+        Assert.Equal(before, Result(j).GetProperty("sizeBytes").GetInt64());
+        Assert.Contains("Windows", Names(j));
+    }
+
+    [Fact]
+    public async Task Recycle_PathNotInTree_DoesNotChangeTree()
+    {
+        var (r, _) = Scanned();
+        await r.HandleAsync(Req("disk.recycle", new { path = @"C:\ghost.bin", sizeBytes = 999 }));
+        var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\" }));
+        Assert.Equal(1600, Result(j).GetProperty("sizeBytes").GetInt64());
+    }
+
+    [Fact] public async Task Recycle_PersonalConfirmedAsString_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso", personalConfirmed = "true" }))));
+    [Fact] public async Task Recycle_PersonalConfirmedNull_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync("{\"id\":\"1\",\"method\":\"disk.recycle\",\"params\":{\"path\":\"C:\\\\big.iso\",\"personalConfirmed\":null}}")));
+    [Fact] public async Task Recycle_NegativeSize_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso", sizeBytes = -1 }))));
+    [Fact] public async Task Recycle_FloatSize_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync("{\"id\":\"1\",\"method\":\"disk.recycle\",\"params\":{\"path\":\"C:\\\\big.iso\",\"sizeBytes\":1.5}}")));
+    [Fact] public async Task Recycle_StringSize_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso", sizeBytes = "x" }))));
+    [Fact] public async Task NonObjectParams_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await R().HandleAsync("{\"id\":\"1\",\"method\":\"protection.list\",\"params\":[1]}")));
+    [Fact] public async Task NonObjectRoot_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await R().HandleAsync("[1,2]")));
+    [Fact] public async Task NonStringMethod_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await R().HandleAsync("{\"id\":\"1\",\"method\":5}")));
+
+    [Fact]
+    public async Task HandlerThrowing_ReturnsInternal()
+    {
+        var r = Make(host: new FakeAppHost { ThrowOnVolume = true }).Router;
+        var j = await r.HandleAsync(Req("app.info", null));
+        Assert.Equal("internal", ErrCode(j));
+        Assert.Equal("volume boom", JsonDocument.Parse(j).RootElement.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Theory]
+    [InlineData("disk.recycle")]
+    [InlineData("protection.add")]
+    [InlineData("disk.openInExplorer")]
+    [InlineData("disk.children")]
+    public async Task NonLocalPaths_AreBadRequest(string method)
+    {
+        var (r, bin) = Scanned();
+        foreach (var path in new[] { @"\\host\share\x", @"\\?\C:\Windows", @"\\.\C:\x", @"\\?\UNC\host\share" })
+            Assert.Equal("bad_request", ErrCode(await r.HandleAsync(Req(method, new { path, sizeBytes = 1, personalConfirmed = true }))));
+        Assert.Empty(bin.Sent);
+    }
+
     [Fact]
     public async Task ScanStart_WhileRunning_ReturnsBusy()
     {

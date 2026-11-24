@@ -233,5 +233,5 @@ public class ProtectionServiceTests : IDisposable
         var s = Svc(); s.AddUserPath(@"C:\Games\Saves");
         Assert.Equal(ProtectionReason.User, s.FindRuleRootWithin(@"C:\Games")!.Reason);
     }
-    [Fact] public void FindRuleRootWithin_DoesNoDiskAccess_ForNonexistentDirectory() => Assert.NotNull(Svc().FindRuleRootWithin(@"C:\Windows\.."));
+    [Fact] public void FindRuleRootWithin_NormalizesDotDotSegments_BeforeMatching() => Assert.NotNull(Svc().FindRuleRootWithin(@"C:\Windows\.."));
 }

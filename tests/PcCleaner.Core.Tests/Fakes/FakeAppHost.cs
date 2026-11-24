@@ -8,5 +8,7 @@ public sealed class FakeAppHost : IAppHost
     public bool RestartResult { get; init; } = true;
     public int RestartCalls { get; private set; }
     public bool RestartElevated() { RestartCalls++; return RestartResult; }
-    public (long Free, long Total) GetVolumeSpace(string root) => (1_000, 5_000);
+    public bool ThrowOnVolume { get; init; }
+    public (long Free, long Total) GetVolumeSpace(string root) =>
+        ThrowOnVolume ? throw new InvalidOperationException("volume boom") : (1_000, 5_000);
 }

@@ -11,6 +11,8 @@ public sealed class BridgeRouter
 {
     private const long ProgressIntervalMs = 250; // at most 4 progress events per second
 
+    private static readonly System.Text.RegularExpressions.Regex LocalDrivePath = new(@"^[A-Za-z]:\\", System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private readonly DiskMapService _map;
     private readonly DiskActions _actions;
     private readonly ProtectionService _protection;
@@ -46,7 +48,12 @@ public sealed class BridgeRouter
                 if (root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String) id = idEl.GetString();
                 if (!root.TryGetProperty("method", out var m) || m.ValueKind != JsonValueKind.String)
                     return Error(id, "bad_request", "Missing method");
-                var p = root.TryGetProperty("params", out var pe) && pe.ValueKind == JsonValueKind.Object ? pe : default;
+                var p = default(JsonElement);
+                if (root.TryGetProperty("params", out var pe) && pe.ValueKind != JsonValueKind.Null)
+                {
+                    if (pe.ValueKind != JsonValueKind.Object) return Error(id, "bad_request", "'params' must be an object");
+                    p = pe;
+                }
                 var result = await DispatchAsync(m.GetString()!, p);
                 return JsonSerializer.Serialize(new { id, result }, BridgeJson.Options);
             }
@@ -146,8 +153,10 @@ public sealed class BridgeRouter
     private object Recycle(JsonElement p)
     {
         var path = Path(p);
-        var size = _map.FindSize(path) ?? OptionalLong(p, "sizeBytes");
-        var r = _actions.SendToRecycleBin(path, size, OptionalBool(p, "personalConfirmed"));
+        var callerSize = OptionalLong(p, "sizeBytes"); // validated even when the tree size wins
+        var confirmed = OptionalBool(p, "personalConfirmed");
+        var size = _map.FindSize(path) ?? callerSize;
+        var r = _actions.SendToRecycleBin(path, size, confirmed);
         if (r.Outcome == DeleteOutcome.Recycled) _map.RemoveAndPropagate(path, size);
         return new { outcome = r.Outcome, detail = r.Detail };
     }
@@ -159,15 +168,31 @@ public sealed class BridgeRouter
         if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("path", out var v) || v.ValueKind != JsonValueKind.String)
             throw new BridgeException("bad_request", "Missing 'path'");
         var s = v.GetString()!;
-        if (!System.IO.Path.IsPathFullyQualified(s)) throw new BridgeException("bad_request", "'path' must be an absolute path");
+        // Local drive-letter paths only: no UNC (\host\share), \?\ or \.\ forms from web content.
+        if (!System.IO.Path.IsPathFullyQualified(s) || !LocalDrivePath.IsMatch(s))
+            throw new BridgeException("bad_request", "'path' must be an absolute local drive path");
         return s;
     }
 
-    private static long OptionalLong(JsonElement p, string name) =>
-        p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
+    // Missing key -> default; present with the wrong JSON kind -> bad_request.
+    private static long OptionalLong(JsonElement p, string name)
+    {
+        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty(name, out var v)) return 0;
+        if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt64(out var n) || n < 0)
+            throw new BridgeException("bad_request", $"'{name}' must be a non-negative integer");
+        return n;
+    }
 
-    private static bool OptionalBool(JsonElement p, string name) =>
-        p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+    private static bool OptionalBool(JsonElement p, string name)
+    {
+        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty(name, out var v)) return false;
+        return v.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new BridgeException("bad_request", $"'{name}' must be a boolean"),
+        };
+    }
 
     private static string Error(string? id, string code, string message) =>
         JsonSerializer.Serialize(new { id, error = new { code, message } }, BridgeJson.Options);
