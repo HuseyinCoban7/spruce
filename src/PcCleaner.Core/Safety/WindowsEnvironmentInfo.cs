@@ -17,6 +17,16 @@ public sealed class WindowsEnvironmentInfo : IEnvironmentInfo
         LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         RoamingAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
         WindowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var sd = Environment.GetEnvironmentVariable("SystemDrive");
+        SystemDrive = !string.IsNullOrWhiteSpace(sd) && sd.Length >= 2 && sd[1] == ':'
+            ? sd[..2] + "\\"
+            : Path.GetPathRoot(WindowsDir) ?? @"C:\";
+        ProgramData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        ProgramFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        ProgramFilesX86 = string.IsNullOrWhiteSpace(pf86) ? null : pf86;
+        var pub = Environment.GetEnvironmentVariable("PUBLIC");
+        PublicDir = string.IsNullOrWhiteSpace(pub) ? Path.Combine(SystemDrive, "Users", "Public") : pub;
         EnvironmentVariables = ReadEnvironmentVariables();
         EnvironmentVariables.TryGetValue("OneDrive", out var od);
         OneDriveDir = string.IsNullOrWhiteSpace(od) ? Environment.GetEnvironmentVariable("OneDrive") : od;
@@ -30,6 +40,11 @@ public sealed class WindowsEnvironmentInfo : IEnvironmentInfo
     public string RoamingAppData { get; }
     public string WindowsDir { get; }
     public string? OneDriveDir { get; }
+    public string SystemDrive { get; }
+    public string ProgramData { get; }
+    public string ProgramFiles { get; }
+    public string? ProgramFilesX86 { get; }
+    public string PublicDir { get; }
     public IReadOnlyDictionary<string, string> EnvironmentVariables { get; }
     public IReadOnlyDictionary<KnownFolder, string> KnownFolders { get; }
     public IReadOnlyList<string> DevToolInstallDirs { get; }

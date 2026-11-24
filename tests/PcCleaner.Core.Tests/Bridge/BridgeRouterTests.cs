@@ -14,11 +14,11 @@ public class BridgeRouterTests : IDisposable
     public void Dispose() { foreach (var f in _files) File.Delete(f); }
 
     private (BridgeRouter Router, DiskMapService Map, FakeRecycleBin Bin, FakeAppHost Host, ProtectionService Prot) Make(
-        Func<IDiskScanner>? scanner = null, string? sendFails = null, FakeAppHost? host = null)
+        Func<IDiskScanner>? scanner = null, string? sendFails = null, FakeAppHost? host = null, FakeEnvironmentInfo? environment = null)
     {
         var settings = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
         _files.Add(settings);
-        var env = new FakeEnvironmentInfo();
+        var env = environment ?? new FakeEnvironmentInfo();
         var prot = new ProtectionService(env, new SettingsStore(settings));
         var pers = new PersonalDataClassifier(env);
         var bin = new FakeRecycleBin { FailWith = sendFails };
@@ -64,8 +64,8 @@ public class BridgeRouterTests : IDisposable
         var r = Scanned().Router;
         var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\Users" }));
         var u = Item(j, "u");
-        Assert.Equal("DevTool", u.GetProperty("protection").GetProperty("reason").GetString());
-        Assert.True(u.GetProperty("protection").GetProperty("contains").GetBoolean());
+        Assert.Equal("System", u.GetProperty("protection").GetProperty("reason").GetString());   // exact UserProfile rule
+        Assert.False(u.GetProperty("protection").GetProperty("contains").GetBoolean());   // protected itself now, so not merely "contains"
         Assert.True(u.GetProperty("isPersonal").GetBoolean());   // contains Documents etc.
     }
 
@@ -94,7 +94,10 @@ public class BridgeRouterTests : IDisposable
     [Fact]
     public async Task Recycle_Directory_RemovesNodeAndPropagates()
     {
-        var (r, _) = Scanned();
+        // Documents is an exact System rule by default; drop the known folders so the directory itself is recyclable.
+        var m = Make(environment: new FakeEnvironmentInfo { KnownFolders = new Dictionary<KnownFolder, string>() });
+        m.Map.SetResult(new ScanResult(FakeScanner.BuildTree(), [], TimeSpan.Zero, "fake"));
+        var r = m.Router;
         var res = Result(await r.HandleAsync(Req("disk.recycle", new { path = @"C:\Users\u\Documents", sizeBytes = 0, personalConfirmed = true })));
         Assert.Equal("Recycled", res.GetProperty("outcome").GetString());
         var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\Users\u" }));

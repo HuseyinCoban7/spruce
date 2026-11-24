@@ -9,6 +9,12 @@ public interface IEnvironmentInfo
     string RoamingAppData { get; }
     string WindowsDir { get; }
     string? OneDriveDir { get; }
+    /// <summary>E.g. <c>C:\</c>.</summary>
+    string SystemDrive { get; }
+    string ProgramData { get; }
+    string ProgramFiles { get; }
+    string? ProgramFilesX86 { get; }
+    string PublicDir { get; }
     /// <summary>Machine + User variables merged (PATH is Machine;User).</summary>
     IReadOnlyDictionary<string, string> EnvironmentVariables { get; }
     IReadOnlyDictionary<KnownFolder, string> KnownFolders { get; }

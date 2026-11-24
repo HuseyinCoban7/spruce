@@ -29,7 +29,7 @@ public class ProtectionServiceTests : IDisposable
     {
         var s = Svc(env: new() { ["PATH"] = @"C:\;C:\Users\u;C:\tools\bin" });
         Assert.Null(s.Check(@"C:\Games\x"));
-        Assert.Null(s.Check(@"C:\Users\u\Videos"));
+        Assert.Null(s.Check(@"C:\Users\u\Videos\clip.mp4"));
         Assert.NotNull(s.Check(@"C:\tools\bin\a.exe"));
     }
 
@@ -220,12 +220,12 @@ public class ProtectionServiceTests : IDisposable
 
     [Fact] public void FindRuleRootWithin_ReturnsRuleRootedBelowDirectory()
     {
-        var r = Svc().FindRuleRootWithin(@"C:\Users\u");
+        var r = Svc(dev: [@"D:\tools\Git"]).FindRuleRootWithin(@"D:\tools");
         Assert.Equal(ProtectionReason.DevTool, r!.Reason);
     }
     [Fact] public void FindRuleRootWithin_DirectoryEqualToRuleRoot_IsNotStrictlyBelow() => Assert.Null(Svc().FindRuleRootWithin(@"C:\Users\u\.ssh"));
     [Fact] public void FindRuleRootWithin_SiblingWithSamePrefix_IsNull() => Assert.Null(Svc(dev: [@"C:\Program Files\Git"]).FindRuleRootWithin(@"C:\Program Files\Gi"));
-    [Fact] public void FindRuleRootWithin_ParentOfDevTool_IsFound() => Assert.Equal(ProtectionReason.DevTool, Svc(dev: [@"C:\Program Files\Git"]).FindRuleRootWithin(@"C:\Program Files")!.Reason);
+    [Fact] public void FindRuleRootWithin_ParentOfDevTool_IsFound() => Assert.Equal(ProtectionReason.DevTool, Svc(dev: [@"D:\tools\Git"]).FindRuleRootWithin(@"D:\tools")!.Reason);
     [Fact] public void FindRuleRootWithin_UnrelatedDirectory_IsNull() => Assert.Null(Svc().FindRuleRootWithin(@"C:\Games"));
     [Fact] public void FindRuleRootWithin_DriveRoot_ReportsSystem() => Assert.NotNull(Svc().FindRuleRootWithin(@"D:\"));
     [Fact] public void FindRuleRootWithin_FindsUserRule()
@@ -234,4 +234,77 @@ public class ProtectionServiceTests : IDisposable
         Assert.Equal(ProtectionReason.User, s.FindRuleRootWithin(@"C:\Games")!.Reason);
     }
     [Fact] public void FindRuleRootWithin_NormalizesDotDotSegments_BeforeMatching() => Assert.NotNull(Svc().FindRuleRootWithin(@"C:\Windows\.."));
+
+    [Theory]
+    [InlineData(@"C:\Users")]
+    [InlineData(@"C:\ProgramData")]
+    [InlineData(@"C:\Program Files")]
+    [InlineData(@"C:\Program Files (x86)")]
+    [InlineData(@"C:\Users\Public")]
+    [InlineData(@"C:\Users\u")]
+    [InlineData(@"C:\Users\u\AppData")]
+    [InlineData(@"C:\Users\u\AppData\Roaming")]
+    [InlineData(@"C:\Users\u\AppData\Local")]
+    [InlineData(@"C:\Users\u\AppData\LocalLow")]
+    [InlineData(@"C:\Users\u\Documents")]
+    [InlineData(@"c:\users\u\downloads\")]
+    public void Check_ExactSystemFolders_AreProtectedThemselves(string path) =>
+        Assert.Equal(ProtectionReason.System, Svc().Check(path)!.Reason);
+
+    [Theory]
+    [InlineData(@"C:\ProgramData\SomeApp")]
+    [InlineData(@"C:\Users\Public\Documents")]
+    [InlineData(@"C:\Users\u\Documents\a.txt")]
+    [InlineData(@"C:\Users\u\AppData\Local\Temp")]
+    [InlineData(@"C:\Program Files\SomeApp")]
+    [InlineData(@"C:\Users\other")]
+    public void Check_ExactSystemFolders_DoNotProtectChildren(string path) => Assert.Null(Svc().Check(path));
+
+    [Theory]
+    [InlineData(@"C:\ProgramData\Microsoft\Windows\x")]
+    [InlineData(@"C:\Program Files\WindowsApps\pkg")]
+    [InlineData(@"C:\Program Files\Common Files\x")]
+    [InlineData(@"C:\Program Files (x86)\Common Files\x")]
+    [InlineData(@"C:\Program Files\Windows Defender\x")]
+    [InlineData(@"C:\Program Files (x86)\Windows Defender")]
+    [InlineData(@"C:\Users\Default\NTUSER.DAT")]
+    [InlineData(@"C:\Recovery\x")]
+    [InlineData(@"C:\Boot")]
+    [InlineData(@"C:\$WinREAgent\x")]
+    [InlineData(@"C:\Config.Msi\x")]
+    public void Check_SubtreeSystemFolders_ProtectChildren(string path) =>
+        Assert.Equal(ProtectionReason.System, Svc().Check(path)!.Reason);
+
+    [Fact]
+    public void Check_OneDriveRootIsExact()
+    {
+        var s = new ProtectionService(new FakeEnvironmentInfo { OneDriveDir = @"C:\Users\u\OneDrive" }, new SettingsStore(TempFile()));
+        Assert.NotNull(s.Check(@"C:\Users\u\OneDrive"));
+        Assert.Null(s.Check(@"C:\Users\u\OneDrive\x"));
+    }
+
+    [Theory]
+    [InlineData(@"C:\")]
+    [InlineData(@"C:\Users")]
+    [InlineData(@"C:\Users\u")]
+    [InlineData(@"C:\Users\u\AppData")]
+    public void FindRuleRootWithin_ReportsContainedExactRoots(string dir) =>
+        Assert.NotNull(Svc().FindRuleRootWithin(dir));
+
+    [Fact]
+    public void FindRuleRootWithin_NullForUnrelatedFolder() => Assert.Null(Svc().FindRuleRootWithin(@"C:\Games"));
+
+    [Fact]
+    public void FindProtectedWithin_ReportsContainedExactRoots_OnRealDirs()
+    {
+        using var t = new TempTree();
+        var profile = Path.Combine(t.Root, "u");
+        Directory.CreateDirectory(Path.Combine(profile, "Documents"));
+        var s = new ProtectionService(new FakeEnvironmentInfo
+        {
+            UserProfile = profile,
+            KnownFolders = new Dictionary<KnownFolder, string> { [KnownFolder.Documents] = Path.Combine(profile, "Documents") },
+        }, new SettingsStore(TempFile()));
+        Assert.NotNull(s.FindProtectedWithin(t.Root));
+    }
 }

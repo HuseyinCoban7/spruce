@@ -15,10 +15,17 @@ public sealed class ProtectionService
 
     private readonly SettingsStore _settings;
     private readonly object _gate = new();
-    private readonly List<(string Root, ProtectionReason Reason, string Rule)> _autoRules = new();
+    private readonly List<Rule> _autoRules = new();
+
+    /// <summary>Exact rules protect the folder itself only; otherwise the whole subtree.</summary>
+    private readonly record struct Rule(string Root, ProtectionReason Reason, string Name, bool Exact = false)
+    {
+        public bool Matches(string normalizedPath) =>
+            Exact ? normalizedPath.Equals(Root, StringComparison.OrdinalIgnoreCase) : PathUtil.IsSameOrUnder(normalizedPath, Root);
+    }
     private readonly string? _packagesDir;
     private List<string> _userPaths;
-    private (string Root, ProtectionReason Reason, string Rule)[] _userRules = [];
+    private Rule[] _userRules = [];
 
     public ProtectionService(IEnvironmentInfo env, SettingsStore settings)
     {
@@ -31,16 +38,17 @@ public sealed class ProtectionService
         void AddBroadChecked(string? raw, ProtectionReason reason, string rule)
         {
             var p = Absolute(Expand(raw, vars));
-            if (p is not null && !TooBroad(p)) _autoRules.Add((p, reason, rule));
+            if (p is not null && !TooBroad(p)) _autoRules.Add(new Rule(p, reason, rule));
         }
-        void Add(string? p, ProtectionReason reason, string rule)
+        void Add(string? p, ProtectionReason reason, string rule, bool exact = false)
         {
             var n = Absolute(p);
-            if (n is not null) _autoRules.Add((n, reason, rule));
+            if (n is not null) _autoRules.Add(new Rule(n, reason, rule, exact));
         }
 
         // System
         Add(env.WindowsDir, ProtectionReason.System, "Windows");
+        AddSystemFolders(env, profile, Add);
 
         // Environment variables
         foreach (var name in EnvVarNames)
@@ -115,10 +123,10 @@ public sealed class ProtectionService
             if (best is null || len > best.Value.Len) best = (rule, reason, len);
         }
 
-        (string Root, ProtectionReason Reason, string Rule)[] user;
+        Rule[] user;
         lock (_gate) user = _userRules;
         foreach (var r in _autoRules.Concat(user))
-            if (PathUtil.IsSameOrUnder(p, r.Root)) Consider(r.Reason, r.Rule, r.Root.Length);
+            if (r.Matches(p)) Consider(r.Reason, r.Name, r.Root.Length);
 
         // Drive-root system entries, by path shape <X>:\<name>
         if (p.Length >= 3 && char.IsAsciiLetter(p[0]) && p[1] == ':' && p[2] == '\\')
@@ -162,11 +170,11 @@ public sealed class ProtectionService
         var dir = PathUtil.Normalize(directoryPath);
         if (!Directory.Exists(dir)) return null;
 
-        (string Root, ProtectionReason Reason, string Rule)[] user;
+        Rule[] user;
         lock (_gate) user = _userRules;
         foreach (var r in _autoRules.Concat(user))
             if (!r.Root.Equals(dir, StringComparison.OrdinalIgnoreCase) && PathUtil.IsSameOrUnder(r.Root, dir))
-                return new ProtectionInfo(r.Reason, r.Rule);
+                return new ProtectionInfo(r.Reason, r.Name);
 
         if (PathUtil.IsDriveRoot(dir))
             return new ProtectionInfo(ProtectionReason.System, @"<drive>:\" + DriveRootNames[0]);
@@ -202,19 +210,55 @@ public sealed class ProtectionService
     {
         var dir = PathUtil.Normalize(directoryPath);
 
-        (string Root, ProtectionReason Reason, string Rule)[] user;
+        Rule[] user;
         lock (_gate) user = _userRules;
         foreach (var r in _autoRules.Concat(user))
             if (!r.Root.Equals(dir, StringComparison.OrdinalIgnoreCase) && PathUtil.IsSameOrUnder(r.Root, dir))
-                return new ProtectionInfo(r.Reason, r.Rule);
+                return new ProtectionInfo(r.Reason, r.Name);
 
         if (PathUtil.IsDriveRoot(dir))
             return new ProtectionInfo(ProtectionReason.System, @"<drive>:\" + DriveRootNames[0]);
         return null;
     }
 
+    private static void AddSystemFolders(IEnvironmentInfo env, string? profile, Action<string?, ProtectionReason, string, bool> add)
+    {
+        const ProtectionReason Sys = ProtectionReason.System;
+        void Exact(string? p, string name) => add(p, Sys, name, true);
+        void Tree(string? p, string name) => add(p, Sys, name, false);
+        string? Sub(string? parent, string rel) => string.IsNullOrWhiteSpace(parent) ? null : Path.Combine(parent, rel);
+
+        var drive = env.SystemDrive;
+        var users = Sub(drive, "Users");
+        Exact(users, @"%SystemDrive%\Users");
+        Exact(env.ProgramData, "%ProgramData%");
+        Exact(env.ProgramFiles, "%ProgramFiles%");
+        Exact(env.ProgramFilesX86, "%ProgramFiles(x86)%");
+        Exact(env.PublicDir, "%PUBLIC%");
+        Exact(profile, "%USERPROFILE%");
+        Exact(Sub(profile, "AppData"), @"%USERPROFILE%\AppData");
+        Exact(env.RoamingAppData, "%APPDATA%");
+        Exact(env.LocalAppData, "%LOCALAPPDATA%");
+        Exact(Sub(profile, @"AppData\LocalLow"), @"%USERPROFILE%\AppData\LocalLow");
+        foreach (var (k, v) in env.KnownFolders) Exact(v, k.ToString());
+        if (!string.IsNullOrWhiteSpace(env.OneDriveDir)) Exact(env.OneDriveDir, "OneDrive");
+
+        Tree(Sub(users, "Default"), @"%SystemDrive%\Users\Default");
+        Tree(Sub(drive, "Recovery"), @"%SystemDrive%\Recovery");
+        Tree(Sub(drive, "Boot"), @"%SystemDrive%\Boot");
+        Tree(Sub(drive, "$WinREAgent"), @"%SystemDrive%\$WinREAgent");
+        Tree(Sub(drive, "Config.Msi"), @"%SystemDrive%\Config.Msi");
+        Tree(Sub(env.ProgramData, "Microsoft"), @"%ProgramData%\Microsoft");
+        Tree(Sub(env.ProgramFiles, "WindowsApps"), @"%ProgramFiles%\WindowsApps");
+        foreach (var (pf, label) in new[] { (env.ProgramFiles, "%ProgramFiles%"), (env.ProgramFilesX86, "%ProgramFiles(x86)%") })
+        {
+            Tree(Sub(pf, "Common Files"), label + @"\Common Files");
+            Tree(Sub(pf, "Windows Defender"), label + @"\Windows Defender");
+        }
+    }
+
     private void RebuildUserRules() =>
-        _userRules = _userPaths.Select(p => (p, ProtectionReason.User, p)).ToArray();
+        _userRules = _userPaths.Select(p => new Rule(p, ProtectionReason.User, p)).ToArray();
 
     /// <summary>Normalized absolute path, or null when empty / not absolute.</summary>
     private static string? Absolute(string? p)

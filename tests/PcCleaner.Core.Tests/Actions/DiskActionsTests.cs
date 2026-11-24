@@ -28,6 +28,9 @@ public class DiskActionsTests : IDisposable
     }
 
     [Fact] public void Protected_IsRefused_AndBinNotCalled()       { var (a, bin) = Make(existing: @"C:\Windows\x"); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(@"C:\Windows\x", 1, true).Outcome); Assert.Empty(bin.Sent); }
+    [Fact] public void ProgramData_IsRefused_AndBinNotCalled()    { var (a, bin) = Make(existing: @"C:\ProgramData"); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(@"C:\ProgramData", 1, true).Outcome); Assert.Empty(bin.Sent); }
+    [Fact] public void PublicUserFolder_IsRefused_AndBinNotCalled() { var (a, bin) = Make(existing: @"C:\Users\Public"); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(@"C:\Users\Public", 1, true).Outcome); Assert.Empty(bin.Sent); }
+    [Fact] public void ProgramDataChild_IsRecycled()               { var (a, bin) = Make(existing: @"C:\ProgramData\SomeApp"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\ProgramData\SomeApp", 1, true).Outcome); Assert.Single(bin.Sent); }
     [Fact] public void Personal_WithoutConfirmation_NeedsConfirmation() { var (a, bin) = Make(existing: @"C:\Users\u\Documents\a"); Assert.Equal(DeleteOutcome.NeedsPersonalConfirmation, a.SendToRecycleBin(@"C:\Users\u\Documents\a", 1, false).Outcome); Assert.Empty(bin.Sent); }
     [Fact] public void Personal_WithConfirmation_IsRecycled()       { var (a, bin) = Make(existing: @"C:\Users\u\Documents\a"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\Users\u\Documents\a", 1, true).Outcome); Assert.Single(bin.Sent); }
     [Fact] public void LargerThanBinCapacity_IsRefused_NeverDeleted() { var (a, bin) = Make(existing: @"C:\big.iso", capacity: 1000); Assert.Equal(DeleteOutcome.TooLargeForRecycleBin, a.SendToRecycleBin(@"C:\big.iso", 1001, false).Outcome); Assert.Empty(bin.Sent); }
