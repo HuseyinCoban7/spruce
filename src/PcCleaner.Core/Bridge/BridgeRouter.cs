@@ -1,0 +1,174 @@
+using System.Diagnostics;
+using System.Text.Json;
+using PcCleaner.Core.Actions;
+using PcCleaner.Core.Safety;
+using PcCleaner.Core.Scanning;
+
+namespace PcCleaner.Core.Bridge;
+
+/// <summary>Parses JSON requests, dispatches to the services and shapes responses/events. Never throws from HandleAsync.</summary>
+public sealed class BridgeRouter
+{
+    private const long ProgressIntervalMs = 250; // at most 4 progress events per second
+
+    private readonly DiskMapService _map;
+    private readonly DiskActions _actions;
+    private readonly ProtectionService _protection;
+    private readonly PersonalDataClassifier _personal;
+    private readonly IAppHost _host;
+    private readonly Func<IDiskScanner> _scannerFactory;
+    private readonly string _scanRoot;
+    private int _scanning;
+
+    public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
+                        PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
+                        string scanRoot = @"C:\")
+    {
+        _map = map; _actions = actions; _protection = protection; _personal = personal;
+        _host = host; _scannerFactory = scannerFactory; _scanRoot = scanRoot;
+    }
+
+    public event Action<string>? EventEmitted;
+
+    public async Task<string> HandleAsync(string requestJson)
+    {
+        string? id = null;
+        try
+        {
+            JsonDocument doc;
+            try { doc = JsonDocument.Parse(requestJson ?? ""); }
+            catch (JsonException) { return Error(null, "bad_request", "Malformed JSON"); }
+
+            using (doc)
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return Error(null, "bad_request", "Request must be a JSON object");
+                if (root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String) id = idEl.GetString();
+                if (!root.TryGetProperty("method", out var m) || m.ValueKind != JsonValueKind.String)
+                    return Error(id, "bad_request", "Missing method");
+                var p = root.TryGetProperty("params", out var pe) && pe.ValueKind == JsonValueKind.Object ? pe : default;
+                var result = await DispatchAsync(m.GetString()!, p);
+                return JsonSerializer.Serialize(new { id, result }, BridgeJson.Options);
+            }
+        }
+        catch (BridgeException e) { return Error(id, e.Code, e.Message); }
+        catch (Exception e) { return Error(id, "internal", e.Message); }
+    }
+
+    private Task<object> DispatchAsync(string method, JsonElement p) => method switch
+    {
+        "app.info" => Task.FromResult<object>(AppInfo()),
+        "app.restartElevated" => Task.FromResult<object>(new { accepted = _host.RestartElevated() }),
+        "scan.start" => Task.FromResult(StartScan()),
+        "disk.children" => Task.Run(() => Children(Path(p))),
+        "disk.recycle" => Task.Run(() => Recycle(p)),
+        "disk.openInExplorer" => Task.Run<object>(() => new { opened = _actions.OpenInExplorer(Path(p)) }),
+        "protection.add" => Task.Run<object>(() => { _protection.AddUserPath(Path(p)); return new { }; }),
+        "protection.list" => Task.Run<object>(() => new { paths = _protection.UserPaths }),
+        _ => throw new BridgeException("unknown_method", $"Unknown method '{method}'"),
+    };
+
+    private object AppInfo()
+    {
+        var (free, total) = _host.GetVolumeSpace(_scanRoot);
+        return new { isElevated = _host.IsElevated, volume = _scanRoot, freeBytes = free, totalBytes = total };
+    }
+
+    // ---- scan ----
+
+    private object StartScan()
+    {
+        if (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0)
+            throw new BridgeException("scan_busy", "A scan is already running");
+        _ = Task.Run(RunScanAsync);
+        return new { started = true };
+    }
+
+    private async Task RunScanAsync()
+    {
+        try
+        {
+            var progress = new ThrottledProgress(pr => Emit("scan.progress", new { filesSeen = pr.FilesSeen, bytesSeen = pr.BytesSeen, currentPath = pr.CurrentPath }));
+            var r = await _scannerFactory().ScanAsync(_scanRoot, progress, CancellationToken.None);
+            _map.SetResult(r);
+            Volatile.Write(ref _scanning, 0);
+            Emit("scan.done", new
+            {
+                rootPath = r.Root.FullPath, totalBytes = r.Root.SizeBytes, elapsedMs = (long)r.Elapsed.TotalMilliseconds,
+                scannerName = r.ScannerName, skippedCount = r.SkippedPaths.Count,
+            });
+        }
+        catch (Exception e)
+        {
+            Volatile.Write(ref _scanning, 0);
+            Emit("scan.failed", new { message = e.Message });
+        }
+    }
+
+    private sealed class ThrottledProgress(Action<ScanProgress> emit) : IProgress<ScanProgress>
+    {
+        private long _lastMs = -ProgressIntervalMs;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        public void Report(ScanProgress value)
+        {
+            var now = _clock.ElapsedMilliseconds;
+            var last = Interlocked.Read(ref _lastMs);
+            if (now - last < ProgressIntervalMs || Interlocked.CompareExchange(ref _lastMs, now, last) != last) return;
+            emit(value);
+        }
+    }
+
+    private void Emit(string name, object data)
+    {
+        try { EventEmitted?.Invoke(JsonSerializer.Serialize(new { @event = name, data }, BridgeJson.Options)); }
+        catch (Exception) { /* a faulty subscriber must not break the scan */ }
+    }
+
+    // ---- disk ----
+
+    private object Children(string path)
+    {
+        if (_map.Last is null) throw new BridgeException("no_scan", "No scan result yet");
+        var l = _map.ListChildren(path) ?? throw new BridgeException("not_found", "Folder not in scan result");
+        var items = l.Items.Select(i =>
+        {
+            var info = _protection.Check(i.FullPath);
+            var contains = false;
+            if (info is null && i.IsDirectory) { info = _protection.FindRuleRootWithin(i.FullPath); contains = info is not null; }
+            return new ChildItemDto(i.Name, i.FullPath, i.SizeBytes, i.IsDirectory, i.FileCount,
+                info is null ? null : new ProtectionDto(info.Reason, contains),
+                _personal.IsPersonal(i.FullPath) || (i.IsDirectory && _personal.ContainsPersonal(i.FullPath)));
+        }).ToList();
+        return new { path = l.Path, sizeBytes = l.SizeBytes, smallFilesBytes = l.SmallFilesBytes, smallFilesCount = l.SmallFilesCount, items };
+    }
+
+    private object Recycle(JsonElement p)
+    {
+        var path = Path(p);
+        var size = _map.FindSize(path) ?? OptionalLong(p, "sizeBytes");
+        var r = _actions.SendToRecycleBin(path, size, OptionalBool(p, "personalConfirmed"));
+        if (r.Outcome == DeleteOutcome.Recycled) _map.RemoveAndPropagate(path, size);
+        return new { outcome = r.Outcome, detail = r.Detail };
+    }
+
+    // ---- param helpers ----
+
+    private static string Path(JsonElement p)
+    {
+        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("path", out var v) || v.ValueKind != JsonValueKind.String)
+            throw new BridgeException("bad_request", "Missing 'path'");
+        var s = v.GetString()!;
+        if (!System.IO.Path.IsPathFullyQualified(s)) throw new BridgeException("bad_request", "'path' must be an absolute path");
+        return s;
+    }
+
+    private static long OptionalLong(JsonElement p, string name) =>
+        p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
+
+    private static bool OptionalBool(JsonElement p, string name) =>
+        p.ValueKind == JsonValueKind.Object && p.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+
+    private static string Error(string? id, string code, string message) =>
+        JsonSerializer.Serialize(new { id, error = new { code, message } }, BridgeJson.Options);
+}

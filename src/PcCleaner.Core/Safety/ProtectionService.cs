@@ -194,6 +194,25 @@ public sealed class ProtectionService
         return null;
     }
 
+    /// <summary>
+    /// Cheap, in-memory variant of <see cref="FindProtectedWithin"/> for listings: the first auto/user rule whose root
+    /// lies strictly below <paramref name="directoryPath"/>. No disk I/O (no ext4.vhdx search, no Packages scan).
+    /// </summary>
+    public ProtectionInfo? FindRuleRootWithin(string directoryPath)
+    {
+        var dir = PathUtil.Normalize(directoryPath);
+
+        (string Root, ProtectionReason Reason, string Rule)[] user;
+        lock (_gate) user = _userRules;
+        foreach (var r in _autoRules.Concat(user))
+            if (!r.Root.Equals(dir, StringComparison.OrdinalIgnoreCase) && PathUtil.IsSameOrUnder(r.Root, dir))
+                return new ProtectionInfo(r.Reason, r.Rule);
+
+        if (PathUtil.IsDriveRoot(dir))
+            return new ProtectionInfo(ProtectionReason.System, @"<drive>:\" + DriveRootNames[0]);
+        return null;
+    }
+
     private void RebuildUserRules() =>
         _userRules = _userPaths.Select(p => (p, ProtectionReason.User, p)).ToArray();
 

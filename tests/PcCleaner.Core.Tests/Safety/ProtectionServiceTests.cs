@@ -217,4 +217,21 @@ public class ProtectionServiceTests : IDisposable
         s.EnumerateDirectories = (_, _) => throw new IOException("boom");
         Assert.Equal("could not verify contents", s.FindProtectedWithin(Path.Combine(profile, @"AppData\Local\Packages"))!.MatchedRule);
     }
+
+    [Fact] public void FindRuleRootWithin_ReturnsRuleRootedBelowDirectory()
+    {
+        var r = Svc().FindRuleRootWithin(@"C:\Users\u");
+        Assert.Equal(ProtectionReason.DevTool, r!.Reason);
+    }
+    [Fact] public void FindRuleRootWithin_DirectoryEqualToRuleRoot_IsNotStrictlyBelow() => Assert.Null(Svc().FindRuleRootWithin(@"C:\Users\u\.ssh"));
+    [Fact] public void FindRuleRootWithin_SiblingWithSamePrefix_IsNull() => Assert.Null(Svc(dev: [@"C:\Program Files\Git"]).FindRuleRootWithin(@"C:\Program Files\Gi"));
+    [Fact] public void FindRuleRootWithin_ParentOfDevTool_IsFound() => Assert.Equal(ProtectionReason.DevTool, Svc(dev: [@"C:\Program Files\Git"]).FindRuleRootWithin(@"C:\Program Files")!.Reason);
+    [Fact] public void FindRuleRootWithin_UnrelatedDirectory_IsNull() => Assert.Null(Svc().FindRuleRootWithin(@"C:\Games"));
+    [Fact] public void FindRuleRootWithin_DriveRoot_ReportsSystem() => Assert.NotNull(Svc().FindRuleRootWithin(@"D:\"));
+    [Fact] public void FindRuleRootWithin_FindsUserRule()
+    {
+        var s = Svc(); s.AddUserPath(@"C:\Games\Saves");
+        Assert.Equal(ProtectionReason.User, s.FindRuleRootWithin(@"C:\Games")!.Reason);
+    }
+    [Fact] public void FindRuleRootWithin_DoesNoDiskAccess_ForNonexistentDirectory() => Assert.NotNull(Svc().FindRuleRootWithin(@"C:\Windows\.."));
 }
