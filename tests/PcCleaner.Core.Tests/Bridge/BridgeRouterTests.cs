@@ -330,6 +330,48 @@ public class BridgeRouterTests : IDisposable
     }
 
     [Fact]
+    public async Task ScanStart_Done_HasNullFallbackReason_WhenNoFallback()
+    {
+        var m = Make();
+        var done = new TaskCompletionSource<string>();
+        m.Router.EventEmitted += e => { if (e.Contains("\"scan.done\"")) done.TrySetResult(e); };
+        await m.Router.HandleAsync(Req("scan.start", null));
+        var d = JsonDocument.Parse(await done.Task.WaitAsync(TimeSpan.FromSeconds(10))).RootElement.GetProperty("data");
+        Assert.Equal(JsonValueKind.Null, d.GetProperty("fallbackReason").ValueKind);
+    }
+
+    private sealed class ThrowingScanner : IDiskScanner
+    {
+        public string Name => "MFT";
+        public Task<ScanResult> ScanAsync(string rootPath, IProgress<ScanProgress>? progress, CancellationToken ct) =>
+            Task.FromException<ScanResult>(new IOException("MFT okunamadı"));
+    }
+
+    [Fact]
+    public async Task ScanStart_MftFallback_EmitsScanFallback_ThenDoneWithReason()
+    {
+        var m = Make(() => new FallbackScanner(new ThrowingScanner(), new FakeScanner(), ScannerSelector.FallbackName));
+        var events = new List<string>();
+        var done = new TaskCompletionSource();
+        m.Router.EventEmitted += e =>
+        {
+            lock (events) events.Add(e);
+            if (e.Contains("\"scan.done\"")) done.TrySetResult();
+        };
+        await m.Router.HandleAsync(Req("scan.start", null));
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        lock (events)
+        {
+            var names = events.Select(e => JsonDocument.Parse(e).RootElement.GetProperty("event").GetString()).ToList();
+            Assert.Equal(["scan.fallback", "scan.done"], names);
+            Assert.Equal("MFT okunamadı", JsonDocument.Parse(events[0]).RootElement.GetProperty("data").GetProperty("reason").GetString());
+            var d = JsonDocument.Parse(events[1]).RootElement.GetProperty("data");
+            Assert.Equal(ScannerSelector.FallbackName, d.GetProperty("scannerName").GetString());
+            Assert.Equal("MFT okunamadı", d.GetProperty("fallbackReason").GetString());
+        }
+    }
+
+    [Fact]
     public async Task ScanStart_Failure_EmitsFailedAndClearsBusy()
     {
         var m = Make(() => new FakeScanner(fail: new IOException("boom")));

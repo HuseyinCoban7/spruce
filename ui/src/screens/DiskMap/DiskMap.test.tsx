@@ -207,3 +207,40 @@ test('navigating while a recycle is pending: the late reload shows the folder th
   const nav = screen.getByRole('navigation', { name: tr.breadcrumb.label })
   expect(within(nav).getByText('Users')).toHaveAttribute('aria-current', 'page')
 })
+
+test.each([
+  ['MFT', 'Hızlı tarama (MFT)'],
+  ['FolderWalk', 'Klasör taraması'],
+  ['FolderWalk (MFT unavailable)', 'Klasör taraması (hızlı tarama kullanılamadı)'],
+])('scan summary names the scanner %s in Turkish', async (scannerName, label) => {
+  render(<DiskMap bridge={makeBridge()} />)
+  await screen.findByText(/C: 4,0 GB/)
+  await emit('scan.done', { ...DONE, scannerName })
+  expect(await screen.findByText((text) => text.includes(label))).toBeInTheDocument()
+  expect(tr.scan.scanner(scannerName)).toBe(label)
+})
+
+test('scan summary shows skipped folder count only when > 0', async () => {
+  render(<DiskMap bridge={makeBridge()} />)
+  await screen.findByText(/C: 4,0 GB/)
+  await emit('scan.done', { ...DONE, scannerName: 'MFT', skippedCount: 0 })
+  await screen.findByText(/Hızlı tarama \(MFT\)/)
+  expect(screen.queryByText(/klasöre erişilemedi/)).toBeNull()
+  await emit('scan.done', { ...DONE, scannerName: 'FolderWalk', skippedCount: 3 })
+  expect(await screen.findByText(new RegExp(tr.scan.skipped(3)))).toBeInTheDocument()
+  expect(tr.scan.skipped(3)).toBe('3 klasöre erişilemedi')
+})
+
+test('scan.fallback shows the switching notice; fallbackReason is shown under the summary', async () => {
+  const user = userEvent.setup()
+  render(<DiskMap bridge={makeBridge()} />)
+  await user.click(await screen.findByRole('button', { name: tr.scan.start }))
+  await emit('scan.progress', { filesSeen: 10, bytesSeen: 2048, currentPath: 'C:\\x' })
+  await emit('scan.fallback', { reason: 'volume busy' })
+  expect(screen.getByText('Hızlı tarama başarısız oldu, klasör taramasına geçiliyor…')).toBeInTheDocument()
+  expect(screen.queryByText(tr.scan.progress(10, 2048))).toBeNull()
+  await emit('scan.done', { ...DONE, scannerName: 'FolderWalk (MFT unavailable)', fallbackReason: 'volume busy' })
+  const reason = await screen.findByText(tr.scan.fallbackReason('volume busy'))
+  expect(reason).toHaveClass('muted')
+  expect(screen.queryByText(tr.scan.fallbackStarted)).toBeNull()
+})

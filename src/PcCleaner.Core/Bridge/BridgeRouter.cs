@@ -96,13 +96,15 @@ public sealed class BridgeRouter
         try
         {
             var progress = new ThrottledProgress(pr => Emit("scan.progress", new { filesSeen = pr.FilesSeen, bytesSeen = pr.BytesSeen, currentPath = pr.CurrentPath }));
-            var r = await _scannerFactory().ScanAsync(_scanRoot, progress, CancellationToken.None);
+            var scanner = _scannerFactory();
+            if (scanner is FallbackScanner fs) fs.FallbackStarted += reason => Emit("scan.fallback", new { reason });
+            var r = await scanner.ScanAsync(_scanRoot, progress, CancellationToken.None);
             _map.SetResult(r);
             Volatile.Write(ref _scanning, 0);
             Emit("scan.done", new
             {
                 rootPath = r.Root.FullPath, totalBytes = r.Root.SizeBytes, elapsedMs = (long)r.Elapsed.TotalMilliseconds,
-                scannerName = r.ScannerName, skippedCount = r.SkippedPaths.Count,
+                scannerName = r.ScannerName, skippedCount = r.SkippedPaths.Count, fallbackReason = r.FallbackReason,
             });
         }
         catch (Exception e)

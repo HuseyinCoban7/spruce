@@ -1,6 +1,13 @@
 // Single home for every user-visible string in the UI.
 import { formatBytes } from '../format'
 
+// Keyed by the exact ScanResult.ScannerName values sent by the host.
+const scannerNames: Record<string, string> = {
+  MFT: 'Hızlı tarama (MFT)',
+  FolderWalk: 'Klasör taraması',
+  'FolderWalk (MFT unavailable)': 'Klasör taraması (hızlı tarama kullanılamadı)',
+}
+
 export const tr = {
   app: { title: 'PC Cleaner' },
   diskMap: {
@@ -22,6 +29,12 @@ export const tr = {
     progress: (files: number, bytes: number) => `${files.toLocaleString('tr-TR')} dosya · ${formatBytes(bytes)}`,
     done: (bytes: number, seconds: number) => `Tarama bitti: ${formatBytes(bytes)} · ${seconds.toFixed(1).replace('.', ',')} sn`,
     failed: (message: string) => `Tarama başarısız: ${message}`,
+    scanner: (name: string): string => scannerNames[name] ?? name,
+    skipped: (n: number) => `${n.toLocaleString('tr-TR')} klasöre erişilemedi`,
+    summary: (done: string, scanner: string, skipped: string | null) =>
+      [done, scanner, skipped].filter(Boolean).join(' · '),
+    fallbackStarted: 'Hızlı tarama başarısız oldu, klasör taramasına geçiliyor…',
+    fallbackReason: (reason: string) => `Hızlı tarama hatası: ${reason}`,
   },
   elevation: {
     banner: 'Hızlı tarama için yönetici olarak yeniden başlat',

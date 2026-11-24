@@ -25,6 +25,9 @@ interface Progress {
 interface ScanDone {
   totalBytes: number
   elapsedMs: number
+  scannerName: string
+  skippedCount: number
+  fallbackReason?: string | null
 }
 
 function errorText(e: unknown): string {
@@ -36,6 +39,8 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
   const [phase, setPhase] = useState<Phase>('idle')
   const [progress, setProgress] = useState<Progress | null>(null)
   const [summary, setSummary] = useState<string | null>(null)
+  const [fallbackReason, setFallbackReason] = useState<string | null>(null)
+  const [fallingBack, setFallingBack] = useState(false)
   // Crumbs and listing are committed together, only after a successful load.
   const [view, setView] = useState<View | null>(null)
   const viewRef = useRef<View | null>(null)
@@ -69,13 +74,27 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
     bridge.call<AppInfo>('app.info').then(setInfo, fail)
     const offs = [
       bridge.onEvent('scan.progress', (d: Progress) => setProgress(d)),
+      bridge.onEvent('scan.fallback', () => {
+        // The fallback scan restarts the counters: say why instead of showing a silent reset.
+        setProgress(null)
+        setFallingBack(true)
+      }),
       bridge.onEvent('scan.done', (d: ScanDone) => {
         setPhase('done')
-        setSummary(tr.scan.done(d.totalBytes, d.elapsedMs / 1000))
+        setFallingBack(false)
+        setSummary(
+          tr.scan.summary(
+            tr.scan.done(d.totalBytes, d.elapsedMs / 1000),
+            tr.scan.scanner(d.scannerName),
+            d.skippedCount > 0 ? tr.scan.skipped(d.skippedCount) : null,
+          ),
+        )
+        setFallbackReason(d.fallbackReason ?? null)
         void load([ROOT_CRUMB])
       }),
       bridge.onEvent('scan.failed', (d: { message: string }) => {
         setPhase('idle')
+        setFallingBack(false)
         setToast({ kind: 'error', text: tr.scan.failed(d.message) })
       }),
     ]
@@ -90,6 +109,7 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
   async function startScan() {
     setToast(null)
     setProgress(null)
+    setFallingBack(false)
     setPhase('scanning')
     try {
       await bridge.call('scan.start')
@@ -191,6 +211,7 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
 
       {scanning && (
         <section className="progress" aria-live="polite">
+          {fallingBack && <p className="notice">{tr.scan.fallbackStarted}</p>}
           {progress ? (
             <>
               <strong>{tr.scan.progress(progress.filesSeen, progress.bytesSeen)}</strong>
@@ -212,6 +233,7 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
             <Breadcrumb crumbs={crumbs} onNavigate={navigate} />
             <span className="muted">{loading ? tr.diskMap.loading : summary ?? formatBytes(listing.sizeBytes)}</span>
           </div>
+          {fallbackReason && <p className="muted fallback-reason">{tr.scan.fallbackReason(fallbackReason)}</p>}
           <Treemap items={listing.items} onOpen={openDir} />
           {listing.items.length === 0 ? (
             <p className="hint">{tr.diskMap.emptyFolder}</p>
