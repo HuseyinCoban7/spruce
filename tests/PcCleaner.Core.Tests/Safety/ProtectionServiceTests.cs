@@ -195,4 +195,26 @@ public class ProtectionServiceTests : IDisposable
         s.AddUserPath(Path.Combine(t.Root, "w", "keep"));
         Assert.Equal(ProtectionReason.User, s.FindProtectedWithin(Path.Combine(t.Root, "w"))!.Reason);
     }
+
+    [Fact]
+    public void FindProtectedWithin_EnumerationFailure_FailsClosed()
+    {
+        using var t = new TempTree();
+        Directory.CreateDirectory(Path.Combine(t.Root, "w"));
+        var s = SvcAt(Path.Combine(t.Root, "u"));
+        s.EnumerateFiles = (_, _, _) => throw new IOException("boom");
+        var r = s.FindProtectedWithin(Path.Combine(t.Root, "w"));
+        Assert.Equal("could not verify contents", r!.MatchedRule);
+    }
+
+    [Fact]
+    public void FindProtectedWithin_PackagesScanFailure_FailsClosed()
+    {
+        using var t = new TempTree();
+        var profile = Path.Combine(t.Root, "u");
+        Directory.CreateDirectory(Path.Combine(profile, @"AppData\Local\Packages"));
+        var s = SvcAt(profile);
+        s.EnumerateDirectories = (_, _) => throw new IOException("boom");
+        Assert.Equal("could not verify contents", s.FindProtectedWithin(Path.Combine(profile, @"AppData\Local\Packages"))!.MatchedRule);
+    }
 }

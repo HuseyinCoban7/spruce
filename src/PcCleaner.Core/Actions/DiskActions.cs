@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using PcCleaner.Core.Safety;
 
@@ -10,12 +11,14 @@ public sealed class DiskActions
     private readonly PersonalDataClassifier _personal;
     private readonly IRecycleBin _bin;
     private readonly Func<string, bool> _exists;
+    private readonly Func<string, long> _measure;
 
     public DiskActions(ProtectionService protection, PersonalDataClassifier personal, IRecycleBin bin)
-        : this(protection, personal, bin, p => File.Exists(p) || Directory.Exists(p)) { }
+        : this(protection, personal, bin, p => File.Exists(p) || Directory.Exists(p), MeasureOnDisk) { }
 
-    internal DiskActions(ProtectionService protection, PersonalDataClassifier personal, IRecycleBin bin, Func<string, bool> exists)
+    internal DiskActions(ProtectionService protection, PersonalDataClassifier personal, IRecycleBin bin, Func<string, bool> exists, Func<string, long> measure)
     {
+        _measure = measure;
         _protection = protection;
         _personal = personal;
         _bin = bin;
@@ -24,6 +27,10 @@ public sealed class DiskActions
 
     public DeleteResult SendToRecycleBin(string path, long sizeBytes, bool personalConfirmed)
     {
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)
+            || !Path.IsPathFullyQualified(path))
+            return new(DeleteOutcome.Failed, "unsupported path");
+
         if (!_exists(path)) return new(DeleteOutcome.NotFound, null);
 
         var hit = _protection.Check(path) ?? _protection.FindProtectedWithin(path);
@@ -33,8 +40,13 @@ public sealed class DiskActions
             return new(DeleteOutcome.NeedsPersonalConfirmation, null);
 
         // Larger than the bin (or capacity unknown) would be deleted permanently by the shell: refuse.
+        // Never trust the caller's size: re-measure and take the larger value (fail closed on errors).
+        long effective;
+        try { effective = Math.Max(Math.Max(sizeBytes, 0), _measure(path)); }
+        catch (Exception) { return new(DeleteOutcome.TooLargeForRecycleBin, "could not measure size"); }
+
         var capacity = _bin.GetMaxCapacityBytes(path);
-        if (capacity is null || sizeBytes > capacity.Value)
+        if (capacity is null || effective > capacity.Value)
             return new(DeleteOutcome.TooLargeForRecycleBin, capacity is null ? "Recycle Bin capacity unknown" : null);
 
         return _bin.TrySend(path, out var error)
@@ -42,10 +54,25 @@ public sealed class DiskActions
             : new(DeleteOutcome.Failed, error);
     }
 
-    public void OpenInExplorer(string path)
+    internal static long MeasureOnDisk(string path)
     {
-        var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
-        psi.ArgumentList.Add($"/select,{path}");
-        Process.Start(psi)?.Dispose();
+        if (File.Exists(path)) return new FileInfo(path).Length;
+        var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        long total = 0;
+        foreach (var f in new DirectoryInfo(path).EnumerateFiles("*", opts)) total += f.Length;
+        return total;
+    }
+
+    public bool OpenInExplorer(string path)
+    {
+        try
+        {
+            var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            var psi = new ProcessStartInfo(explorer) { UseShellExecute = false };
+            psi.ArgumentList.Add($"/select,{path}");
+            Process.Start(psi)?.Dispose();
+            return true;
+        }
+        catch (Win32Exception) { return false; }
     }
 }

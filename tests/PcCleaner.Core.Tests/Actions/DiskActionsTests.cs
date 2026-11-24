@@ -8,16 +8,14 @@ namespace PcCleaner.Core.Tests.Actions;
 public class DiskActionsTests : IDisposable
 {
     private readonly List<string> _files = new();
-    private readonly List<TempTree> _trees = new();
 
     public void Dispose()
     {
         foreach (var f in _files) File.Delete(f);
-        foreach (var t in _trees) t.Dispose();
     }
 
     private (DiskActions, FakeRecycleBin) Make(string? existing = null, long? capacity = long.MaxValue, string? sendFails = null,
-        string? oneDrive = null, bool realPaths = false)
+        string? oneDrive = null, bool realPaths = false, Func<string, long>? measure = null)
     {
         var settings = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
         _files.Add(settings);
@@ -26,7 +24,7 @@ public class DiskActionsTests : IDisposable
         Func<string, bool> exists = realPaths
             ? p => p == existing || File.Exists(p) || Directory.Exists(p)
             : p => existing is not null && string.Equals(p, existing, StringComparison.OrdinalIgnoreCase);
-        return (new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin, exists), bin);
+        return (new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin, exists, measure ?? (_ => 0)), bin);
     }
 
     [Fact] public void Protected_IsRefused_AndBinNotCalled()       { var (a, bin) = Make(existing: @"C:\Windows\x"); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(@"C:\Windows\x", 1, true).Outcome); Assert.Empty(bin.Sent); }
@@ -69,6 +67,56 @@ public class DiskActionsTests : IDisposable
         Assert.Empty(bin.Sent);
     }
 
+    [Fact]
+    public void StaleSmallerSize_IsRemeasured_AndRefused()
+    {
+        var (a, bin) = Make(existing: @"C:\x", capacity: 1000, measure: _ => 2000);
+        Assert.Equal(DeleteOutcome.TooLargeForRecycleBin, a.SendToRecycleBin(@"C:\x", 1, false).Outcome);
+        Assert.Empty(bin.Sent);
+    }
+
+    [Fact]
+    public void NegativeSize_IsNotTrusted()
+    {
+        var (a, bin) = Make(existing: @"C:\x", capacity: 1000, measure: _ => 5000);
+        Assert.Equal(DeleteOutcome.TooLargeForRecycleBin, a.SendToRecycleBin(@"C:\x", -1, false).Outcome);
+        Assert.Empty(bin.Sent);
+    }
+
+    [Fact]
+    public void MeasureFailure_RefusesFailClosed()
+    {
+        var (a, bin) = Make(existing: @"C:\x", measure: _ => throw new IOException("boom"));
+        Assert.Equal(DeleteOutcome.TooLargeForRecycleBin, a.SendToRecycleBin(@"C:\x", 1, false).Outcome);
+        Assert.Empty(bin.Sent);
+    }
+
+    [Fact]
+    public void RealMeasurer_SumsFiles_AndDoesNotFollowJunctions()
+    {
+        using var t = new TempTree();
+        var f1 = t.File(@"d\a.bin", 100);
+        t.File(@"d\sub\b.bin", 250);
+        t.File(@"other\big.bin", 100000);
+        t.Junction(@"d\link", "other");
+        Assert.Equal(350, DiskActions.MeasureOnDisk(Path.Combine(t.Root, "d")));
+        Assert.Equal(100, DiskActions.MeasureOnDisk(f1));
+    }
+
+    [Theory]
+    [InlineData(@"\\?\C:\Windows\x")]
+    [InlineData(@"\\.\C:\Windows\x")]
+    [InlineData(@"relative\path")]
+    [InlineData(@"C:foo")]
+    public void UnsupportedPaths_AreRejected_WithoutThrowing(string path)
+    {
+        var (a, bin) = Make(existing: path);
+        var r = a.SendToRecycleBin(path, 1, true);
+        Assert.Equal(DeleteOutcome.Failed, r.Outcome);
+        Assert.Equal("unsupported path", r.Detail);
+        Assert.Empty(bin.Sent);
+    }
+
     // Profile under a real temp dir so .gradle exists on disk; Check/FindProtectedWithin only need rules from env.
     private (DiskActions, FakeRecycleBin) MakeWithProfile(string profile)
     {
@@ -76,7 +124,7 @@ public class DiskActionsTests : IDisposable
         _files.Add(settings);
         var env = new FakeEnvironmentInfo { UserProfile = profile, LocalAppData = profile + @"\AppData\Local", RoamingAppData = profile + @"\AppData\Roaming" };
         var bin = new FakeRecycleBin();
-        return (new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin, p => Directory.Exists(p)), bin);
+        return (new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin, p => Directory.Exists(p), _ => 0), bin);
     }
 
     [Fact] public void ShellRecycleBin_DoubleNull_AppendsTwoNulls() => Assert.Equal("C:\\a\0\0", ShellRecycleBin.DoubleNull(@"C:\a"));

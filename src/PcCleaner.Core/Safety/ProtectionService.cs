@@ -149,6 +149,14 @@ public sealed class ProtectionService
     /// First protection rule whose root lies strictly below <paramref name="directoryPath"/>: recycling the
     /// directory would take that protected item with it. Null for non-directories or when nothing protected is inside.
     /// </summary>
+    private static readonly ProtectionInfo Unverifiable = new(ProtectionReason.System, "could not verify contents");
+
+    // Test seams: let tests make the on-disk scans throw.
+    internal Func<string, string, IEnumerable<string>> EnumerateDirectories { get; set; } =
+        (d, pattern) => Directory.EnumerateDirectories(d, pattern);
+    internal Func<string, string, EnumerationOptions, IEnumerable<string>> EnumerateFiles { get; set; } =
+        (d, pattern, o) => Directory.EnumerateFiles(d, pattern, o);
+
     public ProtectionInfo? FindProtectedWithin(string directoryPath)
     {
         var dir = PathUtil.Normalize(directoryPath);
@@ -161,27 +169,27 @@ public sealed class ProtectionService
                 return new ProtectionInfo(r.Reason, r.Rule);
 
         if (PathUtil.IsDriveRoot(dir))
-            return new ProtectionInfo(ProtectionReason.System, @"<drive>:" + DriveRootNames[0]);
+            return new ProtectionInfo(ProtectionReason.System, @"<drive>:\" + DriveRootNames[0]);
 
         // %LOCALAPPDATA%\Packages\*CanonicalGroupLimited* (pattern rule, resolved on disk)
         if (_packagesDir is not null && PathUtil.IsSameOrUnder(_packagesDir, dir) && Directory.Exists(_packagesDir))
         {
             try
             {
-                var hit = Directory.EnumerateDirectories(_packagesDir, "*CanonicalGroupLimited*").FirstOrDefault();
+                var hit = EnumerateDirectories(_packagesDir, "*CanonicalGroupLimited*").FirstOrDefault();
                 if (hit is not null) return new ProtectionInfo(ProtectionReason.Wsl, @"%LOCALAPPDATA%\Packages\*CanonicalGroupLimited*");
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            catch (Exception) { return Unverifiable; } // fail closed
         }
 
         // ext4.vhdx anywhere below
         try
         {
             var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            if (Directory.EnumerateFiles(dir, "ext4.vhdx", opts).Any())
+            if (EnumerateFiles(dir, "ext4.vhdx", opts).Any())
                 return new ProtectionInfo(ProtectionReason.Wsl, "ext4.vhdx");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        catch (Exception) { return Unverifiable; } // fail closed
 
         return null;
     }
