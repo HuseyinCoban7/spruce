@@ -54,6 +54,7 @@ export const tr = {
     recycle: "Geri Dönüşüm Kutusu'na gönder",
     protect: 'Koruma listesine ekle',
     forItem: (action: string, name: string) => `${action}: ${name}`,
+    sending: 'Gönderiliyor…',
   },
   protection: {
     System: 'Windows sistem dosyası',
@@ -78,6 +79,11 @@ export const tr = {
     TooLargeForRecycleBin: 'Bu öğe Geri Dönüşüm Kutusu için çok büyük. Bu ekranda kalıcı silme yapılmaz.',
     Failed: 'Silinemedi: öğe kullanımda olabilir.',
     NotFound: 'Öğe artık yerinde değil.',
+  } as Record<string, string>,
+  // Keyed by DeleteResult.Detail; wins over the plain outcome message when present.
+  outcomeDetail: {
+    'capacity unknown': 'Geri Dönüşüm Kutusu kapasitesi okunamadı; güvenlik için silme yapılmadı.',
+    'access denied': 'Erişim reddedildi. Yönetici olarak yeniden başlatmayı deneyin.',
   } as Record<string, string>,
   toast: {
     protectAdded: (name: string) => `${name} koruma listesine eklendi.`,

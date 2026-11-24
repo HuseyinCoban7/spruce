@@ -35,6 +35,8 @@ public class DiskActionsTests : IDisposable
     [Fact] public void Personal_WithConfirmation_IsRecycled()       { var (a, bin) = Make(existing: @"C:\Users\u\Documents\a"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\Users\u\Documents\a", 1, true).Outcome); Assert.Single(bin.Sent); }
     [Fact] public void LargerThanBinCapacity_IsRefused_NeverDeleted() { var (a, bin) = Make(existing: @"C:\big.iso", capacity: 1000); Assert.Equal(DeleteOutcome.TooLargeForRecycleBin, a.SendToRecycleBin(@"C:\big.iso", 1001, false).Outcome); Assert.Empty(bin.Sent); }
     [Fact] public void UnknownCapacity_IsRefused()                  { var (a, _) = Make(existing: @"C:\x", capacity: null); Assert.Equal(DeleteOutcome.TooLargeForRecycleBin, a.SendToRecycleBin(@"C:\x", 1, false).Outcome); }
+    [Fact] public void UnknownCapacity_HasCapacityUnknownDetail()   { var (a, bin) = Make(existing: @"C:\x", capacity: null); Assert.Equal("capacity unknown", a.SendToRecycleBin(@"C:\x", 1, false).Detail); Assert.Empty(bin.Sent); }
+    [Fact] public void TooLarge_HasNoDetail()                       { var (a, _) = Make(existing: @"C:\x", capacity: 10); Assert.Null(a.SendToRecycleBin(@"C:\x", 11, false).Detail); }
     [Fact] public void MissingPath_IsNotFound()                     { var (a, _) = Make(); Assert.Equal(DeleteOutcome.NotFound, a.SendToRecycleBin(@"C:\yok", 1, false).Outcome); }
     [Fact] public void LockedFile_ReturnsFailedWithDetail()         { var (a, _) = Make(existing: @"C:\x", sendFails: "in use"); var r = a.SendToRecycleBin(@"C:\x", 1, false); Assert.Equal(DeleteOutcome.Failed, r.Outcome); Assert.Equal("in use", r.Detail); }
     [Fact] public void PlainFile_IsRecycled()                       { var (a, bin) = Make(existing: @"C:\Games\x.bin"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\Games\x.bin", 1, false).Outcome); Assert.Equal([@"C:\Games\x.bin"], bin.Sent); }
@@ -136,4 +138,22 @@ public class DiskActionsTests : IDisposable
         Assert.Equal("{1234-abcd}", ShellRecycleBin.ExtractVolumeGuid(@"\\?\Volume{1234-abcd}\"));
         Assert.Null(ShellRecycleBin.ExtractVolumeGuid(@"C:\"));
     }
+
+    [Theory]
+    [InlineData(0x78, "access denied")]   // DE_ACCESSDENIEDSRC
+    [InlineData(0x5, "access denied")]    // ERROR_ACCESS_DENIED
+    [InlineData(0x20, "SHFileOperation 0x20")]
+    [InlineData(0x7C, "SHFileOperation 0x7C")]
+    public void ShellRecycleBin_DescribeError(int code, string expected) => Assert.Equal(expected, ShellRecycleBin.DescribeError(code));
+
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData(0, 0, false)]
+    [InlineData(1, null, true)]
+    [InlineData(null, 1, true)]
+    [InlineData(0, 1, true)]
+    [InlineData("1", null, false)]  // policy is a REG_DWORD; other kinds are ignored
+    [InlineData(2, null, false)]
+    public void ShellRecycleBin_NoRecycleFilesPolicy(object? hkcu, object? hklm, bool disabled) =>
+        Assert.Equal(disabled, ShellRecycleBin.PolicyDisablesRecycling(hkcu, hklm));
 }

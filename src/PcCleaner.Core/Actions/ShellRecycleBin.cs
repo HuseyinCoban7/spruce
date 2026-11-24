@@ -45,13 +45,26 @@ public sealed class ShellRecycleBin : IRecycleBin
         return open >= 0 && close > open ? volumeName[open..(close + 1)] : null;
     }
 
+    private const int DE_ACCESSDENIEDSRC = 0x78;
+    private const int ERROR_ACCESS_DENIED = 0x5;
+
+    /// <summary>Stable detail for the UI: "access denied" for permission failures, else the raw code.</summary>
+    internal static string DescribeError(int code) =>
+        code is DE_ACCESSDENIEDSRC or ERROR_ACCESS_DENIED ? "access denied" : $"SHFileOperation 0x{code:X}";
+
+    /// <summary>Explorer policy NoRecycleFiles = 1 (HKCU or HKLM) makes the shell delete permanently.</summary>
+    internal static bool PolicyDisablesRecycling(object? hkcuValue, object? hklmValue) =>
+        hkcuValue is int cu && cu == 1 || hklmValue is int lm && lm == 1;
+
+    private const string ExplorerPolicies = @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+
     public bool TrySend(string path, out string? error)
     {
         try
         {
             var op = new SHFILEOPSTRUCTW { wFunc = FO_DELETE, pFrom = DoubleNull(path), fFlags = DeleteFlags };
             var code = SHFileOperationW(ref op);
-            if (code != 0) { error = $"SHFileOperation 0x{code:X}"; return false; }
+            if (code != 0) { error = DescribeError(code); return false; }
             if (op.fAnyOperationsAborted) { error = "SHFileOperation aborted"; return false; }
             error = null;
             return true;
@@ -67,6 +80,10 @@ public sealed class ShellRecycleBin : IRecycleBin
     {
         try
         {
+            using (var cu = Registry.CurrentUser.OpenSubKey(ExplorerPolicies))
+            using (var lm = Registry.LocalMachine.OpenSubKey(ExplorerPolicies))
+                if (PolicyDisablesRecycling(cu?.GetValue("NoRecycleFiles"), lm?.GetValue("NoRecycleFiles"))) return 0;
+
             var root = Path.GetPathRoot(Path.GetFullPath(path));
             if (string.IsNullOrEmpty(root)) return null;
             var buf = new char[64];

@@ -26,6 +26,10 @@ p { margin: 0; }
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .usage, .muted { color: var(--muted); }
 .hint { color: var(--muted); padding: 40px 0; text-align: center; }
+.notice { color: var(--warn); margin: 0 0 6px; }
+.fallback-reason { margin: 4px 0 8px; font-size: 12px; }
+.item.busy { opacity: 0.6; }
+.busy-label { color: var(--muted); font-style: italic; margin-left: 8px; }
 
 button { font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
 button:hover:not(:disabled) { background: #3a3a40; }

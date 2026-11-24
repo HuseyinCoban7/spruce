@@ -13,8 +13,9 @@ export default function ConfirmDialog({ name, sizeBytes, personal, onConfirm, on
   const okRef = useRef<HTMLButtonElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
 
+  // Safe default: focus starts on "Vazgeç", so Enter cancels; confirming needs a deliberate choice.
   useEffect(() => {
-    okRef.current?.focus()
+    cancelRef.current?.focus()
   }, [])
 
   function onKeyDown(e: React.KeyboardEvent) {

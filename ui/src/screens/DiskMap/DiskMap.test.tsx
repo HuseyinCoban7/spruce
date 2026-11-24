@@ -115,7 +115,7 @@ test('non-personal item recycle sends personalConfirmed=false after confirm', as
   expect(dialog).toHaveAttribute('aria-modal', 'true')
   expect(within(dialog).queryByText(tr.confirm.personal)).toBeNull()
   expect(within(dialog).getByText(tr.confirm.body('big.iso', 800))).toBeInTheDocument()
-  expect(within(dialog).getByRole('button', { name: tr.confirm.ok })).toHaveFocus()
+  expect(within(dialog).getByRole('button', { name: tr.confirm.cancel })).toHaveFocus()
   await user.click(within(dialog).getByRole('button', { name: tr.confirm.ok }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(calls).toContainEqual(['disk.recycle', { path: 'C:\\big.iso', sizeBytes: 800, personalConfirmed: false }])
@@ -243,4 +243,66 @@ test('scan.fallback shows the switching notice; fallbackReason is shown under th
   const reason = await screen.findByText(tr.scan.fallbackReason('volume busy'))
   expect(reason).toHaveClass('muted')
   expect(screen.queryByText(tr.scan.fallbackStarted)).toBeNull()
+})
+
+test('while a recycle is pending the row shows Gönderiliyor…, its actions are disabled and a second recycle is not sent', async () => {
+  const user = userEvent.setup()
+  await renderLoaded(PERSONAL)
+  let finish!: (v: unknown) => void
+  responses['disk.recycle'] = () => new Promise((res) => (finish = res))
+  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
+  const row = screen.getByRole('listitem', { name: 'big.iso' })
+  expect(within(row).getByText('Gönderiliyor…')).toBeInTheDocument()
+  expect(tr.actions.sending).toBe('Gönderiliyor…')
+  for (const b of within(row).getAllByRole('button')) expect(b).toBeDisabled()
+  // second recycle attempts: same item and another item
+  await user.click(within(row).getByRole('button', { name: new RegExp(tr.actions.recycle) }))
+  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': Belgelerim') }))
+  const dialog = screen.queryByRole('dialog')
+  if (dialog) await user.click(within(dialog).getByRole('button', { name: tr.confirm.ok }))
+  expect(calls.filter(([m]) => m === 'disk.recycle').length).toBe(1)
+  await act(async () => finish({ outcome: 'Recycled', detail: null }))
+  await screen.findByText(tr.outcome.Recycled)
+  expect(screen.queryByText('Gönderiliyor…')).toBeNull()
+})
+
+test('treemap tile of the item being recycled is not clickable while pending', async () => {
+  const user = userEvent.setup()
+  await renderLoaded(PERSONAL)
+  let finish!: (v: unknown) => void
+  responses['disk.recycle'] = () => new Promise((res) => (finish = res))
+  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': Belgelerim') }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
+  const before = calls.filter(([m]) => m === 'disk.children').length
+  const tile = screen.getByRole('img', { name: /^Belgelerim – / })
+  await user.click(tile)
+  expect(calls.filter(([m]) => m === 'disk.children').length).toBe(before)
+  await act(async () => finish({ outcome: 'Failed', detail: null }))
+  await screen.findByText(tr.outcome.Failed)
+})
+
+test.each([
+  ['TooLargeForRecycleBin', 'capacity unknown', 'Geri Dönüşüm Kutusu kapasitesi okunamadı; güvenlik için silme yapılmadı.'],
+  ['Failed', 'access denied', 'Erişim reddedildi. Yönetici olarak yeniden başlatmayı deneyin.'],
+  ['TooLargeForRecycleBin', null, tr.outcome.TooLargeForRecycleBin],
+  ['Failed', 'SHFileOperation 0x20', tr.outcome.Failed],
+])('outcome %s with detail %s shows the matching Turkish message', async (outcome, detail, text) => {
+  responses['disk.recycle'] = () => ({ outcome, detail })
+  const user = userEvent.setup()
+  await renderLoaded()
+  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
+  expect(await screen.findByText(text)).toBeInTheDocument()
+})
+
+test('confirm dialog focuses Vazgeç first and Enter cancels instead of confirming', async () => {
+  const user = userEvent.setup()
+  await renderLoaded()
+  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
+  const dialog = screen.getByRole('dialog')
+  expect(within(dialog).getByRole('button', { name: tr.confirm.cancel })).toHaveFocus()
+  await user.keyboard('{Enter}')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(calls.find(([m]) => m === 'disk.recycle')).toBeUndefined()
 })

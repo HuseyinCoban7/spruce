@@ -11,9 +11,11 @@ const H = 360
 interface Props {
   items: DiskItem[]
   onOpen: (item: DiskItem) => void
+  /** fullPath of the item being sent to the Recycle Bin; its tile is not clickable meanwhile. */
+  pendingPath?: string | null
 }
 
-export default function Treemap({ items, onOpen }: Props) {
+export default function Treemap({ items, onOpen, pendingPath = null }: Props) {
   const tiles = useMemo(() => {
     const sized = items.filter((i) => i.sizeBytes > 0)
     if (sized.length === 0) return []
@@ -33,7 +35,7 @@ export default function Treemap({ items, onOpen }: Props) {
       {tiles.map(({ item, x, y, w, h }) => {
         const locked = protectionText(item) !== null
         const kind = locked ? 'locked' : item.isDirectory ? 'dir' : 'file'
-        const clickable = item.isDirectory
+        const clickable = item.isDirectory && item.fullPath !== pendingPath
         const label = `${item.name} – ${formatBytes(item.sizeBytes)}`
         return (
           <g

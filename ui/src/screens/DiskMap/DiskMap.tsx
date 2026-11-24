@@ -47,6 +47,9 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
   const [loading, setLoading] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
   const [confirming, setConfirming] = useState<DiskItem | null>(null)
+  // fullPath of the item whose disk.recycle is in flight (state for rendering, ref for synchronous guarding).
+  const [pending, setPending] = useState<string | null>(null)
+  const pendingRef = useRef<string | null>(null)
   const latest = useRef(0)
 
   const fail = useCallback((e: unknown) => setToast({ kind: 'error', text: errorText(e) }), [])
@@ -146,21 +149,32 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
     }
   }
 
+  function askRecycle(item: DiskItem) {
+    if (pendingRef.current === null) setConfirming(item)
+  }
+
   async function recycle(item: DiskItem) {
     setConfirming(null)
+    // One recycle at a time: a second request while one is in flight is dropped.
+    if (pendingRef.current !== null) return
+    pendingRef.current = item.fullPath
+    setPending(item.fullPath)
     try {
-      const r = await bridge.call<{ outcome: string }>('disk.recycle', {
+      const r = await bridge.call<{ outcome: string; detail?: string | null }>('disk.recycle', {
         path: item.fullPath,
         sizeBytes: item.sizeBytes,
         personalConfirmed: item.isPersonal,
       })
-      const msg = tr.outcome[r.outcome]
+      const msg = (r.detail && tr.outcomeDetail[r.detail]) || tr.outcome[r.outcome]
       const text = msg ?? tr.error.internal
       const ok = r.outcome === 'Recycled'
       setToast({ kind: ok ? 'info' : 'error', text })
-      if (ok) await reload()
+      if (ok || r.outcome === 'NotFound') await reload()
     } catch (e) {
       fail(e)
+    } finally {
+      pendingRef.current = null
+      setPending(null)
     }
   }
 
@@ -234,7 +248,7 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
             <span className="muted">{loading ? tr.diskMap.loading : summary ?? formatBytes(listing.sizeBytes)}</span>
           </div>
           {fallbackReason && <p className="muted fallback-reason">{tr.scan.fallbackReason(fallbackReason)}</p>}
-          <Treemap items={listing.items} onOpen={openDir} />
+          <Treemap items={listing.items} onOpen={openDir} pendingPath={pending} />
           {listing.items.length === 0 ? (
             <p className="hint">{tr.diskMap.emptyFolder}</p>
           ) : (
@@ -244,7 +258,8 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
               onOpen={openDir}
               onExplorer={openInExplorer}
               onProtect={addProtection}
-              onRecycle={setConfirming}
+              onRecycle={askRecycle}
+              pendingPath={pending}
             />
           )}
           {listing.smallFilesCount > 0 && (

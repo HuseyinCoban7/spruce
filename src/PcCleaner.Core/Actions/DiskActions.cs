@@ -47,7 +47,7 @@ public sealed class DiskActions
 
         var capacity = _bin.GetMaxCapacityBytes(path);
         if (capacity is null || effective > capacity.Value)
-            return new(DeleteOutcome.TooLargeForRecycleBin, capacity is null ? "Recycle Bin capacity unknown" : null);
+            return new(DeleteOutcome.TooLargeForRecycleBin, capacity is null ? "capacity unknown" : null);
 
         return _bin.TrySend(path, out var error)
             ? new(DeleteOutcome.Recycled, null)
