@@ -5,12 +5,6 @@ namespace PcCleaner.Core.Safety;
 
 public sealed class WindowsEnvironmentInfo : IEnvironmentInfo
 {
-    private static readonly string[] DevToolNames =
-    [
-        "JDK", "Java(TM)", "OpenJDK", "Temurin", "Node.js", "Python", "Git", "Docker Desktop",
-        "IntelliJ", "JetBrains", "Visual Studio Code", "Android Studio", "Microsoft Visual Studio",
-    ];
-
     private static readonly string[] UninstallKeys =
     [
         @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
@@ -117,7 +111,7 @@ public sealed class WindowsEnvironmentInfo : IEnvironmentInfo
                         var display = sub.GetValue("DisplayName") as string;
                         var location = (sub.GetValue("InstallLocation") as string)?.Trim().Trim('"');
                         if (string.IsNullOrWhiteSpace(display) || string.IsNullOrWhiteSpace(location)) continue;
-                        if (!DevToolNames.Any(n => display.Contains(n, StringComparison.OrdinalIgnoreCase))) continue;
+                        if (!DevToolMatcher.IsDevTool(display)) continue;
                         if (seen.Add(location)) dirs.Add(location);
                     }
                     catch (Exception) { /* skip bad subkey */ }
