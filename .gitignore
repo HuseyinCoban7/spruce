@@ -1,1 +1,8 @@
 .superpowers/
+bin/
+obj/
+node_modules/
+ui/dist/
+src/PcCleaner.App/wwwroot/
+*.user
+.vs/
