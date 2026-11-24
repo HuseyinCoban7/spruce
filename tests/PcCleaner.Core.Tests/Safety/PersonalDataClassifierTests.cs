@@ -1,0 +1,24 @@
+using PcCleaner.Core.Safety;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Safety;
+
+public class PersonalDataClassifierTests
+{
+    [Fact]
+    public void IsPersonal_TrueUnderKnownFoldersAndOneDrive_FalseElsewhere()
+    {
+        var c = new PersonalDataClassifier(new FakeEnvironmentInfo { OneDriveDir = @"C:\Users\u\OneDrive" });
+        Assert.True(c.IsPersonal(@"C:\Users\u\Documents\a.docx"));
+        Assert.True(c.IsPersonal(@"C:\Users\u\OneDrive\x"));
+        Assert.False(c.IsPersonal(@"C:\Users\u\AppData\Local\Temp"));
+    }
+
+    [Fact]
+    public void IsPersonal_FolderItselfAndCaseInsensitive_NotSiblingPrefix()
+    {
+        var c = new PersonalDataClassifier(new FakeEnvironmentInfo());
+        Assert.True(c.IsPersonal(@"c:\users\u\downloads\"));
+        Assert.False(c.IsPersonal(@"C:\Users\u\DocumentsBackup\a"));
+    }
+}

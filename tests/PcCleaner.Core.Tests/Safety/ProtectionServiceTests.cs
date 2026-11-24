@@ -1,0 +1,147 @@
+using PcCleaner.Core.Safety;
+using PcCleaner.Core.Settings;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Safety;
+
+public class ProtectionServiceTests : IDisposable
+{
+    private readonly List<string> _files = new();
+
+    public void Dispose() { foreach (var f in _files) File.Delete(f); }
+
+    private string TempFile() { var f = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json"); _files.Add(f); return f; }
+
+    private ProtectionService Svc(Dictionary<string, string>? env = null, string[]? dev = null) =>
+        new(new FakeEnvironmentInfo
+        {
+            EnvironmentVariables = new Dictionary<string, string>(env ?? new(), StringComparer.OrdinalIgnoreCase),
+            DevToolInstallDirs = dev ?? [],
+        }, new SettingsStore(TempFile()));
+
+    [Fact] public void Check_ProtectsWindowsDirAndBelow() => Assert.Equal(ProtectionReason.System, Svc().Check(@"C:\Windows\System32\x.dll")!.Reason);
+    [Fact] public void Check_ProtectsPathUnderJavaHome() => Assert.Equal(ProtectionReason.EnvironmentVariable, Svc(env: new() { ["JAVA_HOME"] = @"C:\Java\jdk-21" }).Check(@"C:\Java\jdk-21\bin")!.Reason);
+    [Fact] public void Check_DoesNotMatchSiblingWithSamePrefix() => Assert.Null(Svc(dev: [@"C:\Program Files\Git"]).Check(@"C:\Program Files\GitHub Desktop"));
+    [Fact] public void Check_IsCaseInsensitive_AndIgnoresTrailingSeparator() => Assert.NotNull(Svc(dev: [@"C:\Program Files\Git\"]).Check(@"c:\program files\git"));
+
+    [Fact]
+    public void Check_IgnoresPathEntriesThatAreDriveRootOrUserProfile()
+    {
+        var s = Svc(env: new() { ["PATH"] = @"C:\;C:\Users\u;C:\tools\bin" });
+        Assert.Null(s.Check(@"C:\Games\x"));
+        Assert.Null(s.Check(@"C:\Users\u\Videos"));
+        Assert.NotNull(s.Check(@"C:\tools\bin\a.exe"));
+    }
+
+    [Fact]
+    public void Check_ProtectsSshGitconfigAndGradleProperties_ButNotGradleCaches()
+    {
+        var s = Svc();
+        Assert.Equal(ProtectionReason.DevConfig, s.Check(@"C:\Users\u\.ssh\id_ed25519")!.Reason);
+        Assert.NotNull(s.Check(@"C:\Users\u\.gitconfig"));
+        Assert.NotNull(s.Check(@"C:\Users\u\.gradle\gradle.properties"));
+        Assert.Null(s.Check(@"C:\Users\u\.gradle\caches\modules-2"));
+    }
+
+    [Fact] public void Check_ProtectsAnyExt4Vhdx() => Assert.Equal(ProtectionReason.Wsl, Svc().Check(@"D:\wsl\Ubuntu\ext4.vhdx")!.Reason);
+
+    [Fact]
+    public void UserPaths_PersistAcrossInstances()
+    {
+        var file = TempFile();
+        new ProtectionService(new FakeEnvironmentInfo(), new SettingsStore(file)).AddUserPath(@"C:\Projeler");
+        Assert.Equal(ProtectionReason.User, new ProtectionService(new FakeEnvironmentInfo(), new SettingsStore(file)).Check(@"C:\Projeler\a")!.Reason);
+    }
+
+    [Fact]
+    public void UserPaths_AddIsNormalizedAndDeduplicated_RemoveWorks()
+    {
+        var s = Svc();
+        s.AddUserPath(@"C:\Projeler\");
+        s.AddUserPath(@"c:\projeler");
+        Assert.Equal([@"C:\Projeler"], s.UserPaths);
+        s.RemoveUserPath(@"C:\PROJELER");
+        Assert.Empty(s.UserPaths);
+        Assert.Null(s.Check(@"C:\Projeler\a"));
+    }
+
+    [Theory]
+    [InlineData(@"D:\System Volume Information\x")]
+    [InlineData(@"E:\$Recycle.Bin\S-1-5\f")]
+    [InlineData(@"C:\pagefile.sys")]
+    [InlineData(@"d:\HIBERFIL.SYS")]
+    [InlineData(@"F:\swapfile.sys")]
+    public void Check_ProtectsSystemEntriesAtRootOfAnyDrive(string path) =>
+        Assert.Equal(ProtectionReason.System, Svc().Check(path)!.Reason);
+
+    [Fact]
+    public void Check_SystemNamesBelowDriveRootAreNotMatched() =>
+        Assert.Null(Svc().Check(@"D:\data\$Recycle.Bin\x"));
+
+    [Fact]
+    public void Check_EnvVarNamesAreCaseInsensitive_AndPathEntriesAreCleaned()
+    {
+        var s = Svc(env: new()
+        {
+            ["Path"] = @" ""C:\Quoted Dir\bin"" ;;%TOOLS%\sub\;%UNKNOWN_VAR_XYZ%\x;relative\bin",
+            ["TOOLS"] = @"D:\tools",
+            ["java_home"] = @"""C:\Java\jdk-17\""",
+        });
+        Assert.NotNull(s.Check(@"C:\Quoted Dir\bin\a"));
+        Assert.NotNull(s.Check(@"D:\tools\sub\x"));
+        Assert.NotNull(s.Check(@"C:\Java\jdk-17\bin"));
+        Assert.Null(s.Check(@"D:\other"));
+    }
+
+    [Fact]
+    public void Check_DoesNotProtectGradleUserHome() =>
+        Assert.Null(Svc(env: new() { ["GRADLE_USER_HOME"] = @"C:\gradle-home" }).Check(@"C:\gradle-home\caches"));
+
+    [Fact]
+    public void Check_DevToolDriveRootIsIgnored() =>
+        Assert.Null(Svc(dev: [@"C:\"]).Check(@"C:\Games\x"));
+
+    [Fact]
+    public void Check_ProtectsJdksAndAndroidSdk()
+    {
+        var s = Svc();
+        Assert.Equal(ProtectionReason.DevTool, s.Check(@"C:\Users\u\.jdks\temurin-21\bin")!.Reason);
+        Assert.Equal(ProtectionReason.DevTool, s.Check(@"C:\Users\u\AppData\Local\Android\Sdk\platforms")!.Reason);
+    }
+
+    [Fact]
+    public void Check_ProtectsJetBrainsVsCodeUserAndNpmrcAndM2Settings()
+    {
+        var s = Svc();
+        Assert.NotNull(s.Check(@"C:\Users\u\AppData\Roaming\JetBrains\IdeaIC\x"));
+        Assert.NotNull(s.Check(@"C:\Users\u\AppData\Roaming\Code\User\settings.json"));
+        Assert.Null(s.Check(@"C:\Users\u\AppData\Roaming\Code\Cache"));
+        Assert.NotNull(s.Check(@"C:\Users\u\.npmrc"));
+        Assert.NotNull(s.Check(@"C:\Users\u\.m2\settings.xml"));
+        Assert.Null(s.Check(@"C:\Users\u\.m2\repository\x"));
+        Assert.NotNull(s.Check(@"C:\Users\u\.vscode\extensions"));
+    }
+
+    [Fact]
+    public void Check_ProtectsWslDistroPackagesAndDockerWsl()
+    {
+        var s = Svc();
+        var pk = @"C:\Users\u\AppData\Local\Packages\";
+        Assert.Equal(ProtectionReason.Wsl, s.Check(pk + @"CanonicalGroupLimited.Ubuntu_79rhkp1fndgsc\LocalState\x")!.Reason);
+        Assert.Null(s.Check(pk + @"Microsoft.WindowsStore_8wekyb3d8bbwe\x"));
+        Assert.Null(s.Check(@"C:\Users\u\AppData\Local\Packages"));
+        Assert.Equal(ProtectionReason.Wsl, s.Check(@"C:\Users\u\AppData\Local\Docker\wsl\data")!.Reason);
+    }
+
+    [Fact]
+    public void Check_ReturnsMostSpecificMatch()
+    {
+        var s = Svc(env: new() { ["PATH"] = @"C:\Users\u\.ssh" });
+        s.AddUserPath(@"C:\Users\u\.ssh\keys");
+        Assert.Equal(ProtectionReason.User, s.Check(@"C:\Users\u\.ssh\keys\k")!.Reason);
+    }
+
+    [Fact]
+    public void Check_RejectsRelativePath() =>
+        Assert.Throws<ArgumentException>(() => Svc().Check(@"foo\bar"));
+}

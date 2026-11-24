@@ -1,0 +1,168 @@
+using System.Text.RegularExpressions;
+using PcCleaner.Core.Settings;
+
+namespace PcCleaner.Core.Safety;
+
+public sealed class ProtectionService
+{
+    private static readonly string[] EnvVarNames =
+        ["JAVA_HOME", "JDK_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT", "MAVEN_HOME", "M2_HOME", "GRADLE_HOME", "NVM_HOME", "PYTHONHOME"];
+
+    private static readonly string[] DriveRootNames =
+        ["System Volume Information", "$Recycle.Bin", "pagefile.sys", "hiberfil.sys", "swapfile.sys"];
+
+    private static readonly Regex VarRef = new("%([^%]+)%", RegexOptions.Compiled);
+
+    private readonly SettingsStore _settings;
+    private readonly object _gate = new();
+    private readonly List<(string Root, ProtectionReason Reason, string Rule)> _autoRules = new();
+    private readonly string? _packagesDir;
+    private List<string> _userPaths;
+    private (string Root, ProtectionReason Reason, string Rule)[] _userRules = [];
+
+    public ProtectionService(IEnvironmentInfo env, SettingsStore settings)
+    {
+        _settings = settings;
+        var vars = new Dictionary<string, string>(env.EnvironmentVariables, StringComparer.OrdinalIgnoreCase);
+        var profile = Absolute(env.UserProfile);
+
+        // Never lock a whole drive or the whole profile through a too-broad entry.
+        bool TooBroad(string p) => PathUtil.IsDriveRoot(p) || (profile is not null && p.Equals(profile, StringComparison.OrdinalIgnoreCase));
+        void AddBroadChecked(string? raw, ProtectionReason reason, string rule)
+        {
+            var p = Absolute(Expand(raw, vars));
+            if (p is not null && !TooBroad(p)) _autoRules.Add((p, reason, rule));
+        }
+        void Add(string? p, ProtectionReason reason, string rule)
+        {
+            var n = Absolute(p);
+            if (n is not null) _autoRules.Add((n, reason, rule));
+        }
+
+        // System
+        Add(env.WindowsDir, ProtectionReason.System, "Windows");
+
+        // Environment variables
+        foreach (var name in EnvVarNames)
+            if (vars.TryGetValue(name, out var v)) AddBroadChecked(v, ProtectionReason.EnvironmentVariable, "%" + name + "%");
+        if (vars.TryGetValue("PATH", out var path))
+            foreach (var entry in path.Split(';'))
+                AddBroadChecked(entry.Trim().Trim('"').Trim(), ProtectionReason.EnvironmentVariable, "PATH");
+
+        // Dev tools
+        foreach (var d in env.DevToolInstallDirs) AddBroadChecked(d.Trim().Trim('"'), ProtectionReason.DevTool, "Dev tool install");
+        if (profile is not null) Add(Path.Combine(profile, ".jdks"), ProtectionReason.DevTool, @"%USERPROFILE%\.jdks");
+        var local = Absolute(env.LocalAppData);
+        if (local is not null) Add(Path.Combine(local, "Android", "Sdk"), ProtectionReason.DevTool, @"%LOCALAPPDATA%\Android\Sdk");
+
+        // Dev config
+        if (profile is not null)
+            foreach (var rel in new[] { ".ssh", ".gitconfig", ".npmrc", @".m2\settings.xml", @".gradle\gradle.properties", ".vscode" })
+                Add(Path.Combine(profile, rel), ProtectionReason.DevConfig, @"%USERPROFILE%\" + rel);
+        var roaming = Absolute(env.RoamingAppData);
+        if (roaming is not null)
+        {
+            Add(Path.Combine(roaming, "JetBrains"), ProtectionReason.DevConfig, @"%APPDATA%\JetBrains");
+            Add(Path.Combine(roaming, @"Code\User"), ProtectionReason.DevConfig, @"%APPDATA%\Code\User");
+        }
+
+        // WSL
+        if (local is not null)
+        {
+            Add(Path.Combine(local, "Docker", "wsl"), ProtectionReason.Wsl, @"%LOCALAPPDATA%\Docker\wsl");
+            _packagesDir = Path.Combine(local, "Packages");
+        }
+
+        _userPaths = _settings.Load().UserProtectedPaths.Select(Absolute).OfType<string>().ToList();
+        RebuildUserRules();
+    }
+
+    public IReadOnlyList<string> UserPaths
+    {
+        get { lock (_gate) return _userPaths.ToArray(); }
+    }
+
+    public void AddUserPath(string path)
+    {
+        var n = PathUtil.Normalize(path);
+        lock (_gate)
+        {
+            if (_userPaths.Any(p => p.Equals(n, StringComparison.OrdinalIgnoreCase))) return;
+            _userPaths.Add(n);
+            RebuildUserRules();
+            _settings.Save(new AppSettings { UserProtectedPaths = _userPaths.ToList() });
+        }
+    }
+
+    public void RemoveUserPath(string path)
+    {
+        var n = PathUtil.Normalize(path);
+        lock (_gate)
+        {
+            if (_userPaths.RemoveAll(p => p.Equals(n, StringComparison.OrdinalIgnoreCase)) == 0) return;
+            RebuildUserRules();
+            _settings.Save(new AppSettings { UserProtectedPaths = _userPaths.ToList() });
+        }
+    }
+
+    /// <summary>Most specific (longest) matching rule, or null when the path may be touched.</summary>
+    public ProtectionInfo? Check(string path)
+    {
+        var p = PathUtil.Normalize(path);
+        (string Rule, ProtectionReason Reason, int Len)? best = null;
+        void Consider(ProtectionReason reason, string rule, int len)
+        {
+            if (best is null || len > best.Value.Len) best = (rule, reason, len);
+        }
+
+        (string Root, ProtectionReason Reason, string Rule)[] user;
+        lock (_gate) user = _userRules;
+        foreach (var r in _autoRules.Concat(user))
+            if (PathUtil.IsSameOrUnder(p, r.Root)) Consider(r.Reason, r.Rule, r.Root.Length);
+
+        // Drive-root system entries, by path shape <X>:\<name>
+        if (p.Length >= 3 && char.IsAsciiLetter(p[0]) && p[1] == ':' && p[2] == '\\')
+        {
+            var rest = p[3..];
+            var first = rest.Split('\\', 2)[0];
+            foreach (var n in DriveRootNames)
+                if (first.Equals(n, StringComparison.OrdinalIgnoreCase)) Consider(ProtectionReason.System, @"<drive>:\" + n, 3 + n.Length);
+        }
+
+        // %LOCALAPPDATA%\Packages\*CanonicalGroupLimited*
+        if (_packagesDir is not null && !p.Equals(_packagesDir, StringComparison.OrdinalIgnoreCase)
+            && PathUtil.IsSameOrUnder(p, _packagesDir))
+        {
+            var seg = p[(_packagesDir.Length + 1)..].Split('\\', 2)[0];
+            if (seg.Contains("CanonicalGroupLimited", StringComparison.OrdinalIgnoreCase))
+                Consider(ProtectionReason.Wsl, @"%LOCALAPPDATA%\Packages\*CanonicalGroupLimited*", _packagesDir.Length + 1 + seg.Length);
+        }
+
+        // ext4.vhdx anywhere
+        if (Path.GetFileName(p).Equals("ext4.vhdx", StringComparison.OrdinalIgnoreCase))
+            Consider(ProtectionReason.Wsl, "ext4.vhdx", p.Length);
+
+        return best is { } b ? new ProtectionInfo(b.Reason, b.Rule) : null;
+    }
+
+    private void RebuildUserRules() =>
+        _userRules = _userPaths.Select(p => (p, ProtectionReason.User, p)).ToArray();
+
+    /// <summary>Normalized absolute path, or null when empty / not absolute.</summary>
+    private static string? Absolute(string? p)
+    {
+        if (string.IsNullOrWhiteSpace(p)) return null;
+        try { return Path.IsPathFullyQualified(p) ? PathUtil.Normalize(p) : null; }
+        catch (ArgumentException) { return null; }
+        catch (NotSupportedException) { return null; }
+    }
+
+    private static string? Expand(string? raw, Dictionary<string, string> vars)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var s = VarRef.Replace(raw.Trim().Trim('"'), m =>
+            vars.TryGetValue(m.Groups[1].Value, out var v) ? v
+            : Environment.GetEnvironmentVariable(m.Groups[1].Value) ?? m.Value);
+        return s;
+    }
+}
