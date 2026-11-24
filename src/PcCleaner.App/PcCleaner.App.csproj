@@ -21,4 +21,15 @@
     <Content Include="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- A fresh clone has no wwwroot (it is build output of ui/): build the UI first so the window is never blank. -->
+  <Target Name="BuildUiIfMissing" BeforeTargets="BeforeBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' And !Exists('$(MSBuildProjectDirectory)\wwwroot\index.html')">
+    <Message Importance="high" Text="wwwroot\index.html bulunamadı; arayüz derleniyor (npm --prefix ../../ui run build)..." />
+    <Exec Command="npm --prefix ../../ui run build" WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreStandardErrorWarningFormat="true" />
+    <ItemGroup>
+      <!-- The glob above was evaluated before the UI existed; pick up the fresh output for copying. -->
+      <Content Include="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
 </Project>
