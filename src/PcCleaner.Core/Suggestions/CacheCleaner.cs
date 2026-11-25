@@ -16,13 +16,17 @@ namespace PcCleaner.Core.Suggestions;
 /// </remarks>
 public sealed class CacheCleaner
 {
-    private readonly CacheLocations _locations;
     private readonly ProtectionService _protection;
+    private readonly Func<CacheRoot, bool> _isAllowListed;
 
     public CacheCleaner(CacheLocations locations, ProtectionService protection)
+        : this(locations, protection, locations.IsAllowListed) { }
+
+    /// <param name="isAllowListed">Test seam: replaces the allow-list check so the pinned-root guard can be tested alone.</param>
+    internal CacheCleaner(CacheLocations locations, ProtectionService protection, Func<CacheRoot, bool> isAllowListed)
     {
-        _locations = locations;
         _protection = protection;
+        _isAllowListed = isAllowListed;
     }
 
     /// <summary>
@@ -41,7 +45,7 @@ public sealed class CacheCleaner
         RootContext? ctx = null;
         try
         {
-            try { ctx = RootContext.Open(root, _locations); }
+            try { ctx = RootContext.Open(root, _isAllowListed); }
             catch (Exception) { ctx = null; }
 
             foreach (var entry in entries)
@@ -95,9 +99,9 @@ public sealed class CacheCleaner
         public required string FinalPrefix { get; init; }
         public required SafeFileHandle Handle { get; init; }
 
-        public static RootContext? Open(CacheRoot? root, CacheLocations locations)
+        public static RootContext? Open(CacheRoot? root, Func<CacheRoot, bool> isAllowListed)
         {
-            if (root?.Path is null || !locations.IsAllowListed(root)) return null;
+            if (root?.Path is null || !isAllowListed(root)) return null;
             var path = PathUtil.Normalize(root.Path);
             var h = NoFollowFs.OpenPinnedDirectory(path, out _);
             if (h.IsInvalid) { h.Dispose(); return null; }

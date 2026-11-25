@@ -256,6 +256,60 @@ public class CacheCleanerTests
     }
 
     [Fact]
+    public void RootGuard_AllowListPassed_ButFinalPathDiffers_DeletesNothing()
+    {
+        // Isolates the pinned-root guard: the allow-list check is forced to pass (as if a junction appeared above the
+        // root after it was checked), so only "root final path == requested path" stands between us and the target.
+        using var s = new CacheSandbox();
+        var target = s.File(@"elsewhere\cache\a.tmp", 10, Old);
+        var targetDir = s.File(@"elsewhere\cache\sub\b.tmp", 10, Old);
+        s.Tree.Junction("via", "elsewhere");
+        var viaRoot = Path.Combine(s.Tree.Root, @"via\cache");
+        var root = new CacheRoot(ReasonCode.TempOld, viaRoot, RequiresAdmin: false);
+        var cleaner = new CacheCleaner(s.Locations(), s.Protection(), isAllowListed: _ => true);
+
+        var result = cleaner.Clean(root,
+            [Entry(Path.Combine(viaRoot, "a.tmp"), 10), Entry(Path.Combine(viaRoot, "sub"), 10)], CancellationToken.None);
+
+        Assert.Equal(["failed", "failed"], result.Skipped.Select(x => x.Reason).ToArray());
+        Assert.Equal(0, result.Cleaned);
+        Assert.Equal(0, result.FreedBytes);
+        Assert.True(File.Exists(target));
+        Assert.True(File.Exists(targetDir));
+    }
+
+    [Fact]
+    public void RootGuard_AllowListPassed_RootItselfAJunction_DeletesNothing()
+    {
+        using var s = new CacheSandbox();
+        var target = s.File(@"elsewhere\a.tmp", 10, Old);
+        var linkRoot = s.Tree.Junction("linkroot", "elsewhere");
+        var root = new CacheRoot(ReasonCode.TempOld, linkRoot, RequiresAdmin: false);
+        var cleaner = new CacheCleaner(s.Locations(), s.Protection(), isAllowListed: _ => true);
+
+        var result = cleaner.Clean(root, [Entry(Path.Combine(linkRoot, "a.tmp"), 10)], CancellationToken.None);
+
+        Assert.Equal("failed", Assert.Single(result.Skipped).Reason);
+        Assert.True(File.Exists(target));
+    }
+
+    [Fact]
+    public void RootGuard_AllowListPassed_GenuineRoot_StillCleans()
+    {
+        // Control: with the same forced allow-list, a real (non-linked) root is cleaned, so the two tests above fail
+        // because of the final-path / reparse guard and not because of the seam.
+        using var s = new CacheSandbox();
+        var file = s.File(@"temp\a.tmp", 10, Old);
+        var root = new CacheRoot(ReasonCode.TempOld, s.TempDir, RequiresAdmin: false);
+        var cleaner = new CacheCleaner(s.Locations(), s.Protection(), isAllowListed: _ => true);
+
+        var result = cleaner.Clean(root, [Entry(file, 10)], CancellationToken.None);
+
+        Assert.Equal(1, result.Cleaned);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
     public void Cleaner_PathsLongerThanMaxPath_AreReallyDeleted()
     {
         using var s = new CacheSandbox();
