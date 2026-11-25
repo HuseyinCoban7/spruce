@@ -22,10 +22,14 @@ internal sealed class BridgeException(string code, string message) : Exception(m
     public string Code { get; } = code;
 }
 
-public sealed record ChildItem(string Name, string FullPath, long SizeBytes, bool IsDirectory, long FileCount);
+public sealed record ChildItem(string Name, string FullPath, long SizeBytes, bool IsDirectory, long FileCount, DateTime LastUsedUtc = default);
 
 public sealed record ChildListing(string Path, long SizeBytes, long SmallFilesBytes, int SmallFilesCount, IReadOnlyList<ChildItem> Items);
 
 internal sealed record ProtectionDto(ProtectionReason Reason, bool Contains);
 
-internal sealed record ChildItemDto(string Name, string FullPath, long SizeBytes, bool IsDirectory, long FileCount, ProtectionDto? Protection, bool IsPersonal);
+internal sealed record ChildItemDto(string Name, string FullPath, long SizeBytes, bool IsDirectory, long FileCount, ProtectionDto? Protection, bool IsPersonal, string? LastUsedUtc);
+
+internal sealed record RestDto(int Count, long SizeBytes);
+
+internal sealed record BreakdownDto(long[] Categories, long[] Ages);

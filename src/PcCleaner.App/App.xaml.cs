@@ -61,7 +61,7 @@ public partial class App : Application
         var actions = new DiskActions(protection, personal, new ShellRecycleBin());
         var appHost = new AppHost();
         var router = new BridgeRouter(new DiskMapService(), actions, protection, personal,
-            appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"));
+            appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore);
 
         // Elevated and non-elevated instances never share a WebView2 profile: the old instance's
         // browser processes may still hold the non-elevated folder right after an elevated relaunch.

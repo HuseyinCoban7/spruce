@@ -59,4 +59,26 @@ public class SettingsStoreTests : IDisposable
         Assert.Equal([@"C:\A", @"C:\B"], store.Load().UserProtectedPaths);
         Assert.Single(Directory.GetFiles(Path.GetDirectoryName(f)!));
     }
+
+    [Fact]
+    public void Load_OldFileWithoutThreshold_DefaultsToSix()
+    {
+        Directory.CreateDirectory(_dir);
+        var f = Path.Combine(_dir, "s.json");
+        File.WriteAllText(f, "{\"userProtectedPaths\":[\"C:\\\\Keep\"]}");
+        var s = new SettingsStore(f).Load();
+        Assert.Equal(6, s.StaleThresholdMonths);
+        Assert.Equal([@"C:\Keep"], s.UserProtectedPaths);
+    }
+
+    [Fact]
+    public void Update_PreservesOtherFields()
+    {
+        var store = new SettingsStore(Path.Combine(_dir, "s.json"));
+        store.Update(c => c with { UserProtectedPaths = [@"C:\Keep"] });
+        store.Update(c => c with { StaleThresholdMonths = 24 });
+        var s = store.Load();
+        Assert.Equal(24, s.StaleThresholdMonths);
+        Assert.Equal([@"C:\Keep"], s.UserProtectedPaths);
+    }
 }

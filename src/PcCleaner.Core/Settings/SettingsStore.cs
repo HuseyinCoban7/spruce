@@ -40,6 +40,14 @@ public sealed class SettingsStore
         }
     }
 
+    private readonly object _updateGate = new();
+
+    /// <summary>Read-modify-write under one lock, so independent writers (protection list, threshold) never clobber each other's fields.</summary>
+    public void Update(Func<AppSettings, AppSettings> change)
+    {
+        lock (_updateGate) Save(change(Load()));
+    }
+
     public void Save(AppSettings s)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(_filePath));

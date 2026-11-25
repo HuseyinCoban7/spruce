@@ -18,6 +18,13 @@ public sealed class FakeScanner : IDiskScanner
 
     public string Name => "fake";
 
+    public static readonly DateTime BigIsoLastUsedUtc = new(2024, 5, 17, 10, 0, 0, DateTimeKind.Utc);
+
+    private static void Put(DirNode node, int category, int age, long bytes)
+    {
+        for (var n = node; n is not null; n = n.Parent) { n.CategoryBytes[category] += bytes; n.AgeBytes[age] += bytes; }
+    }
+
     public static DirNode BuildTree()
     {
         var root = Dir("C:", @"C:\", null, 1600, 4);
@@ -26,8 +33,13 @@ public sealed class FakeScanner : IDiskScanner
         var u = Dir("u", @"C:\Users\u", users, 300, 1);
         var docs = Dir("Documents", @"C:\Users\u\Documents", u, 300, 1);
         docs.LargeFiles.Add(new FileEntry("a.bin", @"C:\Users\u\Documents\a.bin", 300));
-        root.LargeFiles.Add(new FileEntry("big.iso", @"C:\big.iso", 800));
+        root.LargeFiles.Add(new FileEntry("big.iso", @"C:\big.iso", 800) { LastUsedUtc = BigIsoLastUsedUtc });
         root.SmallFilesBytes = 0;
+        // Breakdown arrays are consistent: every node's arrays sum to its SizeBytes.
+        Put(root.Children[0], 1, 4, 500);   // Windows
+        Put(docs, 2, 0, 300);               // Users\u\Documents
+        Put(root, 3, 2, 800);               // big.iso (directly in root)
+        root.Children[0].NewestWriteUtc = new DateTime(2025, 3, 1, 8, 30, 0, DateTimeKind.Utc);
         return root;
     }
 

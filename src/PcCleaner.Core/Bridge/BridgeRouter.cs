@@ -3,6 +3,7 @@ using System.Text.Json;
 using PcCleaner.Core.Actions;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Scanning;
+using PcCleaner.Core.Settings;
 
 namespace PcCleaner.Core.Bridge;
 
@@ -20,12 +21,14 @@ public sealed class BridgeRouter
     private readonly IAppHost _host;
     private readonly Func<IDiskScanner> _scannerFactory;
     private readonly string _scanRoot;
+    private readonly SettingsStore? _settings;
     private int _scanning;
 
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
                         PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
-                        string scanRoot = @"C:\")
+                        string scanRoot = @"C:\", SettingsStore? settings = null)
     {
+        _settings = settings;
         _map = map; _actions = actions; _protection = protection; _personal = personal;
         _host = host; _scannerFactory = scannerFactory; _scanRoot = scanRoot;
     }
@@ -68,9 +71,11 @@ public sealed class BridgeRouter
         "app.restartElevated" => Task.FromResult<object>(new { accepted = _host.RestartElevated() }),
         "scan.start" => Task.FromResult(StartScan()),
         "disk.children" => Task.Run(() => Children(Path(p))),
-        "disk.recycle" => Task.Run(() => Recycle(p)),
         "disk.openInExplorer" => Task.Run<object>(() => new { opened = _actions.OpenInExplorer(Path(p)) }),
         "protection.add" => Task.Run<object>(() => { _protection.AddUserPath(Path(p)); return new { }; }),
+        "protection.remove" => Task.Run<object>(() => { _protection.RemoveUserPath(Path(p)); return new { }; }),
+        "settings.get" => Task.Run<object>(() => new { staleThresholdMonths = Settings().Load().StaleThresholdMonths }),
+        "settings.set" => Task.Run<object>(() => SetSettings(p)),
         "protection.list" => Task.Run<object>(() => new { paths = _protection.UserPaths }),
         _ => throw new BridgeException("unknown_method", $"Unknown method '{method}'"),
     };
@@ -136,37 +141,45 @@ public sealed class BridgeRouter
 
     // ---- disk ----
 
+    private const int MaxChildItems = 200;
+    private static readonly int[] AllowedStaleMonths = [3, 6, 12, 24];
+
     private object Children(string path)
     {
         if (_map.Last is null) throw new BridgeException("no_scan", "No scan result yet");
         var l = _map.ListChildren(path) ?? throw new BridgeException("not_found", "Folder not in scan result");
-        var items = l.Items.Select(i =>
+        var node = _map.Find(l.Path);
+        var shown = l.Items.Take(MaxChildItems);
+        var items = shown.Select(i =>
         {
             var info = _protection.Check(i.FullPath);
             var contains = false;
             if (info is null && i.IsDirectory) { info = _protection.FindRuleRootWithin(i.FullPath); contains = info is not null; }
             return new ChildItemDto(i.Name, i.FullPath, i.SizeBytes, i.IsDirectory, i.FileCount,
                 info is null ? null : new ProtectionDto(info.Reason, contains),
-                _personal.IsPersonal(i.FullPath) || (i.IsDirectory && _personal.ContainsPersonal(i.FullPath)));
+                _personal.IsPersonal(i.FullPath) || (i.IsDirectory && _personal.ContainsPersonal(i.FullPath)),
+                Iso(i.LastUsedUtc));
         }).ToList();
-        return new { path = l.Path, sizeBytes = l.SizeBytes, smallFilesBytes = l.SmallFilesBytes, smallFilesCount = l.SmallFilesCount, items };
+        var restItems = l.Items.Skip(MaxChildItems).ToList();
+        RestDto? rest = restItems.Count == 0 ? null : new RestDto(restItems.Count, restItems.Sum(i => i.SizeBytes));
+        var breakdown = new BreakdownDto(node?.CategoryBytes.ToArray() ?? new long[FileCategories.Count], node?.AgeBytes.ToArray() ?? new long[AgeBuckets.Count]);
+        return new { path = l.Path, sizeBytes = l.SizeBytes, smallFilesBytes = l.SmallFilesBytes, smallFilesCount = l.SmallFilesCount, breakdown, items, rest };
     }
 
-    private object Recycle(JsonElement p)
+    private static string? Iso(DateTime utc) =>
+        utc == DateTime.MinValue ? null : DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+
+    // ---- settings ----
+
+    private SettingsStore Settings() => _settings ?? throw new BridgeException("internal", "Settings store not configured");
+
+    private object SetSettings(JsonElement p)
     {
-        var requested = Path(p);
-        _ = OptionalLong(p, "sizeBytes"); // validated for shape only: the tree size is authoritative
-        var confirmed = OptionalBool(p, "personalConfirmed");
-        if (_map.Last is null) throw new BridgeException("no_scan", "No scan result yet");
-        bool underRoot;
-        try { underRoot = PathUtil.IsSameOrUnder(requested, _scanRoot); }
-        catch (ArgumentException) { underRoot = false; }
-        if (!underRoot) throw new BridgeException("bad_request", "'path' is outside the scanned volume");
-        // Only items the scanner listed may be recycled; act on the tree's own spelling of the path.
-        var (path, size) = _map.FindItem(requested) ?? throw new BridgeException("not_found", "Item not in scan result");
-        var r = _actions.SendToRecycleBin(path, size, confirmed);
-        if (r.Outcome is DeleteOutcome.Recycled or DeleteOutcome.NotFound) _map.RemoveAndPropagate(path, size); // NotFound: prune stale node
-        return new { outcome = r.Outcome, detail = r.Detail };
+        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("staleThresholdMonths", out var v)
+            || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var months) || !AllowedStaleMonths.Contains(months))
+            throw new BridgeException("bad_request", "'staleThresholdMonths' must be 3, 6, 12 or 24");
+        Settings().Update(cur => cur with { StaleThresholdMonths = months });
+        return new { };
     }
 
     // ---- param helpers ----

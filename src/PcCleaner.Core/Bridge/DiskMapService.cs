@@ -51,8 +51,8 @@ public sealed class DiskMapService
         {
             var dir = Locate(fullPath)?.Dir;
             if (dir is null) return null;
-            var items = dir.Children.Select(c => new ChildItem(c.Name, c.FullPath, c.SizeBytes, true, c.FileCount))
-                .Concat(dir.LargeFiles.Select(f => new ChildItem(f.Name, f.FullPath, f.SizeBytes, false, 1)))
+            var items = dir.Children.Select(c => new ChildItem(c.Name, c.FullPath, c.SizeBytes, true, c.FileCount, c.NewestWriteUtc))
+                .Concat(dir.LargeFiles.Select(f => new ChildItem(f.Name, f.FullPath, f.SizeBytes, false, 1, f.LastUsedUtc)))
                 .OrderByDescending(i => i.SizeBytes)
                 .ToList();
             return new ChildListing(dir.FullPath, dir.SizeBytes, dir.SmallFilesBytes, dir.SmallFilesCount, items);

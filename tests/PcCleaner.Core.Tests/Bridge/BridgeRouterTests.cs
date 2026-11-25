@@ -13,20 +13,21 @@ public class BridgeRouterTests : IDisposable
     private readonly List<string> _files = new();
     public void Dispose() { foreach (var f in _files) File.Delete(f); }
 
-    private (BridgeRouter Router, DiskMapService Map, FakeRecycleBin Bin, FakeAppHost Host, ProtectionService Prot) Make(
+    private (BridgeRouter Router, DiskMapService Map, FakeRecycleBin Bin, FakeAppHost Host, ProtectionService Prot, SettingsStore Store) Make(
         Func<IDiskScanner>? scanner = null, string? sendFails = null, FakeAppHost? host = null, FakeEnvironmentInfo? environment = null,
         Func<string, bool>? exists = null)
     {
         var settings = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
         _files.Add(settings);
         var env = environment ?? new FakeEnvironmentInfo();
-        var prot = new ProtectionService(env, new SettingsStore(settings));
+        var store = new SettingsStore(settings);
+        var prot = new ProtectionService(env, store);
         var pers = new PersonalDataClassifier(env);
         var bin = new FakeRecycleBin { FailWith = sendFails };
         var actions = new DiskActions(prot, pers, bin, exists ?? (_ => true), _ => 0);
         var map = new DiskMapService();
         host ??= new FakeAppHost();
-        return (new BridgeRouter(map, actions, prot, pers, host, scanner ?? (() => new FakeScanner())), map, bin, host, prot);
+        return (new BridgeRouter(map, actions, prot, pers, host, scanner ?? (() => new FakeScanner()), settings: store), map, bin, host, prot, store);
     }
 
     private BridgeRouter R() => Make().Router;
@@ -70,61 +71,168 @@ public class BridgeRouterTests : IDisposable
         Assert.True(u.GetProperty("isPersonal").GetBoolean());   // contains Documents etc.
     }
 
+
     [Fact]
-    public async Task Recycle_Success_UpdatesAncestorSizes()
+    public async Task Children_IncludesBreakdown_SummingToSize()
     {
-        var (r, bin) = Scanned();
-        var res = Result(await r.HandleAsync(Req("disk.recycle", new { path = @"C:\Users\u\Documents\a.bin", sizeBytes = 300, personalConfirmed = true })));
-        Assert.Equal("Recycled", res.GetProperty("outcome").GetString());
-        Assert.Single(bin.Sent);
-        var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\" }));
-        Assert.Equal(0, Item(j, "Users").GetProperty("sizeBytes").GetInt64());
-        Assert.Equal(1300, Result(j).GetProperty("sizeBytes").GetInt64());
-        Assert.Equal(0, Item(j, "Users").GetProperty("fileCount").GetInt64());
+        var res = Result(await Scanned().Router.HandleAsync(Req("disk.children", new { path = @"C:\" })));
+        var b = res.GetProperty("breakdown");
+        var cats = b.GetProperty("categories").EnumerateArray().Select(x => x.GetInt64()).ToArray();
+        var ages = b.GetProperty("ages").EnumerateArray().Select(x => x.GetInt64()).ToArray();
+        Assert.Equal(9, cats.Length);
+        Assert.Equal(5, ages.Length);
+        Assert.Equal(res.GetProperty("sizeBytes").GetInt64(), cats.Sum());
+        Assert.Equal(res.GetProperty("sizeBytes").GetInt64(), ages.Sum());
+        Assert.Equal(800, cats[3]);
     }
 
     [Fact]
-    public async Task Recycle_UsesTreeSize_NotCallerSize()
+    public async Task Children_Breakdown_BelongsToRequestedFolder()
     {
-        var (r, _) = Scanned();
-        await r.HandleAsync(Req("disk.recycle", new { path = @"C:\Users\u\Documents\a.bin", sizeBytes = 1, personalConfirmed = true }));
-        var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\" }));
-        Assert.Equal(0, Item(j, "Users").GetProperty("sizeBytes").GetInt64());
+        var res = Result(await Scanned().Router.HandleAsync(Req("disk.children", new { path = @"C:\Users" })));
+        var cats = res.GetProperty("breakdown").GetProperty("categories").EnumerateArray().Select(x => x.GetInt64()).ToArray();
+        Assert.Equal(300, cats.Sum());
+        Assert.Equal(300, cats[2]);
+    }
+
+    private static DirNode WideTree(int count)
+    {
+        var root = new DirNode { Name = "C:", FullPath = @"C:\", SizeBytes = 0, FileCount = count };
+        for (var i = 1; i <= count; i++)
+        {
+            root.Children.Add(new DirNode { Name = "d" + i, FullPath = @"C:\d" + i, Parent = root, SizeBytes = i, FileCount = 1 });
+            root.SizeBytes += i;
+        }
+        return root;
     }
 
     [Fact]
-    public async Task Recycle_Directory_RemovesNodeAndPropagates()
+    public async Task Children_CapsAt200_WithRest()
     {
-        // Documents is an exact System rule by default; drop the known folders so the directory itself is recyclable.
-        var m = Make(environment: new FakeEnvironmentInfo { KnownFolders = new Dictionary<KnownFolder, string>() });
-        m.Map.SetResult(new ScanResult(FakeScanner.BuildTree(), [], TimeSpan.Zero, "fake"));
-        var r = m.Router;
-        var res = Result(await r.HandleAsync(Req("disk.recycle", new { path = @"C:\Users\u\Documents", sizeBytes = 0, personalConfirmed = true })));
-        Assert.Equal("Recycled", res.GetProperty("outcome").GetString());
-        var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\Users\u" }));
-        Assert.Empty(Names(j));
-        Assert.Equal(0, Result(j).GetProperty("sizeBytes").GetInt64());
+        var m = Make();
+        m.Map.SetResult(new ScanResult(WideTree(250), [], TimeSpan.Zero, "fake"));
+        var res = Result(await m.Router.HandleAsync(Req("disk.children", new { path = @"C:\" })));
+        Assert.Equal(200, res.GetProperty("items").GetArrayLength());
+        Assert.Equal("d250", res.GetProperty("items")[0].GetProperty("name").GetString());
+        var rest = res.GetProperty("rest");
+        Assert.Equal(50, rest.GetProperty("count").GetInt32());
+        Assert.Equal(Enumerable.Range(1, 50).Sum(), rest.GetProperty("sizeBytes").GetInt64());
+        Assert.Equal(250L * 251 / 2, res.GetProperty("sizeBytes").GetInt64());
     }
 
     [Fact]
-    public async Task Recycle_Failure_LeavesTreeUnchanged()
+    public async Task Children_Exactly200_HasNullRest()
     {
-        var (r, _) = Scanned(sendFails: "in use");
-        var res = Result(await r.HandleAsync(Req("disk.recycle", new { path = @"C:\Users\u\Documents\a.bin", sizeBytes = 300, personalConfirmed = true })));
-        Assert.Equal("Failed", res.GetProperty("outcome").GetString());
-        Assert.Equal("in use", res.GetProperty("detail").GetString());
-        var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\" }));
-        Assert.Equal(300, Item(j, "Users").GetProperty("sizeBytes").GetInt64());
+        var m = Make();
+        m.Map.SetResult(new ScanResult(WideTree(200), [], TimeSpan.Zero, "fake"));
+        var res = Result(await m.Router.HandleAsync(Req("disk.children", new { path = @"C:\" })));
+        Assert.Equal(200, res.GetProperty("items").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, res.GetProperty("rest").ValueKind);
     }
 
     [Fact]
-    public async Task Recycle_PersonalWithoutConfirmation_LeavesTreeUnchanged()
+    public async Task Children_ItemHasLastUsedUtc()
     {
-        var (r, bin) = Scanned();
-        var res = Result(await r.HandleAsync(Req("disk.recycle", new { path = @"C:\Users\u\Documents\a.bin", sizeBytes = 300, personalConfirmed = false })));
-        Assert.Equal("NeedsPersonalConfirmation", res.GetProperty("outcome").GetString());
-        Assert.Empty(bin.Sent);
+        var j = await Scanned().Router.HandleAsync(Req("disk.children", new { path = @"C:\" }));
+        Assert.Equal("2024-05-17T10:00:00.0000000Z", Item(j, "big.iso").GetProperty("lastUsedUtc").GetString());
+        Assert.Equal("2025-03-01T08:30:00.0000000Z", Item(j, "Windows").GetProperty("lastUsedUtc").GetString());
+        Assert.Equal(JsonValueKind.Null, Item(j, "Users").GetProperty("lastUsedUtc").ValueKind);   // NewestWriteUtc = MinValue
     }
+
+    [Fact]
+    public async Task Children_UnknownLastUsedFile_IsNull()
+    {
+        var m = Make();
+        var tree = FakeScanner.BuildTree();
+        tree.LargeFiles[0] = new FileEntry("big.iso", @"C:\big.iso", 800);   // LastUsedUtc default
+        m.Map.SetResult(new ScanResult(tree, [], TimeSpan.Zero, "fake"));
+        var j = await m.Router.HandleAsync(Req("disk.children", new { path = @"C:\" }));
+        Assert.Equal(JsonValueKind.Null, Item(j, "big.iso").GetProperty("lastUsedUtc").ValueKind);
+    }
+
+    [Fact]
+    public async Task Recycle_IsGone() =>
+        Assert.Equal("unknown_method", ErrCode(await Scanned().Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso", personalConfirmed = false }))));
+
+    [Fact]
+    public async Task Settings_GetDefault_SetAndPersist()
+    {
+        var m = Make();
+        Assert.Equal(6, Result(await m.Router.HandleAsync(Req("settings.get", null))).GetProperty("staleThresholdMonths").GetInt32());
+        Assert.Equal(JsonValueKind.Object, Result(await m.Router.HandleAsync(Req("settings.set", new { staleThresholdMonths = 12 }))).ValueKind);
+        Assert.Equal(12, m.Store.Load().StaleThresholdMonths);
+        Assert.Equal(12, Result(await m.Router.HandleAsync(Req("settings.get", null))).GetProperty("staleThresholdMonths").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(3)] [InlineData(6)] [InlineData(12)] [InlineData(24)]
+    public async Task Settings_Set_AcceptsAllowedValues(int months)
+    {
+        var m = Make();
+        await m.Router.HandleAsync(Req("settings.set", new { staleThresholdMonths = months }));
+        Assert.Equal(months, m.Store.Load().StaleThresholdMonths);
+    }
+
+    [Theory] [InlineData(0)] [InlineData(7)] [InlineData(-6)]
+    public async Task Settings_Set_RejectsInvalid(int m)
+    {
+        var r = Make();
+        Assert.Equal("bad_request", ErrCode(await r.Router.HandleAsync(Req("settings.set", new { staleThresholdMonths = m }))));
+        Assert.Equal(6, r.Store.Load().StaleThresholdMonths);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"staleThresholdMonths\":null}")]
+    [InlineData("{\"staleThresholdMonths\":\"12\"}")]
+    [InlineData("{\"staleThresholdMonths\":12.5}")]
+    [InlineData("{\"staleThresholdMonths\":true}")]
+    public async Task Settings_Set_RejectsMissingOrWrongType(string p)
+    {
+        var r = Make();
+        Assert.Equal("bad_request", ErrCode(await r.Router.HandleAsync("{\"id\":\"1\",\"method\":\"settings.set\",\"params\":" + p + "}")));
+        Assert.Equal("bad_request", ErrCode(await r.Router.HandleAsync("{\"id\":\"1\",\"method\":\"settings.set\"}")));
+    }
+
+    [Fact]
+    public async Task Settings_AndProtection_DoNotClobberEachOther()
+    {
+        var m = Make();
+        await m.Router.HandleAsync(Req("protection.add", new { path = @"C:\Keep" }));
+        await m.Router.HandleAsync(Req("settings.set", new { staleThresholdMonths = 24 }));
+        var s = m.Store.Load();
+        Assert.Equal(24, s.StaleThresholdMonths);
+        Assert.Equal([@"C:\Keep"], s.UserProtectedPaths);
+
+        await m.Router.HandleAsync(Req("protection.add", new { path = @"C:\Other" }));
+        await m.Router.HandleAsync(Req("protection.remove", new { path = @"C:\Keep" }));
+        s = m.Store.Load();
+        Assert.Equal(24, s.StaleThresholdMonths);
+        Assert.Equal([@"C:\Other"], s.UserProtectedPaths);
+    }
+
+    [Fact]
+    public async Task ProtectionRemove_RemovesUserPath()
+    {
+        var m = Make();
+        await m.Router.HandleAsync(Req("protection.add", new { path = @"C:\Keep\Me" }));
+        string[] List(string j) => Result(j).GetProperty("paths").EnumerateArray().Select(p => p.GetString()!).ToArray();
+        Assert.Contains(@"C:\Keep\Me", List(await m.Router.HandleAsync(Req("protection.list", null))));
+        var res = Result(await m.Router.HandleAsync(Req("protection.remove", new { path = @"c:\keep\me\" })));
+        Assert.Equal(JsonValueKind.Object, res.ValueKind);
+        Assert.DoesNotContain(@"C:\Keep\Me", List(await m.Router.HandleAsync(Req("protection.list", null))));
+        Assert.Null(m.Prot.Check(@"C:\Keep\Me\x"));
+    }
+
+    [Fact]
+    public async Task ProtectionRemove_UnlistedPath_ReturnsEmptyResult()
+    {
+        var res = Result(await R().HandleAsync(Req("protection.remove", new { path = @"C:\Nope" })));
+        Assert.Equal(JsonValueKind.Object, res.ValueKind);
+        Assert.Empty(res.EnumerateObject());
+    }
+
+    [Fact] public async Task ProtectionRemove_RelativePath_ReturnsBadRequest() => Assert.Equal("bad_request", ErrCode(await R().HandleAsync(Req("protection.remove", new { path = "rel\\x" }))));
 
     [Fact] public async Task Children_BeforeScan_ReturnsNoScan() => Assert.Equal("no_scan", ErrCode(await R().HandleAsync(Req("disk.children", new { path = @"C:\" }))));
     [Fact] public async Task Children_UnknownPath_ReturnsNotFound() => Assert.Equal("not_found", ErrCode(await Scanned().Router.HandleAsync(Req("disk.children", new { path = @"C:\nope" }))));
@@ -185,91 +293,8 @@ public class BridgeRouterTests : IDisposable
         Assert.Equal("bad_request", ErrCode(await R().HandleAsync(Req("disk.openInExplorer", new { path = "rel" }))));
     }
 
-    [Theory]
-    [InlineData(@"C:\Windows")]
-    [InlineData(@"C:\Users\u\Documents\..\..\..\Windows")]
-    public async Task Recycle_ProtectedPath_IsRefused_BinUntouched_TreeUnchanged(string path)
-    {
-        var (r, bin) = Scanned();
-        var before = Result(await r.HandleAsync(Req("disk.children", new { path = @"C:\" }))).GetProperty("sizeBytes").GetInt64();
-        var res = Result(await r.HandleAsync(Req("disk.recycle", new { path, sizeBytes = 500, personalConfirmed = true })));
-        Assert.Equal("RefusedProtected", res.GetProperty("outcome").GetString());
-        Assert.Empty(bin.Sent);
-        var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\" }));
-        Assert.Equal(before, Result(j).GetProperty("sizeBytes").GetInt64());
-        Assert.Contains("Windows", Names(j));
-    }
-
-    [Fact]
-    public async Task Recycle_PathNotInTree_IsNotFound_AndDoesNotChangeTree()
-    {
-        var (r, bin) = Scanned();
-        Assert.Equal("not_found", ErrCode(await r.HandleAsync(Req("disk.recycle", new { path = @"C:\ghost.bin", sizeBytes = 999 }))));
-        Assert.Empty(bin.Sent);
-        var j = await r.HandleAsync(Req("disk.children", new { path = @"C:\" }));
-        Assert.Equal(1600, Result(j).GetProperty("sizeBytes").GetInt64());
-    }
-
-    [Fact]
-    public async Task Recycle_BeforeScan_ReturnsNoScan()
-    {
-        var m = Make();
-        Assert.Equal("no_scan", ErrCode(await m.Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso" }))));
-        Assert.Empty(m.Bin.Sent);
-    }
-
     // The scanners never list 8.3 aliases, alternate data streams or reparse points, so tree membership rejects them.
-    [Theory]
-    [InlineData(@"C:\PROGRA~1\x")]
-    [InlineData(@"C:\USERS\U\DOCUME~1\a.bin")]
-    [InlineData(@"C:\a.bin:zone")]
-    [InlineData(@"C:\big.iso:Zone.Identifier")]
-    [InlineData(@"C:\big.iso::$DATA")]
-    [InlineData(@"C:\Users\u\Documents\a.bin\extra")]
-    public async Task Recycle_PathsNotInScannedTree_AreNotFound_BinUntouched(string path)
-    {
-        var (r, bin) = Scanned();
-        Assert.Equal("not_found", ErrCode(await r.HandleAsync(Req("disk.recycle", new { path, sizeBytes = 1, personalConfirmed = true }))));
-        Assert.Empty(bin.Sent);
-    }
 
-    [Theory]
-    [InlineData(@"D:\big.iso")]
-    [InlineData(@"D:\")]
-    public async Task Recycle_OutsideScanRoot_IsBadRequest_BinUntouched(string path)
-    {
-        var (r, bin) = Scanned();
-        Assert.Equal("bad_request", ErrCode(await r.HandleAsync(Req("disk.recycle", new { path, sizeBytes = 1, personalConfirmed = true }))));
-        Assert.Empty(bin.Sent);
-    }
-
-    [Fact]
-    public async Task Recycle_SendsTreePath_NotCallerSpelling()
-    {
-        var (r, bin) = Scanned();
-        var res = Result(await r.HandleAsync(Req("disk.recycle", new { path = @"c:\Users\..\BIG.ISO", sizeBytes = 1 })));
-        Assert.Equal("Recycled", res.GetProperty("outcome").GetString());
-        Assert.Equal([@"C:\big.iso"], bin.Sent);
-    }
-
-    [Fact]
-    public async Task Recycle_ItemGoneFromDisk_PrunesStaleNode()
-    {
-        var m = Make(exists: _ => false);
-        m.Map.SetResult(new ScanResult(FakeScanner.BuildTree(), [], TimeSpan.Zero, "fake"));
-        var res = Result(await m.Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso", sizeBytes = 800 })));
-        Assert.Equal("NotFound", res.GetProperty("outcome").GetString());
-        Assert.Empty(m.Bin.Sent);
-        var j = await m.Router.HandleAsync(Req("disk.children", new { path = @"C:\" }));
-        Assert.DoesNotContain("big.iso", Names(j));
-        Assert.Equal(800, Result(j).GetProperty("sizeBytes").GetInt64());
-    }
-
-    [Fact] public async Task Recycle_PersonalConfirmedAsString_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso", personalConfirmed = "true" }))));
-    [Fact] public async Task Recycle_PersonalConfirmedNull_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync("{\"id\":\"1\",\"method\":\"disk.recycle\",\"params\":{\"path\":\"C:\\\\big.iso\",\"personalConfirmed\":null}}")));
-    [Fact] public async Task Recycle_NegativeSize_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso", sizeBytes = -1 }))));
-    [Fact] public async Task Recycle_FloatSize_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync("{\"id\":\"1\",\"method\":\"disk.recycle\",\"params\":{\"path\":\"C:\\\\big.iso\",\"sizeBytes\":1.5}}")));
-    [Fact] public async Task Recycle_StringSize_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await Scanned().Router.HandleAsync(Req("disk.recycle", new { path = @"C:\big.iso", sizeBytes = "x" }))));
     [Fact] public async Task NonObjectParams_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await R().HandleAsync("{\"id\":\"1\",\"method\":\"protection.list\",\"params\":[1]}")));
     [Fact] public async Task NonObjectRoot_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await R().HandleAsync("[1,2]")));
     [Fact] public async Task NonStringMethod_IsBadRequest() => Assert.Equal("bad_request", ErrCode(await R().HandleAsync("{\"id\":\"1\",\"method\":5}")));
@@ -284,7 +309,7 @@ public class BridgeRouterTests : IDisposable
     }
 
     [Theory]
-    [InlineData("disk.recycle")]
+    [InlineData("protection.remove")]
     [InlineData("protection.add")]
     [InlineData("disk.openInExplorer")]
     [InlineData("disk.children")]

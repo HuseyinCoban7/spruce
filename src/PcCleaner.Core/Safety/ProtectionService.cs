@@ -98,7 +98,7 @@ public sealed class ProtectionService
             if (_userPaths.Any(p => p.Equals(n, StringComparison.OrdinalIgnoreCase))) return;
             _userPaths.Add(n);
             RebuildUserRules();
-            _settings.Save(new AppSettings { UserProtectedPaths = _userPaths.ToList() });
+            _settings.Update(cur => cur with { UserProtectedPaths = _userPaths.ToList() });
         }
     }
 
@@ -109,7 +109,7 @@ public sealed class ProtectionService
         {
             if (_userPaths.RemoveAll(p => p.Equals(n, StringComparison.OrdinalIgnoreCase)) == 0) return;
             RebuildUserRules();
-            _settings.Save(new AppSettings { UserProtectedPaths = _userPaths.ToList() });
+            _settings.Update(cur => cur with { UserProtectedPaths = _userPaths.ToList() });
         }
     }
 
