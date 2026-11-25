@@ -18,6 +18,7 @@ public static class ProgramMatcher
 
     public static IReadOnlyList<string> Tokens(string text)
     {
+        text = Fold(text);
         var result = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var start = -1;
@@ -59,7 +60,23 @@ public static class ProgramMatcher
     }
 
     private static string Compact(string text) =>
-        string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+        string.Concat(Fold(text).Where(char.IsLetterOrDigit));
+
+    /// <summary>
+    /// Lower-case, accent-free form, so "Türkçe Programı" and a folder "TurkceProgrami" compare equal: canonical
+    /// decomposition, combining marks dropped, dotless ı / dotted İ mapped to i, then invariant lower case.
+    /// </summary>
+    private static string Fold(string text)
+    {
+        var sb = new System.Text.StringBuilder(text.Length);
+        foreach (var ch in text.Normalize(System.Text.NormalizationForm.FormD))
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.NonSpacingMark)
+                continue;
+            sb.Append(ch is 'ı' or 'İ' ? 'i' : ch);
+        }
+        return sb.ToString().Normalize(System.Text.NormalizationForm.FormC).ToLowerInvariant();
+    }
 
     private static bool SharesLocation(string folderPath, string? installLocation)
     {

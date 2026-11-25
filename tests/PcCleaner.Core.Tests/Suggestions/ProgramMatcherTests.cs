@@ -22,6 +22,25 @@ public class ProgramMatcherTests
     public void IsInstalled_ByNameOrPublisher(string folder, bool expected) =>
         Assert.Equal(expected, ProgramMatcher.IsInstalled(folder, @"C:\Users\u\AppData\Roaming\" + folder, Sample));
 
+    [Theory]
+    [InlineData("TurkceProgrami")]   // compact form, folded
+    [InlineData("Turkce")]           // token
+    [InlineData("TÜRKÇE PROGRAMI")]
+    [InlineData("Programi Data")]    // ı folds to i
+    public void IsInstalled_FoldsDiacriticsAndDotlessI(string folder)
+    {
+        var progs = new[] { new InstalledProgram("Türkçe Programı", "İnönü Yazılım", null) };
+        Assert.True(ProgramMatcher.IsInstalled(folder, @"C:\Users\u\AppData\Roaming\" + folder, progs));
+    }
+
+    [Fact]
+    public void IsInstalled_FoldsPublisherWithDottedCapitalI()
+    {
+        var progs = new[] { new InstalledProgram("Qwxyz", "İnönü Yazılım", null) };
+        Assert.True(ProgramMatcher.IsInstalled("Inonu", @"C:\Users\u\AppData\Roaming\Inonu", progs));
+        Assert.Equal(["inonu", "yazilim"], ProgramMatcher.Tokens("İnönü Yazılım"));
+    }
+
     [Fact]
     public void IsInstalled_ByInstallLocation()
     {
