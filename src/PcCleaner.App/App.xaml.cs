@@ -69,7 +69,9 @@ public partial class App : Application
             var cacheLocations = new CacheLocations(env, CacheLocations.RunTool, isElevated: appHost.IsElevated);
             var cacheRoots = cacheLocations.Roots().Select(r => r.Path).ToList();
             var leftovers = new LeftoverDetector(env, protection,
-                new CompositeInstalledPrograms(new RegistryInstalledPrograms(), new StartMenuPrograms()),
+                // The registry is required (empty / unreadable → no leftovers, R17); the others only widen it.
+                new CompositeInstalledPrograms(new RegistryInstalledPrograms(), new StartMenuPrograms(),
+                    new StorePackagePrograms(Path.Combine(env.LocalAppData, "Packages"))),
                 excludedRoots: cacheRoots);
             return new SuggestionEngine(leftovers, new StaleFileDetector(env, protection, personal, excludedRoots: cacheRoots),
                 new CacheDetector(cacheLocations, protection), cacheLocations, new CacheCleaner(cacheLocations, protection),
