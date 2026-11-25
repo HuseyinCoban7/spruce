@@ -103,11 +103,29 @@ public class BridgeRouterSuggestionsTests : IDisposable
         Assert.False(leftover.GetProperty("isPersonal").GetBoolean());
         Assert.False(leftover.GetProperty("tooLargeForRecycleBin").GetBoolean());
         Assert.False(leftover.GetProperty("requiresAdmin").GetBoolean());
+        Assert.False(leftover.GetProperty("sizeUnknown").GetBoolean());
         Assert.EndsWith("Z", leftover.GetProperty("lastUsedUtc").GetString());
         var stale = items.Single(i => i.GetProperty("name").GetString() == "old.iso");
         Assert.Equal("StaleFiles", stale.GetProperty("category").GetString());
         Assert.Equal("2024-05-17T10:00:00.0000000Z", stale.GetProperty("lastUsedUtc").GetString());
         Assert.False(stale.GetProperty("defaultSelected").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Bridge_SuggestionsGet_WindowsTempWithoutElevation_SizeUnknown()
+    {
+        _rig.Protection = _rig.SandboxProtection();
+        _rig.WinTempFile("old.log", 4_000);
+        var r = Router();
+        await r.HandleAsync(Req("scan.start", null));
+        await WaitEvent("scan.done");
+
+        var res = Result(await r.HandleAsync(Req("suggestions.get", null)));
+        var win = res.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("reason").GetString() == "WindowsTemp");
+        Assert.True(win.GetProperty("sizeUnknown").GetBoolean());
+        Assert.True(win.GetProperty("requiresAdmin").GetBoolean());
+        Assert.False(win.GetProperty("defaultSelected").GetBoolean());
+        Assert.Equal(0, win.GetProperty("sizeBytes").GetInt64());
     }
 
     [Fact]

@@ -91,7 +91,7 @@ public sealed class SuggestionEngine
             var lacksAdmin = c.RequiresAdmin && !elevated;
             var item = new SuggestionItem($"g{generation}-{++n}", c.Category, c.Name, c.FullPath, c.SizeBytes, c.LastUsedUtc,
                 c.Reason, c.Confidence, DefaultSelected: c.DefaultSelected && !tooLarge && !lacksAdmin, c.IsPersonal,
-                TooLargeForRecycleBin: tooLarge, RequiresAdmin: lacksAdmin);
+                TooLargeForRecycleBin: tooLarge, RequiresAdmin: lacksAdmin, SizeUnknown: c.SizeUnknown);
             items.Add(item);
             entries[item.Id] = new Entry(item, c.RequiresAdmin);
         }

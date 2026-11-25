@@ -293,6 +293,94 @@ public class SuggestionEngineTests : IDisposable
         Assert.Equal([dir], _rig.Bin.Sent);
     }
 
+    // ---- Windows\Temp (R23) ----
+
+    [Fact]
+    public void Build_WindowsTemp_NotElevated_SizeUnknown_NeedsAdmin_CleanSkipsAsAdmin()
+    {
+        _rig.Protection = _rig.SandboxProtection();
+        var file = _rig.WinTempFile("old.log", 4_000);
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+
+        var item = set.Items.Single(i => i.Reason == ReasonCode.WindowsTemp);
+        Assert.Equal(SuggestionCategory.Caches, item.Category);
+        Assert.True(item.RequiresAdmin);
+        Assert.True(item.SizeUnknown);
+        Assert.Equal(0, item.SizeBytes);
+        Assert.False(item.DefaultSelected);
+        Assert.False(item.TooLargeForRecycleBin);
+
+        var r = engine.Clean([item.Id], false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("Windows Temp", "admin")], r.Skipped);
+        Assert.Equal(0, r.Cleaned);
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
+    public void Clean_WindowsTemp_Elevated_DeletedPermanently_NeverChargedToTheBinBudget()
+    {
+        // R19: only recycled items pay from the bin budget; Windows Temp is deleted, never recycled.
+        _rig.Protection = _rig.SandboxProtection();
+        _rig.Elevated = true;
+        _rig.Bin.Capacity = 1_000;
+        _rig.BinInfo.Bytes = 900;                          // 100 bytes of room left
+        var file = _rig.WinTempFile("old.log", 5_000);
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        var item = set.Items.Single(i => i.Reason == ReasonCode.WindowsTemp);
+        Assert.False(item.RequiresAdmin);
+        Assert.False(item.SizeUnknown);
+        Assert.True(item.DefaultSelected);
+        Assert.Equal(5_000, item.SizeBytes);
+        Assert.Equal(100, set.RecycleBudgetBytes);
+
+        var r = engine.Clean([item.Id], false, null, CancellationToken.None);
+
+        Assert.Empty(r.Skipped);
+        Assert.Equal(1, r.Cleaned);
+        Assert.Equal(5_000, r.FreedBytes);
+        Assert.False(File.Exists(file));
+        Assert.False(_rig.Bin.Entered.IsSet);
+    }
+
+    [Fact]
+    public void Clean_WindowsTemp_PendingRenameAddedAfterBuild_IsKept()
+    {
+        // The engine re-reads the entries (and the pending-rename list) live at clean time.
+        _rig.Protection = _rig.SandboxProtection();
+        _rig.Elevated = true;
+        var a = _rig.WinTempFile("a.log", 1_000);
+        var b = _rig.WinTempFile("b.log", 2_000);
+        var engine = _rig.Engine();
+        var item = engine.Build(_rig.Scan()).Items.Single(i => i.Reason == ReasonCode.WindowsTemp);
+        Assert.Equal(3_000, item.SizeBytes);
+        _rig.PendingRenames = () => [@"\??\" + b, ""];
+
+        var r = engine.Clean([item.Id], false, null, CancellationToken.None);
+
+        Assert.Equal(1_000, r.FreedBytes);
+        Assert.False(File.Exists(a));
+        Assert.True(File.Exists(b));
+    }
+
+    [Fact]
+    public void Clean_WindowsTemp_PendingRenameReadFailsAtCleanTime_DeletesNothing()
+    {
+        _rig.Protection = _rig.SandboxProtection();
+        _rig.Elevated = true;
+        var a = _rig.WinTempFile("a.log", 1_000);
+        var engine = _rig.Engine();
+        var item = engine.Build(_rig.Scan()).Items.Single(i => i.Reason == ReasonCode.WindowsTemp);
+        _rig.PendingRenames = () => throw new IOException("registry");
+
+        var r = engine.Clean([item.Id], false, null, CancellationToken.None);
+
+        Assert.Equal(0, r.FreedBytes);
+        Assert.True(File.Exists(a));
+    }
+
     [Fact]
     public void Clean_BinBudget_SkipsWhatNoLongerFits_AsBinFull()
     {

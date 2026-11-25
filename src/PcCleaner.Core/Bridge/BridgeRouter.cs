@@ -197,7 +197,7 @@ public sealed class BridgeRouter
                   ?? throw new BridgeException("no_scan", "No suggestions; run a scan first");
         var items = set.Items.Select(i => new SuggestionItemDto(i.Id, i.Category, i.Name, i.FullPath, i.SizeBytes,
             i.LastUsedUtc is { } t ? Iso(t) : null, i.Reason, i.Confidence, i.DefaultSelected, i.IsPersonal,
-            i.TooLargeForRecycleBin, i.RequiresAdmin)).ToList();
+            i.TooLargeForRecycleBin, i.RequiresAdmin, i.SizeUnknown)).ToList();
         return new
         {
             computing = false, generation = set.Generation,

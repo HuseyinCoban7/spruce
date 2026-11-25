@@ -42,4 +42,4 @@ internal sealed record BreakdownDto(long[] Categories, long[] Ages);
 
 internal sealed record SuggestionItemDto(string Id, SuggestionCategory Category, string Name, string FullPath, long SizeBytes,
     string? LastUsedUtc, ReasonCode Reason, Confidence Confidence, bool DefaultSelected, bool IsPersonal,
-    bool TooLargeForRecycleBin, bool RequiresAdmin);
+    bool TooLargeForRecycleBin, bool RequiresAdmin, bool SizeUnknown);
