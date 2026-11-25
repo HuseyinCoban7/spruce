@@ -58,8 +58,13 @@ public sealed class StartMenuPrograms : IInstalledPrograms
         catch (Exception) { /* skip inaccessible folder */ }
     }
 
+    /// <summary>
+    /// A noise word followed by nothing or a non-alphanumeric character ("Help", "Help Center", "Uninstall Foo");
+    /// "HelpNDoc" or "Uninstaller Pro" are program names.
+    /// </summary>
     private static bool IsNoise(string name) =>
-        NoisePrefixes.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        NoisePrefixes.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase)
+                               && (name.Length == p.Length || !char.IsLetterOrDigit(name[p.Length])));
 
     private static void Add(string name, HashSet<string> names, List<InstalledProgram> result)
     {

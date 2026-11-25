@@ -38,6 +38,59 @@ public class StartMenuProgramsTests
     }
 
     [Fact]
+    public void StartMenuPrograms_NoiseIsMatchedOnWordBoundary()
+    {
+        using var t = new TempTree();
+        t.File(@"Programs\Help.lnk", 0);
+        t.File(@"Programs\Vendor\Help Center.lnk", 0);
+        t.File(@"Programs\Vendor\Readme.url", 0);
+        t.File(@"Programs\Vendor\Release Notes - Vendor.lnk", 0);
+        t.File(@"Programs\HelpNDoc\HelpNDoc.lnk", 0);
+        t.File(@"Programs\Uninstaller Pro.lnk", 0);
+        t.File(@"Programs\Website-Vendor.url", 0);
+
+        var names = new StartMenuPrograms(Path.Combine(t.Root, "Programs")).List().Select(p => p.DisplayName).ToList();
+
+        Assert.Contains("HelpNDoc", names);
+        Assert.Contains("Uninstaller Pro", names);
+        Assert.Contains("Vendor", names);
+        Assert.DoesNotContain("Help", names);
+        Assert.DoesNotContain("Help Center", names);
+        Assert.DoesNotContain("Readme", names);
+        Assert.DoesNotContain("Release Notes - Vendor", names);
+        Assert.DoesNotContain("Website-Vendor", names);
+    }
+
+    [Fact]
+    public void StartMenuPrograms_SkipsReparseSubfolders()
+    {
+        using var t = new TempTree();
+        t.File(@"elsewhere\Hidden Tool.lnk", 0);
+        t.File(@"Programs\Real Tool.lnk", 0);
+        t.Junction(@"Programs\Linked Folder", "elsewhere");
+
+        var names = new StartMenuPrograms(Path.Combine(t.Root, "Programs")).List().Select(p => p.DisplayName).ToList();
+
+        Assert.Equal(["Real Tool"], names);
+    }
+
+    [Fact]
+    public void StartMenuPrograms_OnlyTopLevelStartupIsSkipped()
+    {
+        // The top-level Startup folder holds autostart entries; a vendor folder that happens to be named Startup is
+        // an ordinary program folder (counting it only widens the inventory: the safe direction).
+        using var t = new TempTree();
+        t.File(@"Programs\Startup\autostart.lnk", 0);
+        t.File(@"Programs\Vendor\Startup\Vendor Agent.lnk", 0);
+
+        var names = new StartMenuPrograms(Path.Combine(t.Root, "Programs")).List().Select(p => p.DisplayName).ToList();
+
+        Assert.DoesNotContain("autostart", names);
+        Assert.Contains("Vendor Agent", names);
+        Assert.Contains("Vendor", names);
+    }
+
+    [Fact]
     public void Leftover_ComponentWithStartMenuShortcut_IsNotSuggested()
     {
         using var t = new TempTree();
