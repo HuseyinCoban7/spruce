@@ -8,12 +8,43 @@ const scannerNames: Record<string, string> = {
   'FolderWalk (MFT unavailable)': 'Klasör taraması (hızlı tarama kullanılamadı)',
 }
 
+const seconds = (s: number) => s.toFixed(1).replace('.', ',')
+
+// "C: 711,2 GB / 952,5 GB"
+const usage = (volume: string, usedBytes: number, totalBytes: number) =>
+  `${volume.replace(/\\$/, '')} ${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}`
+
 export const tr = {
   app: { title: 'PC Cleaner' },
+  nav: {
+    label: 'Ana menü',
+    suggestions: 'Öneriler',
+    diskMap: 'Disk haritası',
+    settings: 'Ayarlar',
+  },
+  shell: {
+    usage,
+    usageLabel: 'Disk doluluğu',
+    infoLoading: 'Disk bilgisi yükleniyor…',
+    elevate: 'Hızlı tarama',
+    elevateHint:
+      'Uygulamayı yönetici olarak yeniden başlatır. Hızlı tarama (MFT) yalnızca yönetici izniyle çalışır ve çok daha hızlıdır.',
+  },
+  suggestions: {
+    heading: 'Öneriler',
+    heroLabel: 'Tarama durumu',
+    doneLabel: 'Tarama tamamlandı',
+    doneMeta: (sec: number, scanner: string) => `${seconds(sec)} sn · ${scanner}`,
+    failedLabel: 'Tarama durdu',
+    retry: 'Tekrar dene',
+    comingSoonTitle: 'Yakında',
+    comingSoon: 'Temizlik önerileri bir sonraki sürümde geliyor.',
+    preview: ['Kaldırılmış uygulama kalıntıları', 'Geçici dosyalar ve önbellekler', 'Uzun süredir açılmamış büyük dosyalar'],
+  },
+  settings: { heading: 'Ayarlar' },
   diskMap: {
     heading: 'Disk Haritası',
-    usage: (volume: string, usedBytes: number, totalBytes: number) =>
-      `${volume.replace(/\\$/, '')} ${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}`,
+    usage,
     infoLoading: 'Disk bilgisi yükleniyor…',
     emptyHint: 'Henüz tarama yok. Diskin haritasını görmek için taramayı başlat.',
     emptyFolder: 'Bu klasör boş.',
@@ -27,7 +58,7 @@ export const tr = {
     rescan: 'Yeniden tara',
     scanning: 'Taranıyor…',
     progress: (files: number, bytes: number) => `${files.toLocaleString('tr-TR')} dosya · ${formatBytes(bytes)}`,
-    done: (bytes: number, seconds: number) => `Tarama bitti: ${formatBytes(bytes)} · ${seconds.toFixed(1).replace('.', ',')} sn`,
+    done: (bytes: number, sec: number) => `Tarama bitti: ${formatBytes(bytes)} · ${seconds(sec)} sn`,
     failed: (message: string) => `Tarama başarısız: ${message}`,
     scanner: (name: string): string => scannerNames[name] ?? name,
     skipped: (n: number) => `${n.toLocaleString('tr-TR')} klasöre erişilemedi`,
