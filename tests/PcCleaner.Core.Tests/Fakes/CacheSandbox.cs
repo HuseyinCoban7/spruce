@@ -28,7 +28,8 @@ public sealed class CacheSandbox : IDisposable
         };
     }
 
-    public CacheLocations Locations(Func<string, string?>? runTool = null) => new(Env, runTool ?? (_ => null), TempDir);
+    public CacheLocations Locations(Func<string, string?>? runTool = null, bool isElevated = false) =>
+        new(Env, runTool ?? (_ => null), TempDir, isElevated);
 
     /// <summary>
     /// Protection rules of a default (fake <c>C:\Users\u</c>) machine, which say nothing about the sandbox, plus the

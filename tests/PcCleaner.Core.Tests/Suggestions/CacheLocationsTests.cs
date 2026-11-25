@@ -120,6 +120,56 @@ public class CacheLocationsTests
     }
 
     [Fact]
+    public void Locations_Elevated_NeverRunsTools_UsesDefaults()
+    {
+        using var s = new CacheSandbox();
+        var npmFromTool = s.Dir(@"elsewhere\npm-cache");
+        var npmDefault = s.Dir(@"local\npm-cache");
+        var calls = 0;
+
+        var roots = s.Locations(_ => { calls++; return npmFromTool; }, isElevated: true).Roots();
+
+        Assert.Equal(0, calls);
+        Assert.Equal(npmDefault, Root(roots, ReasonCode.NpmCache)!.Path, ignoreCase: true);
+    }
+
+    [ShortNamesFact]
+    public void Locations_ShortNameRoot_IsExpandedToLongForm()
+    {
+        using var s = new CacheSandbox();
+        s.Dir("temp");
+        var shortTemp = ShortNames.Of(s.TempDir);
+        Assert.Contains('~', shortTemp);
+
+        var root = Root(new CacheLocations(s.Env, _ => null, shortTemp, isElevated: false).Roots(), ReasonCode.TempOld);
+
+        Assert.Equal(s.TempDir, root!.Path, ignoreCase: true);
+    }
+
+    [ShortNamesFact]
+    public void Locations_ShortNameOfProfile_IsRejected()
+    {
+        // The short form of the profile must not slip past the "never the profile itself" guard.
+        using var s = new CacheSandbox();
+        s.Dir("profile");
+        var shortProfile = ShortNames.Of(s.Profile);
+        Assert.Contains('~', shortProfile);
+
+        var roots = new CacheLocations(s.Env, _ => null, shortProfile, isElevated: false).Roots();
+
+        Assert.DoesNotContain(roots, r => r.Reason == ReasonCode.TempOld);
+    }
+
+    [Fact]
+    public void Locations_UnresolvableTildePath_IsRejected()
+    {
+        using var s = new CacheSandbox();
+        var roots = new CacheLocations(s.Env, _ => null, Path.Combine(s.Tree.Root, "NOSUCH~1"), isElevated: false).Roots();
+
+        Assert.DoesNotContain(roots, r => r.Reason == ReasonCode.TempOld);
+    }
+
+    [Fact]
     public void RunTool_UnknownCommand_ReturnsNull()
     {
         Assert.Null(CacheLocations.RunTool("cmd /c del x"));

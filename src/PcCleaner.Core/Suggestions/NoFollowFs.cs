@@ -1,0 +1,191 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace PcCleaner.Core.Suggestions;
+
+/// <summary>
+/// Handle-based file-system primitives that never follow reparse points: every open uses
+/// <c>FILE_FLAG_OPEN_REPARSE_POINT</c>, and deletion happens through the verified handle, not by path.
+/// </summary>
+internal static class NoFollowFs
+{
+    public const int ErrorFileNotFound = 2;
+    public const int ErrorPathNotFound = 3;
+    public const int ErrorAccessDenied = 5;
+    public const int ErrorInvalidFunction = 1;
+    public const int ErrorNotSupported = 50;
+    public const int ErrorInvalidParameter = 87;
+    public const int ErrorSharingViolation = 32;
+    public const int ErrorLockViolation = 33;
+    public const int ErrorDirNotEmpty = 145;
+
+    private const uint FILE_LIST_DIRECTORY = 0x0001;
+    private const uint FILE_READ_ATTRIBUTES = 0x0080;
+    private const uint FILE_WRITE_ATTRIBUTES = 0x0100;
+    private const uint DELETE = 0x00010000;
+    private const uint SYNCHRONIZE = 0x00100000;
+
+    private const uint FILE_SHARE_READ = 0x1;
+    private const uint FILE_SHARE_WRITE = 0x2;
+    private const uint FILE_SHARE_DELETE = 0x4;
+    private const uint OPEN_EXISTING = 3;
+    private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
+    private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
+
+    private const int FileBasicInfoClass = 0;
+    private const int FileStandardInfoClass = 1;
+    private const int FileDispositionInfoClass = 4;
+    private const int FileAttributeTagInfoClass = 9;
+    private const int FileDispositionInfoExClass = 21;
+
+    private const uint FILE_DISPOSITION_FLAG_DELETE = 0x1;
+    private const uint FILE_DISPOSITION_FLAG_POSIX_SEMANTICS = 0x2;
+    private const uint FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE = 0x10;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILE_ATTRIBUTE_TAG_INFO { public uint FileAttributes; public uint ReparseTag; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILE_STANDARD_INFO
+    {
+        public long AllocationSize;
+        public long EndOfFile;
+        public uint NumberOfLinks;
+        public byte DeletePending;
+        public byte Directory;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILE_BASIC_INFO
+    {
+        public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime;
+        public uint FileAttributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILE_DISPOSITION_INFO_EX { public uint Flags; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILE_DISPOSITION_INFO { public byte DeleteFile; }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes,
+        uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int infoClass, out FILE_ATTRIBUTE_TAG_INFO info, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int infoClass, out FILE_STANDARD_INFO info, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle h, int infoClass, out FILE_BASIC_INFO info, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle h, int infoClass, ref FILE_DISPOSITION_INFO_EX info, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle h, int infoClass, ref FILE_DISPOSITION_INFO info, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle h, int infoClass, ref FILE_BASIC_INFO info, uint size);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle h, [Out] char[] buffer, uint size, uint flags);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathNameW(string shortPath, [Out] char[] buffer, uint size);
+
+
+    /// <summary>
+    /// A directory handle that pins the folder: no <c>FILE_SHARE_DELETE</c>, so it cannot be renamed, deleted or
+    /// swapped for a link while the handle is open.
+    /// </summary>
+    public static SafeFileHandle OpenPinnedDirectory(string path, out int error) =>
+        Open(path, FILE_LIST_DIRECTORY | SYNCHRONIZE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, out error);
+
+    /// <summary>Attribute probe only (no data access, so it never conflicts with another process's share mode).</summary>
+    public static SafeFileHandle OpenProbe(string path, out int error) =>
+        Open(path, FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, out error);
+
+    /// <summary>For deleting the object itself (a file, a link, or an empty folder).</summary>
+    public static SafeFileHandle OpenForDelete(string path, out int error) =>
+        Open(path, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, out error);
+
+    private static SafeFileHandle Open(string path, uint access, uint share, out int error)
+    {
+        var h = CreateFileW(path, access, share, IntPtr.Zero, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
+        error = h.IsInvalid ? Marshal.GetLastWin32Error() : 0;
+        return h;
+    }
+
+    public static FileAttributes? Attributes(SafeFileHandle h) =>
+        GetFileInformationByHandleEx(h, FileAttributeTagInfoClass, out FILE_ATTRIBUTE_TAG_INFO i, (uint)Marshal.SizeOf<FILE_ATTRIBUTE_TAG_INFO>())
+            ? (FileAttributes)i.FileAttributes : null;
+
+    /// <summary>Bytes freed by deleting this name: its length, or 0 when other hard links keep the data alive.</summary>
+    public static long? FreedLength(SafeFileHandle h) =>
+        GetFileInformationByHandleEx(h, FileStandardInfoClass, out FILE_STANDARD_INFO i, (uint)Marshal.SizeOf<FILE_STANDARD_INFO>())
+            ? (i.NumberOfLinks > 1 ? 0 : i.EndOfFile) : null;
+
+    /// <summary>The object's final path (<c>\\?\C:\...</c> form, normalized), or null.</summary>
+    public static string? FinalPath(SafeFileHandle h)
+    {
+        var buf = new char[512];
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var n = GetFinalPathNameByHandleW(h, buf, (uint)buf.Length, 0);
+            if (n == 0) return null;
+            if (n < buf.Length) return new string(buf, 0, (int)n);
+            buf = new char[n + 1];
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Marks the handle's object for deletion (POSIX semantics, read-only ignored); the name goes away when the handle
+    /// closes. Falls back to the classic disposition (clearing ReadOnly through the same handle) on file systems
+    /// without the extended class. Returns 0 or a Win32 error.
+    /// </summary>
+    public static int DeleteByHandle(SafeFileHandle h)
+    {
+        var ex = new FILE_DISPOSITION_INFO_EX
+        {
+            Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        };
+        if (SetFileInformationByHandle(h, FileDispositionInfoExClass, ref ex, (uint)Marshal.SizeOf<FILE_DISPOSITION_INFO_EX>())) return 0;
+        var err = Marshal.GetLastWin32Error();
+        if (err is not (ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction)) return err;
+
+        if (GetFileInformationByHandleEx(h, FileBasicInfoClass, out FILE_BASIC_INFO basic, (uint)Marshal.SizeOf<FILE_BASIC_INFO>())
+            && (basic.FileAttributes & (uint)FileAttributes.ReadOnly) != 0)
+        {
+            var attrs = basic.FileAttributes & ~(uint)FileAttributes.ReadOnly;
+            var set = new FILE_BASIC_INFO { FileAttributes = attrs == 0 ? (uint)FileAttributes.Normal : attrs }; // 0 times = unchanged
+            if (!SetFileInformationByHandle(h, FileBasicInfoClass, ref set, (uint)Marshal.SizeOf<FILE_BASIC_INFO>()))
+                return Marshal.GetLastWin32Error();
+        }
+        var classic = new FILE_DISPOSITION_INFO { DeleteFile = 1 };
+        return SetFileInformationByHandle(h, FileDispositionInfoClass, ref classic, (uint)Marshal.SizeOf<FILE_DISPOSITION_INFO>())
+            ? 0 : Marshal.GetLastWin32Error();
+    }
+
+    /// <summary>Long form of an existing path (8.3 segments expanded), or null when it cannot be resolved.</summary>
+    public static string? LongPath(string path)
+    {
+        var buf = new char[512];
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var n = GetLongPathNameW(path, buf, (uint)buf.Length);
+            if (n == 0) return null;
+            if (n < buf.Length) return new string(buf, 0, (int)n);
+            buf = new char[n + 1];
+        }
+        return null;
+    }
+
+    public static bool IsLockError(int error) => error is ErrorSharingViolation or ErrorLockViolation;
+    public static bool IsNotFound(int error) => error is ErrorFileNotFound or ErrorPathNotFound;
+}

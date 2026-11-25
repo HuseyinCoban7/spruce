@@ -195,6 +195,87 @@ public class CacheCleanerTests
     }
 
     [Fact]
+    public void Cleaner_EntrySwappedForJunctionAfterDetection_OnlyLinkRemoved()
+    {
+        // TOCTOU: the entry folder is replaced by a junction to an outside folder between Entries() and Clean().
+        using var s = new CacheSandbox();
+        var old = DateTime.UtcNow.AddDays(-10);
+        var outsideFile = s.File(@"outside\precious.bin", 1000, old);
+        s.File(@"temp\entry\a.bin", 10, old);
+        s.Age(@"temp\entry", old);
+        var locations = s.Locations();
+        var protection = s.Protection();
+        var root = TempRoot(s);
+        var entries = new CacheDetector(locations, protection).Entries(root, DateTime.UtcNow);
+        Assert.Single(entries);
+
+        Directory.Delete(Path.Combine(root.Path, "entry"), recursive: true);
+        var link = s.Tree.Junction(@"temp\entry", "outside");
+
+        var result = new CacheCleaner(locations, protection).Clean(root, entries, CancellationToken.None);
+
+        Assert.True(File.Exists(outsideFile));
+        Assert.False(Directory.Exists(link));
+        Assert.Equal(0, result.FreedBytes);
+    }
+
+    [Fact]
+    public void Cleaner_InnerFolderSwappedForJunction_TargetSurvives()
+    {
+        using var s = new CacheSandbox();
+        var outsideFile = s.File(@"outside\precious.bin", 1000, Old);
+        s.File(@"temp\entry\keep\a.bin", 10, Old);
+        var root = TempRoot(s);
+        var entry = Path.Combine(root.Path, "entry");
+        Directory.Delete(Path.Combine(entry, "keep"), recursive: true);
+        s.Tree.Junction(@"temp\entry\keep", "outside");
+
+        var result = Clean(s, root, Entry(entry, 10));
+
+        Assert.True(File.Exists(outsideFile));
+        Assert.False(Directory.Exists(entry));
+        Assert.Equal(1, result.Cleaned);
+    }
+
+    [Fact]
+    public void Cleaner_DeepTree_IsDeleted()
+    {
+        using var s = new CacheSandbox();
+        var rel = @"temp\deep";
+        for (var i = 0; i < 40; i++) rel += @"\d" + i;
+        s.File(rel + @"\leaf.bin", 7, Old);
+        s.File(@"temp\deep\top.bin", 3, Old);
+        var root = TempRoot(s);
+
+        var result = Clean(s, root, Entry(Path.Combine(root.Path, "deep"), 10));
+
+        Assert.Equal(1, result.Cleaned);
+        Assert.Equal(10, result.FreedBytes);
+        Assert.False(Directory.Exists(Path.Combine(root.Path, "deep")));
+    }
+
+    [Fact]
+    public void Cleaner_NullInputs_DoNotThrow()
+    {
+        using var s = new CacheSandbox();
+        var f = s.File(@"temp\a.tmp", 10, Old);
+        var root = TempRoot(s);
+        var cleaner = new CacheCleaner(s.Locations(), s.Protection());
+
+        var none = cleaner.Clean(root, null!, CancellationToken.None);
+        Assert.Equal(0, none.Cleaned);
+        Assert.Empty(none.Skipped);
+
+        var result = cleaner.Clean(root, [null!, new CacheEntry(null!, 1, Old), Entry(f, 10)], CancellationToken.None);
+        Assert.Equal(2, result.Skipped.Count);
+        Assert.All(result.Skipped, k => Assert.Equal("failed", k.Reason));
+        Assert.Equal(1, result.Cleaned);
+
+        var nullRoot = cleaner.Clean(null!, [Entry(f, 10)], CancellationToken.None);
+        Assert.Equal("failed", Assert.Single(nullRoot.Skipped).Reason);
+    }
+
+    [Fact]
     public void Cleaner_Cancelled_StopsBetweenEntries_WithoutThrowing()
     {
         using var s = new CacheSandbox();

@@ -1,3 +1,4 @@
+using Microsoft.Win32.SafeHandles;
 using PcCleaner.Core.Safety;
 
 namespace PcCleaner.Core.Suggestions;
@@ -7,11 +8,14 @@ namespace PcCleaner.Core.Suggestions;
 /// <see cref="CacheLocations"/> root, never the root itself and never anything a <see cref="ProtectionService"/> rule
 /// covers. Reparse points are removed as links and never entered. Locked files are skipped. Never throws.
 /// </summary>
+/// <remarks>
+/// Swap-safe (TOCTOU): the root and every folder between it and the item being worked on are held open without
+/// <c>FILE_SHARE_DELETE</c> (so none of them can be renamed or replaced by a link meanwhile), every object is opened
+/// with <c>FILE_FLAG_OPEN_REPARSE_POINT</c>, its final path is checked to lie strictly below the root's final path,
+/// and it is deleted through that same handle.
+/// </remarks>
 public sealed class CacheCleaner
 {
-    private const int SharingViolation = unchecked((int)0x80070020);
-    private const int LockViolation = unchecked((int)0x80070021);
-
     private readonly CacheLocations _locations;
     private readonly ProtectionService _protection;
 
@@ -23,161 +27,255 @@ public sealed class CacheCleaner
 
     /// <summary>
     /// Skip reasons: <c>failed</c> (outside the root, root not allow-listed, or an error), <c>protected</c>,
-    /// <c>in_use</c> (a locked file; the rest of the entry is still deleted). A cancelled token stops before the next
-    /// entry; entries not reached are not reported. An entry already gone counts as cleaned (0 bytes).
+    /// <c>in_use</c> (a locked file; the rest of the entry is still deleted and its bytes counted). A cancelled token
+    /// stops before the next entry; entries not reached are not reported. An entry already gone counts as cleaned
+    /// (0 bytes).
     /// </summary>
     public CleanResult Clean(CacheRoot root, IReadOnlyList<CacheEntry> entries, CancellationToken ct)
     {
-        long freed = 0;
+        var freed = 0L;
         var cleaned = 0;
         var skipped = new List<CleanSkip>();
+        if (entries is null) return new CleanResult(0, 0, skipped);
 
-        string? rootPath;
-        try { rootPath = _locations.IsAllowListed(root) ? PathUtil.Normalize(root.Path) : null; }
-        catch (Exception) { rootPath = null; }
-
-        foreach (var entry in entries)
+        RootContext? ctx = null;
+        try
         {
-            if (ct.IsCancellationRequested) break;
-            var name = entry.Path ?? "";
-            try
-            {
-                if (rootPath is null) { skipped.Add(new CleanSkip(name, "failed")); continue; }
+            try { ctx = RootContext.Open(root, _locations); }
+            catch (Exception) { ctx = null; }
 
-                var outcome = CleanEntry(rootPath, name, ref freed);
-                if (outcome is null) cleaned++;
-                else skipped.Add(new CleanSkip(name, outcome));
-            }
-            catch (Exception)
+            foreach (var entry in entries)
             {
-                skipped.Add(new CleanSkip(name, "failed"));
+                if (ct.IsCancellationRequested) break;
+                var name = entry?.Path ?? "";
+                var state = new EntryState();
+                try
+                {
+                    if (ctx is null) state.Failed = true;
+                    else CleanEntry(ctx, name, state);
+                }
+                catch (Exception)
+                {
+                    state.Failed = true;
+                }
+
+                freed += state.Freed;
+                if (state.Protected) skipped.Add(new CleanSkip(name, "protected"));
+                else if (state.InUse) skipped.Add(new CleanSkip(name, "in_use"));
+                else if (state.Failed) skipped.Add(new CleanSkip(name, "failed"));
+                else cleaned++;
             }
+        }
+        finally
+        {
+            ctx?.Dispose();
         }
 
         return new CleanResult(freed, cleaned, skipped);
     }
 
-    /// <summary>Null when the entry is gone afterwards, otherwise the skip reason.</summary>
-    private string? CleanEntry(string rootPath, string entryPath, ref long freed)
+    private sealed class EntryState
     {
-        if (string.IsNullOrWhiteSpace(entryPath) || !Path.IsPathFullyQualified(entryPath)) return "failed";
-        var path = PathUtil.Normalize(entryPath);
-        if (path.Equals(rootPath, StringComparison.OrdinalIgnoreCase) || !PathUtil.IsSameOrUnder(path, rootPath)) return "failed";
-        if (_protection.Check(path) is not null) return "protected";
-
-        FileAttributes attrs;
-        try { attrs = File.GetAttributes(path); }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
-
-        // A link entry: remove the link only (for a junction this never touches the target).
-        if ((attrs & FileAttributes.ReparsePoint) != 0)
-        {
-            // Attributes are left alone: changing them on a link could reach its target.
-            if ((attrs & FileAttributes.Directory) != 0) Directory.Delete(path, recursive: false);
-            else File.Delete(path);
-            return null;
-        }
-
-        if ((attrs & FileAttributes.Directory) == 0)
-        {
-            var len = new FileInfo(path).Length;
-            var r = DeleteFile(path, attrs);
-            if (r is null) freed += len;
-            return r;
-        }
-
-        if (_protection.FindProtectedWithin(path) is not null) return "protected";
-
-        var state = new TreeState();
-        DeleteTree(new DirectoryInfo(path), state, ref freed);
-        if (state.InUse) return "in_use";
-        if (state.Failed) return "failed";
-        return null;
-    }
-
-    private sealed class TreeState
-    {
+        public long Freed;
         public bool InUse;
         public bool Failed;
+        public bool Protected;
+
+        public void Record(int error)
+        {
+            if (NoFollowFs.IsLockError(error)) InUse = true;
+            else Failed = true;
+        }
     }
 
-    /// <summary>Deletes the folder's contents depth-first, then the folder. Reparse points are unlinked, never entered.</summary>
-    private static void DeleteTree(DirectoryInfo dir, TreeState state, ref long freed)
+    /// <summary>The allow-listed root, pinned open for the whole run, with its verified final path.</summary>
+    private sealed class RootContext : IDisposable
     {
-        List<FileSystemInfo> children;
-        try { children = dir.EnumerateFileSystemInfos("*", CacheDetector.ListAll).ToList(); }
-        catch (Exception) { state.Failed = true; return; }
+        public required string Path { get; init; }
+        public required string FinalPrefix { get; init; }
+        public required SafeFileHandle Handle { get; init; }
 
-        foreach (var c in children)
+        public static RootContext? Open(CacheRoot? root, CacheLocations locations)
         {
-            try
+            if (root?.Path is null || !locations.IsAllowListed(root)) return null;
+            var path = PathUtil.Normalize(root.Path);
+            var h = NoFollowFs.OpenPinnedDirectory(path, out _);
+            if (h.IsInvalid) { h.Dispose(); return null; }
+            var attrs = NoFollowFs.Attributes(h);
+            var final = NoFollowFs.FinalPath(h);
+            if (attrs is not { } a || (a & FileAttributes.ReparsePoint) != 0 || (a & FileAttributes.Directory) == 0 || final is null)
             {
-                // Fresh read (not the enumeration's cached value): a folder swapped for a link since the listing is
-                // still only unlinked.
-                var attrs = File.GetAttributes(c.FullName);
-                var isDir = (attrs & FileAttributes.Directory) != 0;
-                if ((attrs & FileAttributes.ReparsePoint) != 0)
-                {
-                    if (isDir) Directory.Delete(c.FullName, recursive: false);
-                    else File.Delete(c.FullName);
-                }
-                else if (isDir)
-                {
-                    DeleteTree(new DirectoryInfo(c.FullName), state, ref freed);
-                }
-                else
-                {
-                    var len = new FileInfo(c.FullName).Length;
-                    switch (DeleteFile(c.FullName, attrs))
-                    {
-                        case null: freed += len; break;
-                        case "in_use": state.InUse = true; break;
-                        default: state.Failed = true; break;
-                    }
-                }
+                h.Dispose();
+                return null;
             }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
-            {
-                // vanished meanwhile: nothing left to delete
-            }
-            catch (Exception e)
-            {
-                if (IsLock(e)) state.InUse = true; else state.Failed = true;
-            }
+            return new RootContext { Path = path, FinalPrefix = final.TrimEnd('\\') + "\\", Handle = h };
         }
 
-        if (state.InUse || state.Failed) return; // something is left inside: the folder stays
+        /// <summary>True when the handle's object lies strictly below the root (by final path, so links and 8.3 names cannot fool it).</summary>
+        public bool StrictlyUnder(SafeFileHandle h) =>
+            NoFollowFs.FinalPath(h) is { } f && f.Length > FinalPrefix.Length && f.StartsWith(FinalPrefix, StringComparison.OrdinalIgnoreCase);
+
+        public void Dispose() => Handle.Dispose();
+    }
+
+    private void CleanEntry(RootContext ctx, string entryPath, EntryState state)
+    {
+        if (string.IsNullOrWhiteSpace(entryPath) || !Path.IsPathFullyQualified(entryPath)) { state.Failed = true; return; }
+        var path = PathUtil.Normalize(entryPath);
+        if (path.Equals(ctx.Path, StringComparison.OrdinalIgnoreCase) || !PathUtil.IsSameOrUnder(path, ctx.Path)) { state.Failed = true; return; }
+        if (_protection.Check(path) is not null) { state.Protected = true; return; }
+
+        // Pin every folder between the root and the entry.
+        var pins = new List<SafeFileHandle>();
         try
         {
-            ClearReadOnly(dir.FullName, dir.Attributes);
-            Directory.Delete(dir.FullName, recursive: false);
+            var current = ctx.Path;
+            foreach (var segment in path[(ctx.Path.Length + 1)..].Split('\\')[..^1])
+            {
+                current = Path.Combine(current, segment);
+                var h = NoFollowFs.OpenPinnedDirectory(current, out var err);
+                pins.Add(h);
+                if (h.IsInvalid)
+                {
+                    if (!NoFollowFs.IsNotFound(err)) state.Record(err); // not found: the entry is gone
+                    return;
+                }
+                if (NoFollowFs.Attributes(h) is not { } a || (a & FileAttributes.ReparsePoint) != 0 || !ctx.StrictlyUnder(h))
+                {
+                    state.Failed = true;
+                    return;
+                }
+            }
+
+            DeleteTree(ctx, path, state, checkProtectedWithin: true);
         }
-        catch (Exception e)
+        finally
         {
-            if (e is DirectoryNotFoundException) return;
-            if (IsLock(e)) state.InUse = true; else state.Failed = true;
+            foreach (var h in pins) h.Dispose();
         }
     }
 
-    /// <summary>Null when deleted (or already gone), "in_use" when locked, "failed" otherwise.</summary>
-    private static string? DeleteFile(string path, FileAttributes attrs)
+    private enum Visit { Done, Blocked, Descend }
+
+    private sealed class Frame(string path, SafeFileHandle handle, List<string> children)
     {
+        public string Path { get; } = path;
+        public SafeFileHandle Handle { get; } = handle;
+        public List<string> Children { get; } = children;
+        public int Next;
+        public bool Blocked;
+    }
+
+    /// <summary>
+    /// Deletes <paramref name="path"/> (file, link or folder tree) depth-first with an explicit stack. Each folder stays
+    /// pinned while its children are processed; it is released just before its own (handle-based) removal.
+    /// </summary>
+    private void DeleteTree(RootContext ctx, string path, EntryState state, bool checkProtectedWithin)
+    {
+        var stack = new Stack<Frame>();
         try
         {
-            ClearReadOnly(path, attrs);
-            File.Delete(path);
-            return null;
+            var first = VisitNode(ctx, path, state, checkProtectedWithin, out var top);
+            if (first != Visit.Descend) return;
+            stack.Push(top!);
+
+            while (stack.Count > 0)
+            {
+                var f = stack.Peek();
+                if (f.Next < f.Children.Count)
+                {
+                    var r = VisitNode(ctx, f.Children[f.Next++], state, checkProtectedWithin: false, out var child);
+                    if (r == Visit.Blocked) f.Blocked = true;
+                    else if (r == Visit.Descend) stack.Push(child!);
+                    continue;
+                }
+
+                stack.Pop();
+                f.Handle.Dispose();
+                var removed = !f.Blocked && DeleteObject(ctx, f.Path, state, countBytes: false);
+                if (!removed && stack.Count > 0) stack.Peek().Blocked = true;
+            }
         }
-        catch (Exception e)
+        finally
         {
-            return IsLock(e) ? "in_use" : "failed";
+            while (stack.Count > 0) stack.Pop().Handle.Dispose();
         }
     }
 
-    private static void ClearReadOnly(string path, FileAttributes attrs)
+    private Visit VisitNode(RootContext ctx, string path, EntryState state, bool checkProtectedWithin, out Frame? frame)
     {
-        if ((attrs & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
+        frame = null;
+        FileAttributes attrs;
+        using (var probe = NoFollowFs.OpenProbe(path, out var err))
+        {
+            if (probe.IsInvalid)
+            {
+                if (NoFollowFs.IsNotFound(err)) return Visit.Done;
+                state.Record(err);
+                return Visit.Blocked;
+            }
+            if (NoFollowFs.Attributes(probe) is not { } a) { state.Failed = true; return Visit.Blocked; }
+            attrs = a;
+        }
+
+        var isLink = (attrs & FileAttributes.ReparsePoint) != 0;
+        if (isLink || (attrs & FileAttributes.Directory) == 0)
+            return DeleteObject(ctx, path, state, countBytes: !isLink) ? Visit.Done : Visit.Blocked;
+
+        if (checkProtectedWithin && _protection.FindProtectedWithin(path) is not null)
+        {
+            state.Protected = true;
+            return Visit.Blocked;
+        }
+
+        var h = NoFollowFs.OpenPinnedDirectory(path, out var openErr);
+        if (h.IsInvalid)
+        {
+            h.Dispose();
+            if (NoFollowFs.IsNotFound(openErr)) return Visit.Done;
+            state.Record(openErr);
+            return Visit.Blocked;
+        }
+
+        var now = NoFollowFs.Attributes(h);
+        if (now is not { } n || !ctx.StrictlyUnder(h)) { h.Dispose(); state.Failed = true; return Visit.Blocked; }
+        if ((n & FileAttributes.ReparsePoint) != 0)
+        {
+            // Became a link since the probe: unlink it, never enter it.
+            h.Dispose();
+            return DeleteObject(ctx, path, state, countBytes: false) ? Visit.Done : Visit.Blocked;
+        }
+
+        List<string> children;
+        try { children = Directory.EnumerateFileSystemEntries(path, "*", CacheDetector.ListAll).ToList(); }
+        catch (Exception) { h.Dispose(); state.Failed = true; return Visit.Blocked; }
+
+        frame = new Frame(path, h, children);
+        return Visit.Descend;
     }
 
-    private static bool IsLock(Exception e) => e is IOException && e.HResult is SharingViolation or LockViolation;
+    /// <summary>
+    /// Deletes one object (file, link, or empty folder) through a no-follow handle whose final path is verified to lie
+    /// strictly below the root. True when it is gone afterwards.
+    /// </summary>
+    private static bool DeleteObject(RootContext ctx, string path, EntryState state, bool countBytes)
+    {
+        using var h = NoFollowFs.OpenForDelete(path, out var err);
+        if (h.IsInvalid)
+        {
+            if (NoFollowFs.IsNotFound(err)) return true;
+            state.Record(err);
+            return false;
+        }
+        if (NoFollowFs.Attributes(h) is not { } attrs || !ctx.StrictlyUnder(h)) { state.Failed = true; return false; }
+
+        long length = 0;
+        if (countBytes && (attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0)
+            length = NoFollowFs.FreedLength(h) ?? 0;
+
+        var del = NoFollowFs.DeleteByHandle(h);
+        if (del != 0) { state.Record(del); return false; }
+        state.Freed += length;
+        return true;
+    }
 }

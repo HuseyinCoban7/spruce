@@ -29,12 +29,17 @@ public sealed class CacheLocations
     private readonly Lazy<string?> _pipTool;
     private readonly string[] _baseFolders;
 
-    public CacheLocations(IEnvironmentInfo env, Func<string, string?> runTool, string? tempPath = null)
+    /// <param name="isElevated">
+    /// Defaults to <see cref="Environment.IsPrivilegedProcess"/>. An elevated process never runs npm / pip (a user-writable
+    /// tool on PATH must not run as administrator); the default cache paths are used instead.
+    /// </param>
+    public CacheLocations(IEnvironmentInfo env, Func<string, string?> runTool, string? tempPath = null, bool? isElevated = null)
     {
         _env = env;
         _tempPath = tempPath ?? Path.GetTempPath();
-        _npmTool = new Lazy<string?>(() => SafeRun(runTool, NpmCommand));
-        _pipTool = new Lazy<string?>(() => SafeRun(runTool, PipCommand));
+        var elevated = isElevated ?? Environment.IsPrivilegedProcess;
+        _npmTool = new Lazy<string?>(() => elevated ? null : SafeRun(runTool, NpmCommand));
+        _pipTool = new Lazy<string?>(() => elevated ? null : SafeRun(runTool, PipCommand));
 
         // A root may lie below these folders but never be one of them or above them.
         _baseFolders = new[]
@@ -44,7 +49,9 @@ public sealed class CacheLocations
                 string.IsNullOrWhiteSpace(env.SystemDrive) ? null : System.IO.Path.Combine(env.SystemDrive, "Users"),
             }
             .Concat(env.KnownFolders.Values)
-            .Select(Absolute).OfType<string>().ToArray();
+            .Select(Absolute).OfType<string>()
+            .Select(b => LongForm(b) ?? b)
+            .ToArray();
     }
 
     public IReadOnlyList<CacheRoot> Roots()
@@ -52,7 +59,7 @@ public sealed class CacheLocations
         var roots = new List<CacheRoot>();
         void Add(ReasonCode reason, string? path, bool requiresAdmin = false)
         {
-            var p = Absolute(path);
+            var p = LongForm(Absolute(path));
             if (p is not null && IsUsableRoot(p)) roots.Add(new CacheRoot(reason, p, requiresAdmin));
         }
         string? Under(string? parent, string rel) => string.IsNullOrWhiteSpace(parent) ? null : System.IO.Path.Combine(parent, rel);
@@ -77,7 +84,7 @@ public sealed class CacheLocations
     /// <summary>A tool-reported folder is used only when its own name mentions "cache" (and it passes the root checks).</summary>
     private string? ToolRoot(string? output)
     {
-        var p = Absolute(output);
+        var p = LongForm(Absolute(output));
         if (p is null || !System.IO.Path.GetFileName(p).Contains("cache", StringComparison.OrdinalIgnoreCase)) return null;
         return IsUsableRoot(p) ? p : null;
     }
@@ -93,6 +100,20 @@ public sealed class CacheLocations
             return info.Exists && (info.Attributes & FileAttributes.ReparsePoint) == 0;
         }
         catch (Exception) { return false; }
+    }
+
+    /// <summary>
+    /// The path with every 8.3 short segment expanded (protection rules and the base-folder guard compare long forms).
+    /// When it cannot be expanded: null if any segment still contains '~' (could be a short name), else unchanged.
+    /// </summary>
+    private static string? LongForm(string? p)
+    {
+        if (p is null) return null;
+        string? longPath = null;
+        try { longPath = NoFollowFs.LongPath(p); }
+        catch (Exception) { /* treated as not expandable */ }
+        if (longPath is not null && Path.IsPathFullyQualified(longPath)) return PathUtil.Normalize(longPath);
+        return p.Contains('~') ? null : p;
     }
 
     private static string? SafeRun(Func<string, string?> runTool, string command)
