@@ -1,0 +1,73 @@
+using PcCleaner.Core.Safety;
+
+namespace PcCleaner.Core.Suggestions;
+
+/// <summary>
+/// Decides whether an AppData folder belongs to a still-installed program. Biased toward "installed":
+/// a false "installed" only hides a suggestion, a false "not installed" could suggest live app data for deletion.
+/// </summary>
+public static class ProgramMatcher
+{
+    private const int MinSubstringLength = 4;
+
+    private static readonly HashSet<string> Stopwords = new(StringComparer.Ordinal)
+    {
+        "inc", "corp", "corporation", "ltd", "llc", "gmbh", "co", "software", "technologies", "technology",
+        "the", "and", "for", "x64", "x86", "bit", "version", "update", "edition", "app", "apps",
+    };
+
+    public static IReadOnlyList<string> Tokens(string text)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var start = -1;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var isWord = i < text.Length && char.IsLetterOrDigit(text[i]);
+            if (isWord) { if (start < 0) start = i; continue; }
+            if (start < 0) continue;
+            var token = text[start..i].ToLowerInvariant();
+            start = -1;
+            if (token.Length >= 3 && !Stopwords.Contains(token) && seen.Add(token)) result.Add(token);
+        }
+        return result;
+    }
+
+    public static bool IsInstalled(string folderName, string folderPath, IReadOnlyList<InstalledProgram> programs)
+    {
+        var compact = Compact(folderName);
+        var tokens = Tokens(folderName);
+        foreach (var p in programs)
+        {
+            if (SharesLocation(folderPath, p.InstallLocation)) return true;
+            foreach (var field in new[] { p.DisplayName, p.Publisher })
+            {
+                if (string.IsNullOrWhiteSpace(field)) continue;
+                if (SubstringMatch(compact, Compact(field))) return true;
+                var fieldTokens = Tokens(field);
+                foreach (var t in tokens) if (fieldTokens.Contains(t)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool SubstringMatch(string a, string b)
+    {
+        if (a.Length == 0 || b.Length == 0) return false;
+        var (shorter, longer) = a.Length <= b.Length ? (a, b) : (b, a);
+        return shorter.Length >= MinSubstringLength && longer.Contains(shorter, StringComparison.Ordinal);
+    }
+
+    private static string Compact(string text) =>
+        string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+
+    private static bool SharesLocation(string folderPath, string? installLocation)
+    {
+        if (string.IsNullOrWhiteSpace(installLocation)) return false;
+        try
+        {
+            return PathUtil.IsSameOrUnder(folderPath, installLocation) || PathUtil.IsSameOrUnder(installLocation, folderPath);
+        }
+        catch (ArgumentException) { return false; } // not an absolute path: cannot compare
+    }
+}

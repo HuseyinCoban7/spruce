@@ -5,12 +5,6 @@ namespace PcCleaner.Core.Safety;
 
 public sealed class WindowsEnvironmentInfo : IEnvironmentInfo
 {
-    private static readonly string[] UninstallKeys =
-    [
-        @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
-        @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
-    ];
-
     public WindowsEnvironmentInfo()
     {
         UserProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -110,33 +104,11 @@ public sealed class WindowsEnvironmentInfo : IEnvironmentInfo
     {
         var dirs = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Scan(RegistryKey? root, string subPath)
+        foreach (var p in Suggestions.UninstallRegistry.ReadAll())
         {
-            try
-            {
-                using var key = root?.OpenSubKey(subPath);
-                if (key is null) return;
-                foreach (var name in key.GetSubKeyNames())
-                {
-                    try
-                    {
-                        using var sub = key.OpenSubKey(name);
-                        if (sub is null) continue;
-                        // Per-value GetValue + as-string: some subkeys hold odd value kinds; one bad entry must not break the list.
-                        var display = sub.GetValue("DisplayName") as string;
-                        var location = (sub.GetValue("InstallLocation") as string)?.Trim().Trim('"');
-                        if (string.IsNullOrWhiteSpace(display) || string.IsNullOrWhiteSpace(location)) continue;
-                        if (!DevToolMatcher.IsDevTool(display)) continue;
-                        if (seen.Add(location)) dirs.Add(location);
-                    }
-                    catch (Exception) { /* skip bad subkey */ }
-                }
-            }
-            catch (Exception) { /* skip unreadable root */ }
+            if (p.InstallLocation is null || !DevToolMatcher.IsDevTool(p.DisplayName)) continue;
+            if (seen.Add(p.InstallLocation)) dirs.Add(p.InstallLocation);
         }
-
-        foreach (var k in UninstallKeys) Scan(Registry.LocalMachine, k);
-        Scan(Registry.CurrentUser, UninstallKeys[0]);
         return dirs;
     }
 }
