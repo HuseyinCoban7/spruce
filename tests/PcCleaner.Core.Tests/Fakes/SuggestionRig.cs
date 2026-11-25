@@ -99,6 +99,9 @@ public sealed class SuggestionRig : IDisposable
     {
         Env = new FakeEnvironmentInfo
         {
+            // The sandbox stands in for the system drive: the real C:\Users (which holds the sandbox itself, under
+            // %TEMP%) must not count as a folder of other users' profiles.
+            SystemDrive = Tree.Root,
             UserProfile = Profile,
             RoamingAppData = Roaming,
             LocalAppData = Path.Combine(Profile, "AppData", "Local"),

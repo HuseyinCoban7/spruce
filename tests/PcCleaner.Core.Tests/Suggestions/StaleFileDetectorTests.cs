@@ -51,6 +51,63 @@ public class StaleFileDetectorTests
     }
 
     [Fact]
+    public void Stale_OneDriveBusinessAndConsumerFolders_AreNotSuggested()
+    {
+        var env = new FakeEnvironmentInfo
+        {
+            EnvironmentVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["OneDriveCommercial"] = @"C:\Sync\Contoso Work",
+                ["OneDriveConsumer"] = @"C:\Sync\Home Cloud",
+                ["Unrelated"] = @"C:\Data",
+            },
+        };
+        var t = new TreeBuilder();
+        t.File(@"C:\Sync\Contoso Work\Videos\allhands.mp4", 2 * GB, Old);       // OneDriveCommercial
+        t.File(@"C:\Sync\Home Cloud\Backups\phone.zip", 2 * GB, Old);           // OneDriveConsumer
+        t.File(@"C:\Users\u\OneDrive - Fabrikam\Share\big.pptx", 2 * GB, Old);  // business folder, no variable
+        t.File(@"C:\Users\u\OneDrive\Pictures\big.raw", 2 * GB, Old);           // consumer default name
+        t.File(@"C:\Data\old.iso", 2 * GB, Old);
+
+        Assert.Equal(@"C:\Data\old.iso", Assert.Single(Detector(env).Find(t.Scan(), 3, Now)).FullPath);
+    }
+
+    [Fact]
+    public void Stale_OtherUsersProfiles_AreNotSuggested_PublicAndOwnAre()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Users\other\Downloads\their.iso", 2 * GB, Old);
+        t.File(@"C:\Users\Default\big.dat\inner.bin", 2 * GB, Old);
+        t.File(@"C:\Users\u2\Videos\movie.mkv", 2 * GB, Old);                   // prefix of "u" must not count as own
+        t.File(@"C:\Users\Public\Videos\shared.mp4", 2 * GB, Old);
+        t.File(@"C:\Users\u\Downloads\mine.iso", 2 * GB, Old);
+
+        var found = Detector().Find(t.Scan(), 3, Now).Select(c => c.FullPath).Order().ToArray();
+
+        Assert.Equal([@"C:\Users\Public\Videos\shared.mp4", @"C:\Users\u\Downloads\mine.iso"], found);
+    }
+
+    [Fact]
+    public void Stale_ProfileInMovedUsersFolder_OtherProfilesNextToItAreExcluded()
+    {
+        // Profiles moved off <system drive>\Users (e.g. D:\Users): the folder holding the profile is named Users too.
+        var env = new FakeEnvironmentInfo
+        {
+            UserProfile = @"C:\Moved\Users\u",
+            KnownFolders = Enum.GetValues<KnownFolder>().ToDictionary(k => k, k => $@"C:\Moved\Users\u\{k}"),
+        };
+        var t = new TreeBuilder();
+        t.File(@"C:\Moved\Users\x\Downloads\their.iso", 2 * GB, Old);
+        t.File(@"C:\Users\y\Downloads\their.iso", 2 * GB, Old);
+        t.File(@"C:\Moved\Users\u\Downloads\mine.iso", 2 * GB, Old);
+        t.File(@"C:\Moved\Other\old.iso", 2 * GB, Old);
+
+        var found = Detector(env).Find(t.Scan(), 3, Now).Select(c => c.FullPath).Order().ToArray();
+
+        Assert.Equal([@"C:\Moved\Other\old.iso", @"C:\Moved\Users\u\Downloads\mine.iso"], found);
+    }
+
+    [Fact]
     public void Stale_FileDirectlyInProfile_DotNameIsNotAFolderRule()
     {
         var t = new TreeBuilder();
