@@ -103,7 +103,10 @@ public sealed class CacheCleaner
             if (h.IsInvalid) { h.Dispose(); return null; }
             var attrs = NoFollowFs.Attributes(h);
             var final = NoFollowFs.FinalPath(h);
-            if (attrs is not { } a || (a & FileAttributes.ReparsePoint) != 0 || (a & FileAttributes.Directory) == 0 || final is null)
+            // The final path must be exactly the requested root: OPEN_REPARSE_POINT only stops at the last component,
+            // so a junction or symlink anywhere above the root would otherwise be followed silently.
+            if (attrs is not { } a || (a & FileAttributes.ReparsePoint) != 0 || (a & FileAttributes.Directory) == 0 || final is null
+                || !NoFollowFs.IsFinalPath(h, path))
             {
                 h.Dispose();
                 return null;

@@ -94,11 +94,8 @@ public sealed class CacheLocations
         if (PathUtil.IsDriveRoot(p)) return false;
         foreach (var b in _baseFolders)
             if (PathUtil.IsSameOrUnder(b, p)) return false; // p is a base folder or above one
-        try
-        {
-            var info = new DirectoryInfo(p);
-            return info.Exists && (info.Attributes & FileAttributes.ReparsePoint) == 0;
-        }
+        // Exists, is not a link, and no link above it either (final path == requested path).
+        try { return NoFollowFs.IsExactDirectory(p); }
         catch (Exception) { return false; }
     }
 

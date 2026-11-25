@@ -238,6 +238,82 @@ public class CacheCleanerTests
     }
 
     [Fact]
+    public void Cleaner_RootBelowAJunction_DeletesNothing()
+    {
+        using var s = new CacheSandbox();
+        var target = s.File(@"elsewhere\cache\a.tmp", 10, Old);
+        s.Tree.Junction("via", "elsewhere");
+        var viaRoot = Path.Combine(s.Tree.Root, @"via\cache");
+        var locations = new CacheLocations(s.Env, _ => null, viaRoot, isElevated: false);
+        var root = new CacheRoot(ReasonCode.TempOld, viaRoot, RequiresAdmin: false);
+
+        var result = new CacheCleaner(locations, s.Protection())
+            .Clean(root, [Entry(Path.Combine(viaRoot, "a.tmp"), 10)], CancellationToken.None);
+
+        Assert.Equal("failed", Assert.Single(result.Skipped).Reason);
+        Assert.Equal(0, result.Cleaned);
+        Assert.True(File.Exists(target));
+    }
+
+    [Fact]
+    public void Cleaner_PathsLongerThanMaxPath_AreReallyDeleted()
+    {
+        using var s = new CacheSandbox();
+        var deepRel = @"temp\long";
+        while (deepRel.Length < 300) deepRel += @"\" + new string('d', 40);
+        var deepFile = s.File(deepRel + @"\leaf.bin", 7, Old);
+        var longEntryRel = @"temp\other";
+        while (longEntryRel.Length < 300) longEntryRel += @"\" + new string('e', 40);
+        var longEntryFile = s.File(longEntryRel + @"\entry.bin", 5, Old);
+        Assert.True(deepFile.Length > 260 && longEntryFile.Length > 260);
+        var root = TempRoot(s);
+
+        var result = Clean(s, root, Entry(Path.Combine(root.Path, "long"), 7), Entry(longEntryFile, 5));
+
+        Assert.Empty(result.Skipped);
+        Assert.Equal(2, result.Cleaned);
+        Assert.Equal(12, result.FreedBytes);
+        Assert.False(Directory.Exists(Path.Combine(root.Path, "long")));
+        Assert.False(File.Exists(longEntryFile));
+    }
+
+    [Theory]
+    [InlineData(@"C:\a\b", @"\\?\C:\a\b")]
+    [InlineData(@"\\server\share\x", @"\\?\UNC\server\share\x")]
+    [InlineData(@"\\?\C:\a", @"\\?\C:\a")]
+    public void NoFollowFs_ToExtended_PrefixesForLongPaths(string input, string expected) =>
+        Assert.Equal(expected, NoFollowFs.ToExtended(input));
+
+    [Fact]
+    public void NoFollowFs_IsExactDirectory_RejectsLinkAboveAndAtPath()
+    {
+        using var s = new CacheSandbox();
+        var real = s.Dir(@"elsewhere\cache");
+        s.Tree.Junction("via", "elsewhere");
+
+        Assert.True(NoFollowFs.IsExactDirectory(real));
+        Assert.False(NoFollowFs.IsExactDirectory(Path.Combine(s.Tree.Root, @"via\cache")));
+        Assert.False(NoFollowFs.IsExactDirectory(Path.Combine(s.Tree.Root, "via")));
+        Assert.False(NoFollowFs.IsExactDirectory(Path.Combine(s.Tree.Root, "missing")));
+    }
+
+    [Fact]
+    public void NoFollowFs_ClassicDispositionFallback_DeletesReadOnlyFile()
+    {
+        using var s = new CacheSandbox();
+        var f = s.File(@"temp\ro.bin", 10, Old);
+        File.SetAttributes(f, FileAttributes.ReadOnly);
+
+        using (var h = NoFollowFs.OpenForDelete(f, out var err))
+        {
+            Assert.False(h.IsInvalid, "open failed: " + err);
+            Assert.Equal(0, NoFollowFs.DeleteByHandle(h, forceClassic: true));
+        }
+
+        Assert.False(File.Exists(f));
+    }
+
+    [Fact]
     public void Cleaner_DeepTree_IsDeleted()
     {
         using var s = new CacheSandbox();

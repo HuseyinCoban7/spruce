@@ -96,6 +96,8 @@ internal static class NoFollowFs
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetLongPathNameW(string shortPath, [Out] char[] buffer, uint size);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeFileHandle ReOpenFile(SafeFileHandle hOriginalFile, uint dwDesiredAccess, uint dwShareMode, uint dwFlagsAndAttributes);
 
     /// <summary>
     /// A directory handle that pins the folder: no <c>FILE_SHARE_DELETE</c>, so it cannot be renamed, deleted or
@@ -108,18 +110,50 @@ internal static class NoFollowFs
     public static SafeFileHandle OpenProbe(string path, out int error) =>
         Open(path, FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, out error);
 
-    /// <summary>For deleting the object itself (a file, a link, or an empty folder).</summary>
+    /// <summary>
+    /// For deleting the object itself (a file, a link, or an empty folder). Only DELETE + READ_ATTRIBUTES; the rare
+    /// classic-disposition fallback re-opens the same object with WRITE_ATTRIBUTES (see <see cref="DeleteByHandle"/>).
+    /// </summary>
     public static SafeFileHandle OpenForDelete(string path, out int error) =>
-        Open(path, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, out error);
+        Open(path, DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, out error);
 
     private static SafeFileHandle Open(string path, uint access, uint share, out int error)
     {
-        var h = CreateFileW(path, access, share, IntPtr.Zero, OPEN_EXISTING,
+        var h = CreateFileW(ToExtended(path), access, share, IntPtr.Zero, OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, IntPtr.Zero);
         error = h.IsInvalid ? Marshal.GetLastWin32Error() : 0;
         return h;
     }
+
+    /// <summary>
+    /// Extended-length form of a normalized absolute path (<c>\\?\C:\...</c>, or <c>\\?\UNC\server\share\...</c>), so
+    /// paths longer than MAX_PATH open regardless of the process's long-path setting. This is also the form
+    /// <see cref="FinalPath"/> returns.
+    /// </summary>
+    public static string ToExtended(string path)
+    {
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)) return path;
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return @"\\?\UNC\" + path[2..];
+        return @"\\?\" + path;
+    }
+
+    /// <summary>
+    /// True when <paramref name="normalizedPath"/> is a real directory reached without any link on the way: it is not
+    /// a reparse point itself, and its final path equals the requested path (a junction or symlink in any ancestor
+    /// would resolve elsewhere).
+    /// </summary>
+    public static bool IsExactDirectory(string normalizedPath)
+    {
+        using var h = OpenProbe(normalizedPath, out _);
+        if (h.IsInvalid) return false;
+        return Attributes(h) is { } a && (a & FileAttributes.Directory) != 0 && (a & FileAttributes.ReparsePoint) == 0
+            && IsFinalPath(h, normalizedPath);
+    }
+
+    /// <summary>True when the handle's final path is exactly <paramref name="normalizedPath"/> (extended form, ignoring case).</summary>
+    public static bool IsFinalPath(SafeFileHandle h, string normalizedPath) =>
+        FinalPath(h) is { } f
+        && f.TrimEnd('\\').Equals(ToExtended(normalizedPath).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
     public static FileAttributes? Attributes(SafeFileHandle h) =>
         GetFileInformationByHandleEx(h, FileAttributeTagInfoClass, out FILE_ATTRIBUTE_TAG_INFO i, (uint)Marshal.SizeOf<FILE_ATTRIBUTE_TAG_INFO>())
@@ -146,29 +180,37 @@ internal static class NoFollowFs
 
     /// <summary>
     /// Marks the handle's object for deletion (POSIX semantics, read-only ignored); the name goes away when the handle
-    /// closes. Falls back to the classic disposition (clearing ReadOnly through the same handle) on file systems
-    /// without the extended class. Returns 0 or a Win32 error.
+    /// closes. On file systems without the extended class (or with <paramref name="forceClassic"/>, a test seam) it
+    /// re-opens the same object through the handle (<c>ReOpenFile</c>: no path, so nothing can be swapped in) with
+    /// WRITE_ATTRIBUTES, clears ReadOnly and sets the classic disposition. Returns 0 or a Win32 error.
     /// </summary>
-    public static int DeleteByHandle(SafeFileHandle h)
+    public static int DeleteByHandle(SafeFileHandle h, bool forceClassic = false)
     {
-        var ex = new FILE_DISPOSITION_INFO_EX
+        if (!forceClassic)
         {
-            Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
-        };
-        if (SetFileInformationByHandle(h, FileDispositionInfoExClass, ref ex, (uint)Marshal.SizeOf<FILE_DISPOSITION_INFO_EX>())) return 0;
-        var err = Marshal.GetLastWin32Error();
-        if (err is not (ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction)) return err;
+            var ex = new FILE_DISPOSITION_INFO_EX
+            {
+                Flags = FILE_DISPOSITION_FLAG_DELETE | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+            };
+            if (SetFileInformationByHandle(h, FileDispositionInfoExClass, ref ex, (uint)Marshal.SizeOf<FILE_DISPOSITION_INFO_EX>())) return 0;
+            var err = Marshal.GetLastWin32Error();
+            if (err is not (ErrorInvalidParameter or ErrorNotSupported or ErrorInvalidFunction)) return err;
+        }
 
-        if (GetFileInformationByHandleEx(h, FileBasicInfoClass, out FILE_BASIC_INFO basic, (uint)Marshal.SizeOf<FILE_BASIC_INFO>())
+        using var w = ReOpenFile(h, DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+        if (w.IsInvalid) return Marshal.GetLastWin32Error();
+
+        if (GetFileInformationByHandleEx(w, FileBasicInfoClass, out FILE_BASIC_INFO basic, (uint)Marshal.SizeOf<FILE_BASIC_INFO>())
             && (basic.FileAttributes & (uint)FileAttributes.ReadOnly) != 0)
         {
             var attrs = basic.FileAttributes & ~(uint)FileAttributes.ReadOnly;
             var set = new FILE_BASIC_INFO { FileAttributes = attrs == 0 ? (uint)FileAttributes.Normal : attrs }; // 0 times = unchanged
-            if (!SetFileInformationByHandle(h, FileBasicInfoClass, ref set, (uint)Marshal.SizeOf<FILE_BASIC_INFO>()))
+            if (!SetFileInformationByHandle(w, FileBasicInfoClass, ref set, (uint)Marshal.SizeOf<FILE_BASIC_INFO>()))
                 return Marshal.GetLastWin32Error();
         }
         var classic = new FILE_DISPOSITION_INFO { DeleteFile = 1 };
-        return SetFileInformationByHandle(h, FileDispositionInfoClass, ref classic, (uint)Marshal.SizeOf<FILE_DISPOSITION_INFO>())
+        return SetFileInformationByHandle(w, FileDispositionInfoClass, ref classic, (uint)Marshal.SizeOf<FILE_DISPOSITION_INFO>())
             ? 0 : Marshal.GetLastWin32Error();
     }
 

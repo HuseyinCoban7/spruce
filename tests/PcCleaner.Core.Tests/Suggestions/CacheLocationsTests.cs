@@ -107,6 +107,20 @@ public class CacheLocationsTests
     }
 
     [Fact]
+    public void Locations_RootBelowAJunction_IsSkipped()
+    {
+        // OPEN_REPARSE_POINT only stops at the last component: a junction above the root must be caught by the
+        // final-path equality check.
+        using var s = new CacheSandbox();
+        s.Dir(@"elsewhere\cache");
+        s.Tree.Junction("via", "elsewhere");
+
+        var roots = new CacheLocations(s.Env, _ => null, Path.Combine(s.Tree.Root, @"via\cache"), isElevated: false).Roots();
+
+        Assert.DoesNotContain(roots, r => r.Reason == ReasonCode.TempOld);
+    }
+
+    [Fact]
     public void Locations_CallsEachToolOnce()
     {
         using var s = new CacheSandbox();

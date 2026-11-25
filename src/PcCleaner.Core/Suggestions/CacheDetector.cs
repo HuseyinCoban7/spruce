@@ -57,7 +57,7 @@ public sealed class CacheDetector
         try
         {
             var rootDir = new DirectoryInfo(PathUtil.Normalize(root.Path));
-            if (!rootDir.Exists || IsReparse(rootDir) || _protection.Check(rootDir.FullName) is not null) return [];
+            if (!NoFollowFs.IsExactDirectory(rootDir.FullName) || _protection.Check(rootDir.FullName) is not null) return [];
 
             IEnumerable<FileSystemInfo> candidates;
             TimeSpan? maxAge;
