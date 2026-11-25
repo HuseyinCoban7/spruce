@@ -25,7 +25,8 @@
   <Target Name="BuildUiIfMissing" BeforeTargets="BeforeBuild"
           Condition="'$(DesignTimeBuild)' != 'true' And !Exists('$(MSBuildProjectDirectory)\wwwroot\index.html')">
     <Message Importance="high" Text="wwwroot\index.html bulunamadı; arayüz derleniyor (npm --prefix ../../ui run build)..." />
-    <Exec Command="npm --prefix ../../ui run build" WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreStandardErrorWarningFormat="true" />
+    <!-- Without Node or `npm ci` this must not break `dotnet build`/`dotnet test`: warn and continue; the app shows a Turkish MessageBox if the UI is missing. -->
+    <Exec Command="npm --prefix ../../ui run build" WorkingDirectory="$(MSBuildProjectDirectory)" IgnoreStandardErrorWarningFormat="true" ContinueOnError="WarnAndContinue" />
     <ItemGroup>
       <!-- The glob above was evaluated before the UI existed; pick up the fresh output for copying. -->
       <Content Include="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />

@@ -84,6 +84,7 @@ export const tr = {
   outcomeDetail: {
     'capacity unknown': 'Geri Dönüşüm Kutusu kapasitesi okunamadı; güvenlik için silme yapılmadı.',
     'access denied': 'Erişim reddedildi. Yönetici olarak yeniden başlatmayı deneyin.',
+    'recycling disabled': 'Geri Dönüşüm Kutusu bu sürücüde kapalı; güvenlik için silme yapılmadı.',
   } as Record<string, string>,
   toast: {
     protectAdded: (name: string) => `${name} koruma listesine eklendi.`,

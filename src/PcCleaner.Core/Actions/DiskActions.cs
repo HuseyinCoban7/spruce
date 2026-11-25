@@ -46,6 +46,9 @@ public sealed class DiskActions
         catch (Exception) { return new(DeleteOutcome.TooLargeForRecycleBin, "could not measure size"); }
 
         var capacity = _bin.GetMaxCapacityBytes(path);
+        // Capacity 0 = bin disabled: the shell would delete even an empty item permanently.
+        if (capacity is <= 0)
+            return new(DeleteOutcome.TooLargeForRecycleBin, "recycling disabled");
         if (capacity is null || effective > capacity.Value)
             return new(DeleteOutcome.TooLargeForRecycleBin, capacity is null ? "capacity unknown" : null);
 
