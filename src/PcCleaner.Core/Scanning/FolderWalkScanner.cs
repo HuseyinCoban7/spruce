@@ -24,7 +24,7 @@ public sealed class FolderWalkScanner : IDiskScanner
         return Task.Run(async () =>
         {
             var sw = Stopwatch.StartNew();
-            var state = new State(progress);
+            var state = new State(progress, DateTime.UtcNow);
             var full = Path.GetFullPath(rootPath);
             var trimmed = Path.TrimEndingDirectorySeparator(full);
             var name = Path.GetFileName(trimmed);
@@ -50,20 +50,31 @@ public sealed class FolderWalkScanner : IDiskScanner
                 if (info is DirectoryInfo)
                 {
                     if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                    if (ProjectMarkers.IsMarker(info.Name, true)) node.HasProjectMarker = true;
                     subDirs.Add(new DirNode { Name = info.Name, FullPath = info.FullName, Parent = node });
                     continue;
                 }
 
+                if (ProjectMarkers.IsMarker(info.Name, false)) node.HasProjectMarker = true;
+
                 var attrs = info.Attributes;
                 long size = 0;
-                if ((attrs & (FileAttributes.Offline | RecallOnDataAccess)) == 0)
+                var isCloud = (attrs & (FileAttributes.Offline | RecallOnDataAccess)) != 0;
+                if (!isCloud)
                 {
                     try { size = ((FileInfo)info).Length; }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
                 }
 
+                var lastWriteUtc = info.LastWriteTimeUtc;
+                var lastAccessUtc = info.LastAccessTimeUtc;
+                if (!isCloud) NodeStats.AddFile(node, info.Name, size, lastWriteUtc, lastAccessUtc, state.NowUtc);
+
                 if (size >= DirNode.LargeFileThresholdBytes)
-                    node.LargeFiles.Add(new FileEntry(info.Name, info.FullName, size));
+                    node.LargeFiles.Add(new FileEntry(info.Name, info.FullName, size)
+                    {
+                        LastUsedUtc = AgeBuckets.LastUsed(lastWriteUtc, lastAccessUtc),
+                    });
                 else
                 {
                     node.SmallFilesBytes += size;
@@ -100,11 +111,13 @@ public sealed class FolderWalkScanner : IDiskScanner
         {
             node.SizeBytes += child.SizeBytes;
             node.FileCount += child.FileCount;
+            NodeStats.MergeChild(node, child);
         }
     }
 
-    private sealed class State(IProgress<ScanProgress>? progress)
+    private sealed class State(IProgress<ScanProgress>? progress, DateTime nowUtc)
     {
+        public DateTime NowUtc { get; } = nowUtc;
         public long Files;
         public long Bytes;
         private long _lastReportTicks = Environment.TickCount64;

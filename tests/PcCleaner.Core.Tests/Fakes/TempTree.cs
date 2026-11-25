@@ -26,6 +26,14 @@ public sealed class TempTree : IDisposable
         return full;
     }
 
+    public string File(string relPath, long sizeBytes, DateTime? lastWriteUtc, DateTime? lastAccessUtc = null)
+    {
+        var full = File(relPath, sizeBytes);
+        if (lastWriteUtc is { } w) System.IO.File.SetLastWriteTimeUtc(full, w);
+        if (lastAccessUtc is { } a) System.IO.File.SetLastAccessTimeUtc(full, a);
+        return full;
+    }
+
     public string Junction(string name, string targetRel)
     {
         var link = Path.Combine(Root, name);
