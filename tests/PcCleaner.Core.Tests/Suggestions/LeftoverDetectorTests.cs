@@ -1,0 +1,254 @@
+using PcCleaner.Core.Safety;
+using PcCleaner.Core.Settings;
+using PcCleaner.Core.Suggestions;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Suggestions;
+
+public class LeftoverDetectorTests
+{
+    private const long MB = 1_048_576;
+    private const string Roaming = @"C:\Users\u\AppData\Roaming";
+    private const string Local = @"C:\Users\u\AppData\Local";
+    private const string LocalLow = @"C:\Users\u\AppData\LocalLow";
+    private const string ProgramData = @"C:\ProgramData";
+    private static readonly DateTime Now = new(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Old = Now.AddDays(-400);
+
+    private static LeftoverDetector Detector(IEnumerable<string>? excludedRoots = null, params InstalledProgram[] programs)
+    {
+        var env = new FakeEnvironmentInfo();
+        // Missing settings file: Load returns defaults and nothing is written.
+        var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "pcc-test-" + Guid.NewGuid().ToString("N") + ".json"));
+        return new LeftoverDetector(env, new ProtectionService(env, store), new FakeInstalledPrograms(programs), excludedRoots);
+    }
+
+    [Fact]
+    public void Leftover_UninstalledOldFolder_IsCertainAndSelected()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 50 * MB, Old);
+
+        var c = Assert.Single(Detector().Find(t.Scan(), Now));
+
+        Assert.Equal(SuggestionCategory.Leftovers, c.Category);
+        Assert.Equal("Postman", c.Name);
+        Assert.Equal(Roaming + @"\Postman", c.FullPath);
+        Assert.Equal(50 * MB, c.SizeBytes);
+        Assert.Equal(Old, c.LastUsedUtc);
+        Assert.Equal(ReasonCode.NotInstalled, c.Reason);
+        Assert.Equal(Confidence.Certain, c.Confidence);
+        Assert.True(c.DefaultSelected);
+        Assert.False(c.IsPersonal);
+        Assert.False(c.RequiresAdmin);
+    }
+
+    [Fact]
+    public void Leftover_InstalledPublisherFolder_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\JetBrains", 50 * MB, Old);
+        t.Dir(Local + @"\JetBrains", 50 * MB, Old); // not covered by a protection rule: only the matcher can hide it
+        var intellij = new InstalledProgram("IntelliJ IDEA", "JetBrains s.r.o.", null);
+
+        Assert.Empty(Detector(null, intellij).Find(t.Scan(), Now));
+        // Control: without the installed program the unprotected one would be suggested.
+        Assert.Equal(Local + @"\JetBrains", Assert.Single(Detector().Find(t.Scan(), Now)).FullPath);
+    }
+
+    [Fact]
+    public void Leftover_RecentlyWritten_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 50 * MB, Now.AddDays(-10));
+        t.Dir(Roaming + @"\Edge30", 50 * MB, Now.AddDays(-30).AddMinutes(1)); // just inside the 30-day window
+        t.Dir(Roaming + @"\FutureStamp", 50 * MB, Now.AddDays(5));
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_UnknownWriteTime_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 50 * MB, DateTime.MinValue);
+        t.Dir(Roaming + @"\Ancient", 50 * MB, new DateTime(1601, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_WithSkippedSubtree_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Old", 50 * MB, Old);
+        t.Dir(Roaming + @"\Gone", 50 * MB, Old);
+
+        var found = Detector().Find(t.Scan(Roaming + @"\Old\locked", Roaming + @"\Gone"), Now);
+
+        Assert.Empty(found);
+    }
+
+    [Fact]
+    public void Leftover_SkippedSiblingWithSharedPrefix_DoesNotExclude()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Old", 50 * MB, Old);
+
+        var found = Detector().Find(t.Scan(Roaming + @"\Older\locked"), Now);
+
+        Assert.Equal(Roaming + @"\Old", Assert.Single(found).FullPath);
+    }
+
+    [Fact]
+    public void Leftover_ContainingProjectMarker_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Old", 50 * MB, Old);
+        t.Dir(Roaming + @"\Old\src\app", projectMarker: true); // deep in the subtree
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_UnderFolderWithProjectMarker_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 50 * MB, Old);
+        t.Dir(Roaming, projectMarker: true); // ancestor carries the marker
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_KnownWindowsName_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Local + @"\Microsoft", 50 * MB, Old);
+        t.Dir(Local + @"\Packages", 50 * MB, Old);
+        t.Dir(ProgramData + @"\regid.1991-06.com.microsoft", 50 * MB, Old);
+        t.Dir(Local + @"\d3dscache", 50 * MB, Old);           // name list is case-insensitive
+        t.Dir(Local + @"\CrashDumps", 50 * MB, Old);
+        t.Dir(ProgramData + @"\Package Cache", 50 * MB, Old);
+        t.Dir(LocalLow + @"\Temp", 50 * MB, Old);
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_ShortOrGenericName_IsSuspiciousAndUnselected()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Logs", 50 * MB, Old);
+        t.Dir(Roaming + @"\abc", 40 * MB, Old);
+        t.Dir(Local + @"\CONFIG", 30 * MB, Old);
+
+        var found = Detector().Find(t.Scan(), Now);
+
+        Assert.Equal(3, found.Count);
+        Assert.All(found, c =>
+        {
+            Assert.Equal(Confidence.Suspicious, c.Confidence);
+            Assert.False(c.DefaultSelected);
+        });
+    }
+
+    [Fact]
+    public void Leftover_NameMatcherCannotVouchFor_IsSuspiciousAndUnselected()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Qt", 50 * MB, Old);       // no tokens
+        t.Dir(Roaming + @"\a_b_c", 40 * MB, Old);    // 5 chars, but no tokens and compact "abc" < 4
+        t.Dir(Roaming + @"\The App", 30 * MB, Old);  // only stopwords: no tokens
+
+        var found = Detector().Find(t.Scan(), Now);
+
+        Assert.Equal(3, found.Count);
+        Assert.All(found, c =>
+        {
+            Assert.Equal(Confidence.Suspicious, c.Confidence);
+            Assert.False(c.DefaultSelected);
+        });
+    }
+
+    [Fact]
+    public void Leftover_SmallerThan1MB_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Tiny", MB - 1, Old);
+        t.Dir(Roaming + @"\Exact", MB, Old);
+
+        Assert.Equal(Roaming + @"\Exact", Assert.Single(Detector().Find(t.Scan(), Now)).FullPath);
+    }
+
+    [Fact]
+    public void Leftover_OnlyDirectChildrenOfRoots()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 50 * MB, Old);
+        t.Dir(Roaming + @"\Postman\sub", 40 * MB, Old);
+        t.Dir(Roaming + @"\Active", 50 * MB, Now.AddDays(-1));
+        t.Dir(Roaming + @"\Active\oldsub", 40 * MB, Old);
+
+        Assert.Equal(Roaming + @"\Postman", Assert.Single(Detector().Find(t.Scan(), Now)).FullPath);
+    }
+
+    [Fact]
+    public void Leftover_AllFourRoots_AreScanned_SortedBySizeDescending()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 10 * MB, Old);
+        t.Dir(Local + @"\OldTool", 40 * MB, Old);
+        t.Dir(LocalLow + @"\OldGame", 30 * MB, Old);
+        t.Dir(ProgramData + @"\OldVendor", 20 * MB, Old);
+        t.Dir(@"C:\Users\u\Documents\Stuff", 99 * MB, Old); // not a leftover root
+
+        var found = Detector().Find(t.Scan(), Now);
+
+        Assert.Equal(
+            [Local + @"\OldTool", LocalLow + @"\OldGame", ProgramData + @"\OldVendor", Roaming + @"\Postman"],
+            found.Select(c => c.FullPath).ToArray());
+    }
+
+    [Fact]
+    public void Leftover_ProtectedOrContainingProtected_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Local + @"\PCCleaner", 50 * MB, Old);    // protected itself
+        t.Dir(Local + @"\Docker", 50 * MB, Old);       // contains the Docker\wsl rule root
+        t.Dir(Local + @"\Android", 50 * MB, Old);      // contains the Android\Sdk rule root
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_ExcludedRootIsOrContainedInFolder_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Local + @"\npm-cache", 50 * MB, Old);
+        t.Dir(Local + @"\pip", 50 * MB, Old);
+        var excluded = new[] { Local + @"\npm-cache", Local + @"\pip\cache" };
+
+        Assert.Empty(Detector(excluded).Find(t.Scan(), Now));
+        // Control: without the excluded roots both would be suggested.
+        Assert.Equal(2, Detector().Find(t.Scan(), Now).Count);
+    }
+
+    [Fact]
+    public void Leftover_RootLookupIsCaseInsensitive()
+    {
+        var t = new TreeBuilder();
+        t.Dir(@"C:\USERS\U\appdata\ROAMING\Postman", 50 * MB, Old);
+
+        Assert.Equal("Postman", Assert.Single(Detector().Find(t.Scan(), Now)).Name);
+    }
+
+    [Fact]
+    public void Leftover_ScanRootOutsideLeftoverRoots_FindsNothing()
+    {
+        var t = new TreeBuilder();
+        t.Dir(@"C:\Data\Postman", 50 * MB, Old);
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+}

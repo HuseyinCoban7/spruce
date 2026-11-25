@@ -1,0 +1,161 @@
+using PcCleaner.Core.Safety;
+using PcCleaner.Core.Scanning;
+using PcCleaner.Core.Settings;
+using PcCleaner.Core.Suggestions;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Suggestions;
+
+public class StaleFileDetectorTests
+{
+    private const long MB = 1_048_576;
+    private const long GB = 1024 * MB;
+    private static readonly DateTime Now = new(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Old = Now.AddDays(-400);
+
+    private static StaleFileDetector Detector(FakeEnvironmentInfo? env = null)
+    {
+        env ??= new FakeEnvironmentInfo();
+        // Missing settings file: Load returns defaults and nothing is written.
+        var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "pcc-test-" + Guid.NewGuid().ToString("N") + ".json"));
+        return new StaleFileDetector(env, new ProtectionService(env, store), new PersonalDataClassifier(env));
+    }
+
+    [Fact]
+    public void Stale_BigOldFileInDownloads_IsSuggestedUnselectedAndPersonal()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Users\u\Downloads\old.iso", 2 * GB, Old);
+
+        var c = Assert.Single(Detector().Find(t.Scan(), 12, Now));
+
+        Assert.Equal(SuggestionCategory.StaleFiles, c.Category);
+        Assert.Equal("old.iso", c.Name);
+        Assert.Equal(@"C:\Users\u\Downloads\old.iso", c.FullPath);
+        Assert.Equal(2 * GB, c.SizeBytes);
+        Assert.Equal(Old, c.LastUsedUtc);
+        Assert.Equal(ReasonCode.StaleFile, c.Reason);
+        Assert.False(c.DefaultSelected);
+        Assert.True(c.IsPersonal);
+        Assert.False(c.RequiresAdmin);
+    }
+
+    [Fact]
+    public void Stale_OutsidePersonalFolders_IsNotPersonal()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Data\old.iso", 2 * GB, Old);
+
+        var c = Assert.Single(Detector().Find(t.Scan(), 12, Now));
+
+        Assert.False(c.IsPersonal);
+        Assert.False(c.DefaultSelected);
+    }
+
+    [Fact]
+    public void Stale_RespectsThresholdMonths()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Data\mid.bin", 500 * MB, Now.AddDays(-200));
+
+        Assert.Single(Detector().Find(t.Scan(), 6, Now));   // 180 days
+        Assert.Empty(Detector().Find(t.Scan(), 12, Now));   // 360 days
+    }
+
+    [Fact]
+    public void Stale_InvalidLastUsed_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Data\unknown.bin", 2 * GB, DateTime.MinValue);
+        t.File(@"C:\Data\filetime-zero.bin", 2 * GB, new DateTime(1601, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        Assert.Empty(Detector().Find(t.Scan(), 3, Now));
+    }
+
+    [Fact]
+    public void Stale_ExcludedLocationsAndExtensions()
+    {
+        var env = new FakeEnvironmentInfo { OneDriveDir = @"C:\Users\u\OneDrive" };
+        var t = new TreeBuilder();
+        foreach (var p in new[]
+                 {
+                     @"C:\Program Files\Tool\big.bin",
+                     @"C:\Program Files (x86)\Tool\big.bin",
+                     @"C:\Windows\Installer\big.msi",
+                     @"C:\ProgramData\Vendor\big.bin",
+                     @"C:\Users\u\AppData\Roaming\App\big.bin",
+                     @"C:\Users\u\AppData\Local\App\big.bin",
+                     @"C:\Users\u\AppData\LocalLow\App\big.bin",
+                     @"C:\Users\u\OneDrive\Videos\big.mp4",
+                     @"C:\VMs\disk.vhdx",
+                     @"C:\VMs\disk.VHD",
+                     @"C:\VMs\disk.vmdk",
+                     @"C:\VMs\disk.vdi",
+                     @"C:\VMs\disk.qcow2",
+                     @"C:\Users\u\Documents\Outlook\mail.PST",
+                     @"C:\Users\u\Documents\Outlook\mail.ost",
+                     @"C:\Games\Steam\steamapps\common\Game\data.pak",
+                     @"C:\Games\EPIC GAMES\Game\data.pak",
+                     @"C:\XboxGames\Game\Content\data.pak",
+                 })
+            t.File(p, 2 * GB, Old);
+        t.File(@"C:\Games\SteamappsBackup\data.pak", 2 * GB, Old); // segment must match whole, not prefix
+
+        var found = Detector(env).Find(t.Scan(), 3, Now);
+
+        Assert.Equal(@"C:\Games\SteamappsBackup\data.pak", Assert.Single(found).FullPath);
+    }
+
+    [Fact]
+    public void Stale_Under100MB_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Data\small.bin", 104_857_599, Old);
+        t.File(@"C:\Data\exact.bin", 104_857_600, Old);
+
+        Assert.Equal(@"C:\Data\exact.bin", Assert.Single(Detector().Find(t.Scan(), 3, Now)).FullPath);
+    }
+
+    [Fact]
+    public void Stale_InsideProject_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(@"C:\Code\app", projectMarker: true);
+        t.File(@"C:\Code\app\build\out\big.bin", 2 * GB, Old);   // marker on an ancestor
+        t.File(@"C:\Code\app\dump.bin", 2 * GB, Old);             // marker on the containing folder
+
+        Assert.Empty(Detector().Find(t.Scan(), 3, Now));
+        // Scan rooted below the marked folder: the marker sits above the scan root.
+        var sub = new ScanResult(t.Dir(@"C:\Code\app\build"), [], TimeSpan.Zero, "fake");
+        Assert.Empty(Detector().Find(sub, 3, Now));
+    }
+
+    [Fact]
+    public void Stale_ProtectedPath_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Users\u\.jdks\jdk-21\lib\big.bin", 2 * GB, Old); // under the .jdks dev-tool rule
+        t.File(@"C:\Data\ext4.vhdx", 2 * GB, Old);                    // protected by name (also an excluded extension)
+        t.File(@"C:\pagefile.sys", 2 * GB, Old);                      // drive-root system file
+
+        Assert.Empty(Detector().Find(t.Scan(), 3, Now));
+    }
+
+    [Fact]
+    public void Stale_SortedBySizeDescending()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Data\a.bin", 200 * MB, Old);
+        t.File(@"C:\Data\b.bin", 900 * MB, Old);
+        t.File(@"C:\Data\sub\c.bin", 500 * MB, Old);
+
+        Assert.Equal(["b.bin", "c.bin", "a.bin"], Detector().Find(t.Scan(), 3, Now).Select(c => c.Name).ToArray());
+    }
+
+    [Fact]
+    public void Stale_NonPositiveThreshold_Throws()
+    {
+        var t = new TreeBuilder();
+        Assert.Throws<ArgumentOutOfRangeException>(() => Detector().Find(t.Scan(), 0, Now));
+    }
+}

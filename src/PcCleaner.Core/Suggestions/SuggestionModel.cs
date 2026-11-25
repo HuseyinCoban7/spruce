@@ -14,6 +14,10 @@ public sealed record SuggestionItem(
     DateTime? LastUsedUtc, ReasonCode Reason, Confidence Confidence, bool DefaultSelected, bool IsPersonal,
     bool TooLargeForRecycleBin, bool RequiresAdmin);
 
+/// <summary>A detector finding, not yet given an id (the engine assigns it).</summary>
+public sealed record Candidate(SuggestionCategory Category, string Name, string FullPath, long SizeBytes, DateTime? LastUsedUtc,
+    ReasonCode Reason, Confidence Confidence, bool DefaultSelected, bool IsPersonal, bool RequiresAdmin);
+
 public sealed record SuggestionSet(int Generation, IReadOnlyList<SuggestionItem> Items, long RecycleBinBytes, long RecycleBinCount);
 
 /// <summary>Reason: "changed" | "in_use" | "protected" | "too_large" | "not_found" | "failed" | "admin" | "personal".</summary>
