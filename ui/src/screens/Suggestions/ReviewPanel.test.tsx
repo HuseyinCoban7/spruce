@@ -56,6 +56,7 @@ test('Windows Temp without elevation: admin tag, unknown size, restart hint; nev
   expect(within(r).getByText(tr.review.admin)).toBeInTheDocument()
   expect(within(r).getByText(tr.review.sizeUnknown)).toBeInTheDocument()
   expect(within(r).queryByText('0 B')).not.toBeInTheDocument()
+  expect(within(r).queryByText('999,0 MB')).not.toBeInTheDocument()
   const box = within(r).getByRole('checkbox', { name: 'Windows Temp' })
   expect(box).toBeDisabled()
   expect(box).not.toBeChecked()
@@ -139,4 +140,13 @@ test('Tab and Shift+Tab stay inside the sheet', async () => {
   sheet.focus()
   await user.tab({ shift: true })
   expect(done).toHaveFocus()
+})
+
+test('an unknown-size item is never tickable or counted, even without the admin flag', () => {
+  show('Caches', [item({ id: 'u', name: 'Unknown', category: 'Caches', sizeBytes: 500 * MB, sizeUnknown: true })], ['u'])
+  const box = within(row('Unknown')).getByRole('checkbox', { name: 'Unknown' })
+  expect(box).toBeDisabled()
+  expect(box).not.toBeChecked()
+  expect(within(row('Unknown')).getByText(tr.review.sizeUnknown)).toBeInTheDocument()
+  expect(screen.getByText(tr.review.selected(0, 0))).toBeInTheDocument()
 })

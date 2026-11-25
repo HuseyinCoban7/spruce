@@ -61,7 +61,8 @@ export const WINTEMP = item({
   category: 'Caches',
   name: 'Windows Temp',
   fullPath: 'C:\\Windows\\Temp',
-  sizeBytes: 0,
+  // Non-zero on purpose: an unknown size must never reach a total, whatever number the item carries.
+  sizeBytes: 999 * MB,
   lastUsedUtc: null,
   reason: 'WindowsTemp',
   defaultSelected: true,

@@ -132,6 +132,8 @@ test('Windows Temp with unknown size is never selected or counted; its hint rest
   const panel = await review(user, CACHE)
   const win = within(panel).getByRole('listitem', { name: 'Windows Temp' })
   expect(within(win).getByText(tr.review.sizeUnknown)).toBeInTheDocument()
+  expect(within(panel).queryByText('999,0 MB')).not.toBeInTheDocument()
+  expect(within(panel).getByText(tr.review.selected(2, 300 * MB))).toBeInTheDocument()
   expect(within(win).getByRole('checkbox', { name: 'Windows Temp' })).not.toBeChecked()
   await user.click(within(win).getByRole('button', { name: tr.review.restartElevated }))
   await waitFor(() => expect(fake.callsTo('app.restartElevated')).toBe(1))
@@ -140,6 +142,7 @@ test('Windows Temp with unknown size is never selected or counted; its hint rest
   await user.click(cleanButton())
   const dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
   expect(within(dialog).getByText(/geçici dosyalar ve önbellekler kalıcı silinir/)).toBeInTheDocument()
+  expect(within(dialog).getByText(tr.clean.summary(3, 350 * MB))).toBeInTheDocument()
   await user.click(within(dialog).getByRole('button', { name: tr.clean.confirm }))
   await waitFor(() => expect(fake.callsTo('suggestions.clean')).toBe(1))
   const sent = fake.calls.find(([m]) => m === 'suggestions.clean')![1] as { ids: string[] }
