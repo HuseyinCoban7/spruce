@@ -28,8 +28,9 @@ public sealed class CacheSandbox : IDisposable
         };
     }
 
+    /// <summary>Project-marker checks above tool-reported roots stay inside the sandbox (the machine's own folders may be repositories).</summary>
     public CacheLocations Locations(Func<string, string?>? runTool = null, bool isElevated = false) =>
-        new(Env, runTool ?? (_ => null), TempDir, isElevated);
+        new(Env, runTool ?? (_ => null), TempDir, isElevated) { MarkerFloor = Tree.Root };
 
     /// <summary>
     /// Protection rules of a default (fake <c>C:\Users\u</c>) machine, which say nothing about the sandbox, plus the

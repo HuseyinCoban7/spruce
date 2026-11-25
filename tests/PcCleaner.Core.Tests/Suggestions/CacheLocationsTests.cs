@@ -71,6 +71,53 @@ public class CacheLocationsTests
     }
 
     [Fact]
+    public void Locations_ToolRootInsideProject_FallsBackToDefault()
+    {
+        // A tool-reported cache root lies outside our known folders, so it must not sit inside a project: its
+        // children are deleted permanently.
+        using var s = new CacheSandbox();
+        var npmDefault = s.Dir(@"local\npm-cache");
+        var pipDefault = s.Dir(@"local\pip\Cache");
+        s.Dir(@"work\app\.git");
+        var npmInProject = s.Dir(@"work\app\tools\npm-cache");
+        s.File(@"venvs\py\pyvenv.cfg", 1, DateTime.UtcNow);
+        var pipInEnv = s.Dir(@"venvs\py\pip-cache");
+
+        var roots = s.Locations(cmd => cmd.StartsWith("npm") ? npmInProject : pipInEnv).Roots();
+
+        Assert.Equal(npmDefault, Root(roots, ReasonCode.NpmCache)!.Path, ignoreCase: true);
+        Assert.Equal(pipDefault, Root(roots, ReasonCode.PipCache)!.Path, ignoreCase: true);
+    }
+
+    [Fact]
+    public void Locations_ToolRootHoldingMarkerItself_FallsBackToDefault()
+    {
+        using var s = new CacheSandbox();
+        var npmDefault = s.Dir(@"local\npm-cache");
+        var marked = s.Dir(@"elsewhere\npm-cache");
+        s.File(@"elsewhere\npm-cache\package.json", 1, DateTime.UtcNow);
+
+        var roots = s.Locations(cmd => cmd.StartsWith("npm") ? marked : null).Roots();
+
+        Assert.Equal(npmDefault, Root(roots, ReasonCode.NpmCache)!.Path, ignoreCase: true);
+    }
+
+    [Fact]
+    public void Locations_UncToolRoot_FallsBackToDefault_WithoutTouchingTheNetwork()
+    {
+        using var s = new CacheSandbox();
+        var npmDefault = s.Dir(@"local\npm-cache");
+        var pipDefault = s.Dir(@"local\pip\Cache");
+
+        var roots = s.Locations(cmd => cmd.StartsWith("npm")
+            ? @"\\pcc-test-no-such-host.invalid\share\npm-cache"
+            : @"\\?\UNC\pcc-test-no-such-host.invalid\share\pip-cache").Roots();
+
+        Assert.Equal(npmDefault, Root(roots, ReasonCode.NpmCache)!.Path, ignoreCase: true);
+        Assert.Equal(pipDefault, Root(roots, ReasonCode.PipCache)!.Path, ignoreCase: true);
+    }
+
+    [Fact]
     public void Locations_DangerousToolOutput_IsRejected()
     {
         // A misconfigured tool must never turn a drive, the profile or a folder without "cache" in its name into a

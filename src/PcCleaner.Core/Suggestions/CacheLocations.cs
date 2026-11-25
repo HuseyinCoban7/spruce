@@ -28,6 +28,7 @@ public sealed class CacheLocations
     private readonly Lazy<string?> _npmTool;
     private readonly Lazy<string?> _pipTool;
     private readonly string[] _baseFolders;
+    private readonly BroadMarkerRoots _broadRoots;
 
     /// <param name="isElevated">
     /// Defaults to <see cref="Environment.IsPrivilegedProcess"/>. An elevated process never runs npm / pip (a user-writable
@@ -36,6 +37,7 @@ public sealed class CacheLocations
     public CacheLocations(IEnvironmentInfo env, Func<string, string?> runTool, string? tempPath = null, bool? isElevated = null)
     {
         _env = env;
+        _broadRoots = new BroadMarkerRoots(env);
         _tempPath = tempPath ?? Path.GetTempPath();
         var elevated = isElevated ?? Environment.IsPrivilegedProcess;
         _npmTool = new Lazy<string?>(() => elevated ? null : SafeRun(runTool, NpmCommand));
@@ -81,12 +83,54 @@ public sealed class CacheLocations
         return p is not null && Roots().Any(r => r.Reason == root.Reason && r.Path.Equals(p, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>A tool-reported folder is used only when its own name mentions "cache" (and it passes the root checks).</summary>
+    /// <summary>
+    /// Test seam: the project-marker walk above a tool-reported root stops at this folder (production: null = up to
+    /// the drive root). The test machine's own folders above the sandbox may be repositories.
+    /// </summary>
+    internal string? MarkerFloor { get; init; }
+
+    /// <summary>
+    /// A tool-reported folder is used only when its own name mentions "cache", it lies on a local fixed drive (never a
+    /// UNC path; checked before any file-system access), passes the root checks, and neither it nor any folder above
+    /// it holds a project / environment marker (markers in the profile, Users or drive root are ignored, R14).
+    /// </summary>
     private string? ToolRoot(string? output)
     {
-        var p = LongForm(Absolute(output));
+        var abs = Absolute(output);
+        if (abs is null || !OnLocalFixedDrive(abs)) return null;
+        var p = LongForm(abs);
         if (p is null || !System.IO.Path.GetFileName(p).Contains("cache", StringComparison.OrdinalIgnoreCase)) return null;
-        return IsUsableRoot(p) ? p : null;
+        return OnLocalFixedDrive(p) && IsUsableRoot(p) && !InsideProject(p) ? p : null;
+    }
+
+    private static bool OnLocalFixedDrive(string p)
+    {
+        if (p.StartsWith(@"\\", StringComparison.Ordinal) || p.StartsWith("//", StringComparison.Ordinal)) return false;
+        var root = System.IO.Path.GetPathRoot(p);
+        if (root is not { Length: 3 } || root[1] != ':' || !char.IsAsciiLetter(root[0])) return false;
+        try { return new DriveInfo(root).DriveType == DriveType.Fixed; }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>True when the folder or an ancestor directly holds a project marker; an unreadable folder counts as one.</summary>
+    private bool InsideProject(string path)
+    {
+        var floor = MarkerFloor is null ? null : PathUtil.Normalize(MarkerFloor);
+        for (var d = path; !string.IsNullOrEmpty(d); d = System.IO.Path.GetDirectoryName(d))
+        {
+            if (floor is not null && !PathUtil.IsSameOrUnder(d, floor)) break;
+            if (_broadRoots.Contains(d)) continue;
+            try
+            {
+                foreach (var c in new DirectoryInfo(d).EnumerateFileSystemInfos("*", CacheDetector.ListAll))
+                    if (Scanning.ProjectMarkers.IsMarker(c.Name, c is DirectoryInfo)) return true;
+            }
+            catch (Exception)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private bool IsUsableRoot(string p)
