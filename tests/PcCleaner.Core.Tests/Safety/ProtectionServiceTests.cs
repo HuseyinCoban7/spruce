@@ -54,6 +54,22 @@ public class ProtectionServiceTests : IDisposable
     }
 
     [Fact]
+    public void UserPaths_FailedSave_ChangesNothing()
+    {
+        var file = TempFile();
+        var s = new ProtectionService(new FakeEnvironmentInfo(), new SettingsStore(file));
+        s.AddUserPath(@"C:\Keep");
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() => s.AddUserPath(@"C:\New"));
+            Assert.ThrowsAny<IOException>(() => s.RemoveUserPath(@"C:\Keep"));
+        }
+        Assert.Equal([@"C:\Keep"], s.UserPaths);
+        Assert.Null(s.Check(@"C:\New"));
+        Assert.Equal([@"C:\Keep"], new SettingsStore(file).Load().UserProtectedPaths);
+    }
+
+    [Fact]
     public void UserPaths_AddIsNormalizedAndDeduplicated_RemoveWorks()
     {
         var s = Svc();
@@ -274,6 +290,28 @@ public class ProtectionServiceTests : IDisposable
     [InlineData(@"C:\Config.Msi\x")]
     public void Check_SubtreeSystemFolders_ProtectChildren(string path) =>
         Assert.Equal(ProtectionReason.System, Svc().Check(path)!.Reason);
+
+    [Fact]
+    public void Check_ReportsExactOnlyForFolderOnlyRules()
+    {
+        var s = Svc();
+        Assert.True(s.Check(@"C:\Users\u")!.Exact);
+        Assert.True(s.Check(@"C:\Users\u\Documents")!.Exact);
+        Assert.False(s.Check(@"C:\Windows")!.Exact);
+        Assert.False(s.Check(@"C:\Windows\System32")!.Exact);
+        Assert.False(s.FindRuleRootWithin(@"C:\Users")!.Exact);
+    }
+
+    [Fact]
+    public void Check_UserRuleOnExactSystemFolder_Wins()
+    {
+        var s = Svc();
+        s.AddUserPath(@"C:\Users\u\Documents");
+        var info = s.Check(@"C:\Users\u\Documents")!;
+        Assert.Equal(ProtectionReason.User, info.Reason);
+        Assert.False(info.Exact);
+        Assert.Equal(ProtectionReason.User, s.Check(@"C:\Users\u\Documents\a.txt")!.Reason);
+    }
 
     [Fact]
     public void Check_OneDriveRootIsExact()

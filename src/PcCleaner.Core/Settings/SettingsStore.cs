@@ -21,10 +21,33 @@ public sealed class SettingsStore
     /// <summary>Missing or corrupt file yields defaults; never throws. A corrupt file is kept as <c>&lt;name&gt;.bad</c>.</summary>
     public AppSettings Load()
     {
+        try { return ReadStrict(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return new AppSettings();
+        }
+    }
+
+    /// <summary>
+    /// Like <see cref="Load"/> (missing file = defaults, corrupt JSON = <c>.bad</c> + defaults) but rethrows I/O and
+    /// access errors: a file that exists and cannot be read must never be replaced by defaults.
+    /// </summary>
+    private AppSettings ReadStrict()
+    {
+        string text;
         try
         {
             if (!File.Exists(_filePath)) return new AppSettings();
-            var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_filePath), Json);
+            text = File.ReadAllText(_filePath);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new AppSettings(); // vanished between the check and the read
+        }
+
+        try
+        {
+            var s = JsonSerializer.Deserialize<AppSettings>(text, Json);
             return s is null ? new AppSettings() : s with { UserProtectedPaths = s.UserProtectedPaths ?? new() };
         }
         catch (JsonException)
@@ -34,21 +57,20 @@ public sealed class SettingsStore
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* keep defaults; next Save overwrites */ }
             return new AppSettings();
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            return new AppSettings();
-        }
     }
 
     private readonly object _updateGate = new();
 
-    /// <summary>Read-modify-write under one lock, so independent writers (protection list, threshold) never clobber each other's fields.</summary>
+    /// <summary>
+    /// Read-modify-write under one lock, so independent writers (protection list, threshold) never clobber each
+    /// other's fields. Throws when the existing file cannot be read, instead of overwriting it with defaults.
+    /// </summary>
     public void Update(Func<AppSettings, AppSettings> change)
     {
-        lock (_updateGate) Save(change(Load()));
+        lock (_updateGate) Save(change(ReadStrict()));
     }
 
-    public void Save(AppSettings s)
+    internal void Save(AppSettings s)
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(_filePath));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);

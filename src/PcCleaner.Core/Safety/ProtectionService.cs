@@ -96,9 +96,10 @@ public sealed class ProtectionService
         lock (_gate)
         {
             if (_userPaths.Any(p => p.Equals(n, StringComparison.OrdinalIgnoreCase))) return;
-            _userPaths.Add(n);
+            var next = _userPaths.Append(n).ToList();
+            _settings.Update(cur => cur with { UserProtectedPaths = next.ToList() }); // persist first: a failed save changes nothing
+            _userPaths = next;
             RebuildUserRules();
-            _settings.Update(cur => cur with { UserProtectedPaths = _userPaths.ToList() });
         }
     }
 
@@ -107,26 +108,32 @@ public sealed class ProtectionService
         var n = PathUtil.Normalize(path);
         lock (_gate)
         {
-            if (_userPaths.RemoveAll(p => p.Equals(n, StringComparison.OrdinalIgnoreCase)) == 0) return;
+            var next = _userPaths.Where(p => !p.Equals(n, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (next.Count == _userPaths.Count) return;
+            _settings.Update(cur => cur with { UserProtectedPaths = next.ToList() }); // persist first: a failed save changes nothing
+            _userPaths = next;
             RebuildUserRules();
-            _settings.Update(cur => cur with { UserProtectedPaths = _userPaths.ToList() });
         }
     }
 
-    /// <summary>Most specific (longest) matching rule, or null when the path may be touched.</summary>
+    /// <summary>
+    /// Most specific (longest) matching rule, or null when the path may be touched. On equal length a subtree rule
+    /// wins over a folder-only (exact) one, so a user rule on e.g. Documents reports <see cref="ProtectionReason.User"/>.
+    /// </summary>
     public ProtectionInfo? Check(string path)
     {
         var p = PathUtil.Normalize(path);
-        (string Rule, ProtectionReason Reason, int Len)? best = null;
-        void Consider(ProtectionReason reason, string rule, int len)
+        (string Rule, ProtectionReason Reason, int Len, bool Exact)? best = null;
+        void Consider(ProtectionReason reason, string rule, int len, bool exact = false)
         {
-            if (best is null || len > best.Value.Len) best = (rule, reason, len);
+            if (best is null || len > best.Value.Len || (len == best.Value.Len && best.Value.Exact && !exact))
+                best = (rule, reason, len, exact);
         }
 
         Rule[] user;
         lock (_gate) user = _userRules;
         foreach (var r in _autoRules.Concat(user))
-            if (r.Matches(p)) Consider(r.Reason, r.Name, r.Root.Length);
+            if (r.Matches(p)) Consider(r.Reason, r.Name, r.Root.Length, r.Exact);
 
         // Drive-root system entries, by path shape <X>:\<name>
         if (p.Length >= 3 && char.IsAsciiLetter(p[0]) && p[1] == ':' && p[2] == '\\')
@@ -150,7 +157,7 @@ public sealed class ProtectionService
         if (Path.GetFileName(p).Equals("ext4.vhdx", StringComparison.OrdinalIgnoreCase))
             Consider(ProtectionReason.Wsl, "ext4.vhdx", p.Length);
 
-        return best is { } b ? new ProtectionInfo(b.Reason, b.Rule) : null;
+        return best is { } b ? new ProtectionInfo(b.Reason, b.Rule, b.Exact) : null;
     }
 
     /// <summary>

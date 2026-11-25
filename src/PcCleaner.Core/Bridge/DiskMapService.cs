@@ -29,21 +29,6 @@ public sealed class DiskMapService
         }
     }
 
-    /// <summary>
-    /// The scanned tree's own spelling and size of the directory or large file at the path, or null when the tree
-    /// has no such node. Scanners never list 8.3 aliases, alternate data streams or reparse points, so membership
-    /// here rules those out.
-    /// </summary>
-    public (string FullPath, long SizeBytes)? FindItem(string fullPath)
-    {
-        lock (_gate)
-        {
-            var hit = Locate(fullPath);
-            if (hit is null) return null;
-            return hit.Value.File is { } f ? (f.FullPath, f.SizeBytes) : (hit.Value.Dir!.FullPath, hit.Value.Dir!.SizeBytes);
-        }
-    }
-
     /// <summary>Sorted (size descending) snapshot of a directory's subfolders and large files, or null when not found.</summary>
     public ChildListing? ListChildren(string fullPath)
     {
@@ -55,30 +40,8 @@ public sealed class DiskMapService
                 .Concat(dir.LargeFiles.Select(f => new ChildItem(f.Name, f.FullPath, f.SizeBytes, false, 1, f.LastUsedUtc)))
                 .OrderByDescending(i => i.SizeBytes)
                 .ToList();
-            return new ChildListing(dir.FullPath, dir.SizeBytes, dir.SmallFilesBytes, dir.SmallFilesCount, items);
-        }
-    }
-
-    /// <summary>
-    /// Removes the directory or large file from its parent and subtracts <paramref name="sizeBytes"/> (and the
-    /// item's file count) from every ancestor. False when the path is not in the tree (or is the root).
-    /// </summary>
-    public bool RemoveAndPropagate(string fullPath, long sizeBytes)
-    {
-        lock (_gate)
-        {
-            var hit = Locate(fullPath);
-            if (hit is null || hit.Value.Ancestors.Count == 0) return false;
-            var parent = hit.Value.Ancestors[^1];
-            long files;
-            if (hit.Value.File is { } f) { parent.LargeFiles.Remove(f); files = 1; }
-            else { parent.Children.Remove(hit.Value.Dir!); files = hit.Value.Dir!.FileCount; }
-            foreach (var a in hit.Value.Ancestors)
-            {
-                a.SizeBytes = Math.Max(0, a.SizeBytes - sizeBytes);
-                a.FileCount = Math.Max(0, a.FileCount - files);
-            }
-            return true;
+            return new ChildListing(dir.FullPath, dir.SizeBytes, dir.SmallFilesBytes, dir.SmallFilesCount, items,
+                dir.CategoryBytes.ToArray(), dir.AgeBytes.ToArray());
         }
     }
 

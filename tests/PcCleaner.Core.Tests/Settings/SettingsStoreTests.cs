@@ -81,4 +81,32 @@ public class SettingsStoreTests : IDisposable
         Assert.Equal(24, s.StaleThresholdMonths);
         Assert.Equal([@"C:\Keep"], s.UserProtectedPaths);
     }
+
+    [Fact]
+    public void Update_WhenFileIsLocked_Throws_AndKeepsTheProtectionList()
+    {
+        var f = Path.Combine(_dir, "s.json");
+        var store = new SettingsStore(f);
+        store.Update(c => c with { UserProtectedPaths = [@"C:\Keep"] });
+        var before = File.ReadAllText(f);
+
+        AppSettings? seen = null;
+        using (new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.ThrowsAny<IOException>(() => store.Update(c => { seen = c; return c with { StaleThresholdMonths = 24 }; }));
+
+        Assert.Null(seen);   // the change never ran on made-up defaults
+        Assert.Equal(before, File.ReadAllText(f));
+        Assert.Equal([@"C:\Keep"], store.Load().UserProtectedPaths);
+        Assert.False(store.LoadedFromCorruptFile);
+    }
+
+    [Fact]
+    public void Update_MissingFile_StartsFromDefaults()
+    {
+        var store = new SettingsStore(Path.Combine(_dir, "s.json"));
+        store.Update(c => c with { StaleThresholdMonths = 12 });
+        var s = store.Load();
+        Assert.Equal(12, s.StaleThresholdMonths);
+        Assert.Empty(s.UserProtectedPaths);
+    }
 }

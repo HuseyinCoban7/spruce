@@ -54,6 +54,7 @@ public class BridgeRouterTests : IDisposable
         Assert.Equal(new[] { "big.iso", "Windows", "Users" }, Names(j));
         Assert.Equal("System", Item(j, "Windows").GetProperty("protection").GetProperty("reason").GetString());
         Assert.False(Item(j, "Windows").GetProperty("protection").GetProperty("contains").GetBoolean());
+        Assert.False(Item(j, "Windows").GetProperty("protection").GetProperty("exact").GetBoolean());
         Assert.Equal(JsonValueKind.Null, Item(j, "big.iso").GetProperty("protection").ValueKind);
         Assert.False(Item(j, "big.iso").GetProperty("isDirectory").GetBoolean());
         Assert.True(Item(j, "Windows").GetProperty("isDirectory").GetBoolean());
@@ -68,6 +69,7 @@ public class BridgeRouterTests : IDisposable
         var u = Item(j, "u");
         Assert.Equal("System", u.GetProperty("protection").GetProperty("reason").GetString());   // exact UserProfile rule
         Assert.False(u.GetProperty("protection").GetProperty("contains").GetBoolean());   // protected itself now, so not merely "contains"
+        Assert.True(u.GetProperty("protection").GetProperty("exact").GetBoolean());   // only the folder entry itself is protected
         Assert.True(u.GetProperty("isPersonal").GetBoolean());   // contains Documents etc.
     }
 

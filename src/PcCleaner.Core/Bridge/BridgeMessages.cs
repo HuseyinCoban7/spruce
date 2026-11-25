@@ -24,9 +24,11 @@ internal sealed class BridgeException(string code, string message) : Exception(m
 
 public sealed record ChildItem(string Name, string FullPath, long SizeBytes, bool IsDirectory, long FileCount, DateTime LastUsedUtc = default);
 
-public sealed record ChildListing(string Path, long SizeBytes, long SmallFilesBytes, int SmallFilesCount, IReadOnlyList<ChildItem> Items);
+/// <summary>A folder's children plus copies of its per-category and per-age byte totals, taken under the map lock.</summary>
+public sealed record ChildListing(string Path, long SizeBytes, long SmallFilesBytes, int SmallFilesCount, IReadOnlyList<ChildItem> Items,
+                                  long[] CategoryBytes, long[] AgeBytes);
 
-internal sealed record ProtectionDto(ProtectionReason Reason, bool Contains);
+internal sealed record ProtectionDto(ProtectionReason Reason, bool Contains, bool Exact);
 
 internal sealed record ChildItemDto(string Name, string FullPath, long SizeBytes, bool IsDirectory, long FileCount, ProtectionDto? Protection, bool IsPersonal, string? LastUsedUtc);
 

@@ -148,7 +148,6 @@ public sealed class BridgeRouter
     {
         if (_map.Last is null) throw new BridgeException("no_scan", "No scan result yet");
         var l = _map.ListChildren(path) ?? throw new BridgeException("not_found", "Folder not in scan result");
-        var node = _map.Find(l.Path);
         var shown = l.Items.Take(MaxChildItems);
         var items = shown.Select(i =>
         {
@@ -156,13 +155,13 @@ public sealed class BridgeRouter
             var contains = false;
             if (info is null && i.IsDirectory) { info = _protection.FindRuleRootWithin(i.FullPath); contains = info is not null; }
             return new ChildItemDto(i.Name, i.FullPath, i.SizeBytes, i.IsDirectory, i.FileCount,
-                info is null ? null : new ProtectionDto(info.Reason, contains),
+                info is null ? null : new ProtectionDto(info.Reason, contains, info.Exact),
                 _personal.IsPersonal(i.FullPath) || (i.IsDirectory && _personal.ContainsPersonal(i.FullPath)),
                 Iso(i.LastUsedUtc));
         }).ToList();
         var restItems = l.Items.Skip(MaxChildItems).ToList();
         RestDto? rest = restItems.Count == 0 ? null : new RestDto(restItems.Count, restItems.Sum(i => i.SizeBytes));
-        var breakdown = new BreakdownDto(node?.CategoryBytes.ToArray() ?? new long[FileCategories.Count], node?.AgeBytes.ToArray() ?? new long[AgeBuckets.Count]);
+        var breakdown = new BreakdownDto(l.CategoryBytes, l.AgeBytes);
         return new { path = l.Path, sizeBytes = l.SizeBytes, smallFilesBytes = l.SmallFilesBytes, smallFilesCount = l.SmallFilesCount, breakdown, items, rest };
     }
 
@@ -193,26 +192,6 @@ public sealed class BridgeRouter
         if (!System.IO.Path.IsPathFullyQualified(s) || !LocalDrivePath.IsMatch(s))
             throw new BridgeException("bad_request", "'path' must be an absolute local drive path");
         return s;
-    }
-
-    // Missing key -> default; present with the wrong JSON kind -> bad_request.
-    private static long OptionalLong(JsonElement p, string name)
-    {
-        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty(name, out var v)) return 0;
-        if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt64(out var n) || n < 0)
-            throw new BridgeException("bad_request", $"'{name}' must be a non-negative integer");
-        return n;
-    }
-
-    private static bool OptionalBool(JsonElement p, string name)
-    {
-        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty(name, out var v)) return false;
-        return v.ValueKind switch
-        {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            _ => throw new BridgeException("bad_request", $"'{name}' must be a boolean"),
-        };
     }
 
     private static string Error(string? id, string code, string message) =>

@@ -19,26 +19,14 @@ public class DiskMapServiceTests
     [Fact] public void Find_PartialNameDoesNotMatch() => Assert.Null(Loaded().Find(@"C:\Win"));
 
     [Fact]
-    public void RemoveAndPropagate_Directory_SubtractsFromAllAncestors()
+    public void ListChildren_CarriesCopiesOfTheFolderBreakdown()
     {
         var m = Loaded();
-        Assert.True(m.RemoveAndPropagate(@"C:\Users\u", 300));
-        Assert.Equal(1300, m.Last!.Root.SizeBytes);
-        Assert.Equal(0, m.Find(@"C:\Users")!.SizeBytes);
-        Assert.Equal(3, m.Last.Root.FileCount);
-        Assert.Null(m.Find(@"C:\Users\u"));
+        var l = m.ListChildren(@"C:\Users")!;
+        var node = m.Find(@"C:\Users")!;
+        Assert.Equal(node.CategoryBytes, l.CategoryBytes);
+        Assert.Equal(node.AgeBytes, l.AgeBytes);
+        Assert.NotSame(node.CategoryBytes, l.CategoryBytes);
+        Assert.NotSame(node.AgeBytes, l.AgeBytes);
     }
-
-    [Fact]
-    public void RemoveAndPropagate_LargeFile_RemovesEntryAndCountsOne()
-    {
-        var m = Loaded();
-        Assert.True(m.RemoveAndPropagate(@"C:\big.iso", 800));
-        Assert.Equal(800, m.Last!.Root.SizeBytes);
-        Assert.Equal(3, m.Last.Root.FileCount);
-        Assert.Empty(m.Last.Root.LargeFiles);
-    }
-
-    [Fact] public void RemoveAndPropagate_Unknown_ReturnsFalse() => Assert.False(Loaded().RemoveAndPropagate(@"C:\nope", 1));
-    [Fact] public void RemoveAndPropagate_Root_ReturnsFalse() => Assert.False(Loaded().RemoveAndPropagate(@"C:\", 1));
 }
