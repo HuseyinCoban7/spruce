@@ -80,6 +80,8 @@ public sealed class CacheDetector
             if (!NoFollowFs.IsExactDirectory(rootDir.FullName) || Check(rootDir.FullName, windowsTemp) is not null) return [];
             IReadOnlyList<string>? pending = null;
             if (windowsTemp && (pending = ReadPendingRenames()) is null) return [];
+            // A pending operation on the Windows Temp folder itself or a folder above it: offer nothing (fail closed).
+            if (pending is not null && pending.Any(p => PathUtil.IsSameOrUnder(rootDir.FullName, p))) return [];
 
             IEnumerable<FileSystemInfo> candidates;
             TimeSpan? maxAge;

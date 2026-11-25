@@ -311,6 +311,21 @@ public class CacheDetectorTests
     }
 
     [Fact]
+    public void WindowsTemp_PendingRenameOfTheRootOrAnAncestor_OffersNothing()
+    {
+        using var s = new CacheSandbox();
+        s.File(@"win\Temp\old.log", 300, Now.AddDays(-10));
+        var root = RootOf(s, ReasonCode.WindowsTemp);
+
+        foreach (var pending in new[] { WinTemp(s), s.WinDir, s.Tree.Root })
+        {
+            var detector = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s), () => [@"\??\" + pending, ""]);
+            Assert.Empty(detector.Entries(root, Now));
+            Assert.DoesNotContain(detector.Find(isElevated: true, Now), c => c.Reason == ReasonCode.WindowsTemp);
+        }
+    }
+
+    [Fact]
     public void WindowsTemp_PendingRenameReadError_OffersNothing()
     {
         using var s = new CacheSandbox();
