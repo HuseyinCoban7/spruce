@@ -131,6 +131,35 @@ public class StaleFileDetectorTests
     }
 
     [Fact]
+    public void Stale_ProfileRootMarker_OnlyExcludesItsOwnFiles()
+    {
+        var t = new TreeBuilder();
+        t.Dir(@"C:\Users\u", projectMarker: true);               // accidental .git in the home folder (R14)
+        t.File(@"C:\Users\u\Downloads\old.iso", 2 * GB, Old);   // deeper: still suggested
+        t.File(@"C:\Users\u\home.bin", 2 * GB, Old);             // directly in the marked folder: excluded
+
+        var c = Assert.Single(Detector().Find(t.Scan(), 3, Now));
+        Assert.Equal(@"C:\Users\u\Downloads\old.iso", c.FullPath);
+    }
+
+    [Fact]
+    public void Stale_DriveAndUsersRootMarkers_DoNotBlock_ButProjectFolderDoes()
+    {
+        var t = new TreeBuilder();
+        t.Dir(@"C:\", projectMarker: true);
+        t.Dir(@"C:\Users", projectMarker: true);
+        t.Dir(@"C:\Users\u\Projects\x", projectMarker: true);
+        t.File(@"C:\Users\u\Projects\x\out\big.bin", 2 * GB, Old); // below a real project: excluded
+        t.File(@"C:\Data\old.iso", 2 * GB, Old);
+
+        var c = Assert.Single(Detector().Find(t.Scan(), 3, Now));
+        Assert.Equal(@"C:\Data\old.iso", c.FullPath);
+        // scan rooted below the project: the marker above the scan root still excludes everything
+        var sub = new ScanResult(t.Dir(@"C:\Users\u\Projects\x\out"), [], TimeSpan.Zero, "fake");
+        Assert.Empty(Detector().Find(sub, 3, Now));
+    }
+
+    [Fact]
     public void Stale_ProtectedPath_IsNotSuggested()
     {
         var t = new TreeBuilder();

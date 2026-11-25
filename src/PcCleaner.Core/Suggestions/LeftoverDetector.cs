@@ -30,6 +30,9 @@ public sealed class LeftoverDetector
     private readonly string[] _excludedRoots;
     private readonly string? _programData;
 
+    /// <summary>Folders whose own project marker does not make the folders below them projects (R14).</summary>
+    internal BroadMarkerRoots MarkerRoots { get; }
+
     /// <param name="excludedRoots">Folders (e.g. developer cache roots) that a leftover may neither be nor contain.</param>
     public LeftoverDetector(IEnvironmentInfo env, ProtectionService protection, IInstalledPrograms programs,
         IEnumerable<string>? excludedRoots = null)
@@ -40,6 +43,7 @@ public sealed class LeftoverDetector
         _roots = NormalizeAll([env.RoamingAppData, env.LocalAppData, localLow, env.ProgramData]);
         _excludedRoots = NormalizeAll(excludedRoots ?? []);
         _programData = NormalizeAll([env.ProgramData]).FirstOrDefault();
+        MarkerRoots = new BroadMarkerRoots(env);
     }
 
     public IReadOnlyList<Candidate> Find(ScanResult scan, DateTime nowUtc)
@@ -62,7 +66,7 @@ public sealed class LeftoverDetector
                 if (IsWindowsName(dir.Name)) continue;
                 if (TouchesExcludedRoot(dir.FullPath)) continue;
                 if (TreeQueries.HasSkippedUnder(dir.FullPath, scan.SkippedPaths)) continue;
-                if (TreeQueries.AnyMarkerInAncestorsOrSubtree(dir)) continue;
+                if (TreeQueries.AnyMarkerInAncestorsOrSubtree(dir, MarkerRoots)) continue;
                 if (_protection.Check(dir.FullPath) is not null || _protection.FindRuleRootWithin(dir.FullPath) is not null) continue;
                 if (ContainsProtectedFile(dir)) continue;
                 if (ProgramMatcher.IsInstalled(dir.Name, dir.FullPath, installed)) continue;

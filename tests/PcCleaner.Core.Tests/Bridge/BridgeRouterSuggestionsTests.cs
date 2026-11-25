@@ -15,14 +15,14 @@ public class BridgeRouterSuggestionsTests : IDisposable
     private readonly List<string> _events = new();
     public void Dispose() => _rig.Dispose();
 
-    private BridgeRouter Router(Task? scanGate = null)
+    private BridgeRouter Router(Task? scanGate = null, Func<SuggestionEngine>? factory = null)
     {
-        var engine = _rig.Engine();
+        var engine = factory is null ? _rig.Engine() : null;
         var scan = _rig.Scan();
         var store = new SettingsStore(Path.Combine(_rig.Tree.Root, "router-settings.json"));
         var personal = new PersonalDataClassifier(_rig.Env);
         var router = new BridgeRouter(new DiskMapService(), new DiskActions(_rig.Protection, personal, _rig.Bin), _rig.Protection,
-            personal, new FakeAppHost(), () => new TreeScanner(scan, scanGate), settings: store, suggestions: () => engine);
+            personal, new FakeAppHost(), () => new TreeScanner(scan, scanGate), settings: store, suggestions: factory ?? (() => engine!));
         router.EventEmitted += e => { lock (_events) _events.Add(e); };
         return router;
     }
@@ -182,7 +182,7 @@ public class BridgeRouterSuggestionsTests : IDisposable
 
         gate.SetResult();
         await WaitEvent("scan.done");
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
     }
 
     [Fact]
@@ -211,7 +211,7 @@ public class BridgeRouterSuggestionsTests : IDisposable
         Assert.Equal("bad_request", ErrCode(await r.HandleAsync(Req("suggestions.clean", new { ids = tooMany, personalConfirmed = false }))));
         Assert.Equal("stale", ErrCode(await r.HandleAsync(Req("suggestions.clean", new { ids = new[] { "g9-1" }, personalConfirmed = false }))));
         Assert.Equal("stale", ErrCode(await r.HandleAsync(Req("suggestions.clean", new { ids = new[] { id, "nope" }, personalConfirmed = false }))));
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
         Assert.DoesNotContain("clean.done", EventNames());
 
         // exactly 10 000 (duplicates of one valid id) is accepted
@@ -233,6 +233,68 @@ public class BridgeRouterSuggestionsTests : IDisposable
         Assert.Equal(1, (await WaitEvent("suggestions.ready")).GetProperty("generation").GetInt32());
         // suggestions are already there when scan.done arrives
         Assert.Single(await Ids(r));
+    }
+
+    [Fact]
+    public async Task Bridge_WhileEmptyingBin_CleanIsCleanBusy_AndScanIsScanBusy()
+    {
+        _rig.Leftover(_rig.Roaming, "Postman");
+        var r = await Scanned();
+        var ids = await Ids(r);
+        _rig.BinInfo.EmptyGate = new ManualResetEventSlim(false);
+
+        var emptying = r.HandleAsync(Req("suggestions.emptyRecycleBin", null));
+        Assert.True(_rig.BinInfo.EmptyEntered.Wait(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("suggestions.clean", new { ids, personalConfirmed = false }))));
+        Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("suggestions.emptyRecycleBin", null))));
+        Assert.Equal("scan_busy", ErrCode(await r.HandleAsync(Req("scan.start", null))));
+        Assert.False(_rig.Bin.Entered.IsSet);
+
+        _rig.BinInfo.EmptyGate.Set();
+        Assert.True(Result(await emptying).GetProperty("emptied").GetBoolean());
+        Assert.Equal(1, _rig.BinInfo.EmptyCalls);
+        // the flag is cleared: the clean is accepted now
+        Assert.True(Result(await r.HandleAsync(Req("suggestions.clean", new { ids, personalConfirmed = false }))).GetProperty("started").GetBoolean());
+        await WaitEvent("clean.done");
+    }
+
+    [Fact]
+    public async Task Bridge_Clean_EmptyIds_IsBadRequest_AndKeepsSuggestions()
+    {
+        _rig.Leftover(_rig.Roaming, "Postman");
+        var r = await Scanned();
+
+        Assert.Equal("bad_request", ErrCode(await r.HandleAsync(Req("suggestions.clean", new { ids = Array.Empty<string>(), personalConfirmed = false }))));
+
+        Assert.Single(await Ids(r));
+    }
+
+    [Fact]
+    public async Task Bridge_EngineFactoryFailure_IsNotCached_AndGetDoesNotCreateEngine()
+    {
+        _rig.Leftover(_rig.Roaming, "Postman");
+        var calls = 0;
+        var r = Router(factory: () =>
+        {
+            if (Interlocked.Increment(ref calls) == 1) throw new InvalidOperationException("first creation fails");
+            return _rig.Engine();
+        });
+
+        Assert.Equal("no_scan", ErrCode(await r.HandleAsync(Req("suggestions.get", null))));
+        Assert.Equal(0, calls); // answering no_scan did not create the engine
+
+        await r.HandleAsync(Req("scan.start", null));
+        await WaitEvent("scan.done");
+        Assert.DoesNotContain("suggestions.ready", EventNames()); // build failed, scan.done still sent
+        Assert.Equal("no_scan", ErrCode(await r.HandleAsync(Req("suggestions.get", null))));
+
+        lock (_events) _events.Clear();
+        await r.HandleAsync(Req("scan.start", null));
+        await WaitEvent("scan.done");
+        Assert.Equal(["suggestions.ready", "scan.done"], EventNames());
+        Assert.Single(await Ids(r));
+        Assert.Equal(2, calls);
     }
 
     [Fact]

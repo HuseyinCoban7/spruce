@@ -86,7 +86,7 @@ public class SuggestionEngineTests : IDisposable
         Assert.Throws<StaleSuggestionsException>(() => engine.Clean([first.Items[0].Id], false, null, CancellationToken.None));
         Assert.Throws<StaleSuggestionsException>(() => engine.Clean(["g2-999"], false, null, CancellationToken.None));
         Assert.Throws<StaleSuggestionsException>(() => engine.Clean(["bogus"], false, null, CancellationToken.None));
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
         Assert.NotNull(engine.Current); // a rejected request changes nothing
     }
 
@@ -119,7 +119,7 @@ public class SuggestionEngineTests : IDisposable
         Assert.Equal([new CleanSkip("Postman", "changed")], r.Skipped);
         Assert.Equal(0, r.Cleaned);
         Assert.Equal(0, r.FreedBytes);
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public class SuggestionEngineTests : IDisposable
 
         Assert.Equal(2, r.Skipped.Count);
         Assert.All(r.Skipped, s => Assert.Equal("changed", s.Reason));
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
     }
 
     [Fact]
@@ -146,12 +146,89 @@ public class SuggestionEngineTests : IDisposable
         _rig.Leftover(_rig.Roaming, "Postman");
         var engine = _rig.Engine();
         var set = engine.Build(_rig.Scan());
-        Directory.CreateDirectory(Path.Combine(_rig.Profile, ".git")); // the profile became a repository
+        Directory.CreateDirectory(Path.Combine(_rig.Roaming, ".git")); // Roaming became a repository
 
         var r = engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
 
         Assert.Equal([new CleanSkip("Postman", "changed")], r.Skipped);
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
+    }
+
+    [Fact]
+    public void ProfileRootMarker_DoesNotBlockLeftoversOrStaleFiles()
+    {
+        // R14: an accidental .git in the home folder, present at scan time and at clean time
+        Directory.CreateDirectory(Path.Combine(_rig.Profile, ".git"));
+        _rig.T.Dir(_rig.Profile, projectMarker: true);
+        var postman = _rig.Leftover(_rig.Roaming, "Postman");
+        var iso = _rig.StaleFile(Path.Combine(_rig.Profile, "Downloads"), "old.iso");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        Assert.Equal(["Postman", "old.iso"], set.Items.Select(i => i.Name));
+
+        var r = engine.Clean(set.Items.Select(i => i.Id).ToList(), personalConfirmed: true, null, CancellationToken.None);
+
+        Assert.Empty(r.Skipped);
+        Assert.Equal(new[] { postman, iso }.Order(), _rig.Bin.Sent.Order());
+    }
+
+    [Fact]
+    public void Clean_StaleFileDirectlyInProfile_AfterProfileBecameProject_IsChanged()
+    {
+        _rig.StaleFile(_rig.Profile, "home.iso");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        Directory.CreateDirectory(Path.Combine(_rig.Profile, ".git")); // a broad root's marker still covers its own files
+
+        var r = engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("home.iso", "changed")], r.Skipped);
+        Assert.False(_rig.Bin.Entered.IsSet);
+    }
+
+    [Fact]
+    public void Clean_ProductionLiveWalk_UpToDriveRoot_RecyclesUnchangedItems()
+    {
+        // LiveMarkerFloor = null: ancestors are checked up to the real C:\. The broad roots are the real profile,
+        // Users and C:\ (R14), so a marker in this machine's own home folder (if any) does not block the sandbox.
+        var leftoverEnv = new FakeEnvironmentInfo
+        {
+            UserProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            RoamingAppData = _rig.Roaming,
+            LocalAppData = _rig.Env.LocalAppData,
+            ProgramData = _rig.ProgramData,
+        };
+        var postman = _rig.Leftover(_rig.Roaming, "Postman");
+        var iso = _rig.StaleFile(_rig.Data, "old.iso");
+        var engine = _rig.Engine(leftoverEnv, sandboxFloor: false);
+        var set = engine.Build(_rig.Scan());
+        Assert.Equal(2, set.Items.Count);
+
+        var r = engine.Clean(set.Items.Select(i => i.Id).ToList(), false, null, CancellationToken.None);
+
+        Assert.Empty(r.Skipped);
+        Assert.Equal(new[] { postman, iso }.Order(), _rig.Bin.Sent.Order());
+    }
+
+    [Fact]
+    public void Clean_ProductionLiveWalk_StillSeesNewSandboxMarker()
+    {
+        var leftoverEnv = new FakeEnvironmentInfo
+        {
+            UserProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            RoamingAppData = _rig.Roaming,
+            LocalAppData = _rig.Env.LocalAppData,
+            ProgramData = _rig.ProgramData,
+        };
+        _rig.Leftover(_rig.Roaming, "Postman");
+        var engine = _rig.Engine(leftoverEnv, sandboxFloor: false);
+        var set = engine.Build(_rig.Scan());
+        File.WriteAllText(Path.Combine(_rig.Tree.Root, "pom.xml"), ""); // the sandbox root became a project
+
+        var r = engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("Postman", "changed")], r.Skipped);
+        Assert.False(_rig.Bin.Entered.IsSet);
     }
 
     [Fact]
@@ -167,7 +244,7 @@ public class SuggestionEngineTests : IDisposable
         var r = engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
 
         Assert.Equal([new CleanSkip("Postman", "changed")], r.Skipped);
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
     }
 
     [Fact]
@@ -181,7 +258,7 @@ public class SuggestionEngineTests : IDisposable
         var r = engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
 
         Assert.Equal([new CleanSkip("old.iso", "changed")], r.Skipped);
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
     }
 
     [Fact]
@@ -197,7 +274,7 @@ public class SuggestionEngineTests : IDisposable
         var r = engine.Clean([item.Id], false, null, CancellationToken.None);
 
         Assert.Equal([new CleanSkip("OldVendorSuite", "admin")], r.Skipped);
-        Assert.Empty(_rig.Bin.Sent);
+        Assert.False(_rig.Bin.Entered.IsSet);
     }
 
     [Fact]

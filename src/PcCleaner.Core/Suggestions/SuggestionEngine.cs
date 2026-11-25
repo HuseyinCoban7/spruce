@@ -131,7 +131,7 @@ public sealed class SuggestionEngine
         var freed = 0L;
         var cleaned = 0;
         var skipped = new List<CleanSkip>();
-        var markers = new MarkerCache(LiveMarkerFloor);
+        var markers = new MarkerCache(LiveMarkerFloor, _leftovers.MarkerRoots);
         try
         {
             for (var i = 0; i < work.Count; i++)
@@ -266,7 +266,7 @@ public sealed class SuggestionEngine
             if (!Directory.Exists(path)) return File.Exists(path) ? "changed" : "not_found";
             var dir = new DirectoryInfo(path);
             if (CacheDetector.IsReparse(dir)) return "changed";
-            if (markers.AnyInAncestors(dir.FullName)) return "changed";
+            if (markers.AnyInAncestors(dir.FullName, isFile: false)) return "changed";
 
             var since = now - LeftoverUnusedFor;
             var stack = new Stack<DirectoryInfo>();
@@ -306,7 +306,7 @@ public sealed class SuggestionEngine
             if (CacheDetector.IsReparse(f)) return "changed";
             var used = AgeBuckets.LastUsed(f.LastWriteTimeUtc, f.LastAccessTimeUtc);
             if (months < 1 || !AgeBuckets.IsValid(used) || used >= now - TimeSpan.FromDays(months * 30)) return "changed";
-            return markers.AnyInAncestors(f.FullName) ? "changed" : null;
+            return markers.AnyInAncestors(f.FullName, isFile: true) ? "changed" : null;
         }
         catch (Exception)
         {
@@ -314,17 +314,22 @@ public sealed class SuggestionEngine
         }
     }
 
-    /// <summary>Per-clean cache of "does this folder directly hold a project marker" (unreadable = yes).</summary>
-    private sealed class MarkerCache(string? floor)
+    /// <summary>
+    /// Per-clean cache of "does this folder directly hold a project marker" (unreadable = yes). A broad root's marker
+    /// (R14) counts only for a file directly inside it, the same way the detectors read the scan tree.
+    /// </summary>
+    private sealed class MarkerCache(string? floor, BroadMarkerRoots broadRoots)
     {
         private readonly Dictionary<string, bool> _known = new(StringComparer.OrdinalIgnoreCase);
         private readonly string? _floor = floor is null ? null : PathUtil.Normalize(floor);
 
-        public bool AnyInAncestors(string fullPath)
+        public bool AnyInAncestors(string fullPath, bool isFile)
         {
-            for (var a = Path.GetDirectoryName(fullPath); !string.IsNullOrEmpty(a); a = Path.GetDirectoryName(a))
+            var parent = Path.GetDirectoryName(fullPath);
+            for (var a = parent; !string.IsNullOrEmpty(a); a = Path.GetDirectoryName(a))
             {
                 if (_floor is not null && !PathUtil.IsSameOrUnder(a, _floor)) break;
+                if (broadRoots.Contains(a) && !(isFile && a == parent)) continue;
                 if (!_known.TryGetValue(a, out var has)) _known[a] = has = HoldsMarker(a);
                 if (has) return true;
             }

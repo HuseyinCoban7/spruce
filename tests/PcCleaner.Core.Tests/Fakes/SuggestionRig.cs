@@ -34,11 +34,16 @@ public sealed class FakeRecycleBinInfo : IRecycleBinInfo
     public long Bytes { get; set; } = 7_000;
     public long Count { get; set; } = 3;
     public int EmptyCalls { get; private set; }
+    /// <summary>When set, <see cref="Empty"/> signals <see cref="EmptyEntered"/> and blocks until the gate is set.</summary>
+    public ManualResetEventSlim? EmptyGate { get; set; }
+    public ManualResetEventSlim EmptyEntered { get; } = new();
 
     public (long Bytes, long Count) Query(string driveRoot) => (Bytes, Count);
 
     public bool Empty(string driveRoot, out string? error)
     {
+        EmptyEntered.Set();
+        EmptyGate?.Wait(TimeSpan.FromSeconds(30));
         EmptyCalls++;
         Bytes = 0; Count = 0;
         error = null;
@@ -135,11 +140,13 @@ public sealed class SuggestionRig : IDisposable
 
     public ScanResult Scan() => T.Scan();
 
-    public SuggestionEngine Engine()
+    /// <param name="leftoverEnv">Environment of the leftover detector (it also decides the broad marker roots, R14).</param>
+    /// <param name="sandboxFloor">False: live ancestor checks run up to the real drive root, as in production.</param>
+    public SuggestionEngine Engine(IEnvironmentInfo? leftoverEnv = null, bool sandboxFloor = true)
     {
         var locations = new CacheLocations(Env, _ => null, TempDir, isElevated: false);
         var personal = new PersonalDataClassifier(Env);
-        var leftovers = new LeftoverDetector(Env, Protection, Programs, locations.Roots().Select(r => r.Path));
+        var leftovers = new LeftoverDetector(leftoverEnv ?? Env, Protection, Programs, locations.Roots().Select(r => r.Path));
         var stale = new StaleFileDetector(Env, Protection, personal);
         var caches = new CacheDetector(locations, Protection);
         var cleaner = new CacheCleaner(locations, Protection);
@@ -149,7 +156,7 @@ public sealed class SuggestionRig : IDisposable
         {
             // The real profile of the test machine may itself be a project (e.g. a dotfiles .git in the home
             // folder); live ancestor checks stay inside the sandbox so the tests do not depend on the machine.
-            LiveMarkerFloor = Tree.Root,
+            LiveMarkerFloor = sandboxFloor ? Tree.Root : null,
         };
     }
 

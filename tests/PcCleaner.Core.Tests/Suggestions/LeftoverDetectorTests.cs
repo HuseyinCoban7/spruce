@@ -246,6 +246,29 @@ public class LeftoverDetectorTests
             found.Select(c => c.FullPath).ToArray());
     }
 
+    [Theory]
+    [InlineData(@"C:\Users\u")]   // the profile root (an accidental dotfiles .git)
+    [InlineData(@"C:\Users")]
+    [InlineData(@"C:\")]
+    public void Leftover_MarkerInBroadRoot_DoesNotBlock(string broadRoot)
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 50 * MB, Old);
+        t.Dir(broadRoot, projectMarker: true);
+
+        Assert.Single(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_MarkerInAppData_StillBlocks()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 50 * MB, Old);
+        t.Dir(@"C:\Users\u\AppData", projectMarker: true);
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
     [Fact]
     public void Leftover_InProgramData_RequiresAdmin_OthersDoNot()
     {

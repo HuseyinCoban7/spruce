@@ -24,11 +24,13 @@ public sealed class StaleFileDetector
     private readonly ProtectionService _protection;
     private readonly PersonalDataClassifier _personal;
     private readonly string[] _excludedLocations;
+    private readonly BroadMarkerRoots _broadRoots;
 
     public StaleFileDetector(IEnvironmentInfo env, ProtectionService protection, PersonalDataClassifier personal)
     {
         _protection = protection;
         _personal = personal;
+        _broadRoots = new BroadMarkerRoots(env);
         var appData = string.IsNullOrWhiteSpace(env.UserProfile) ? null : Path.Combine(env.UserProfile, "AppData");
         _excludedLocations = new[]
             {
@@ -46,17 +48,19 @@ public sealed class StaleFileDetector
         var usedBefore = nowUtc - TimeSpan.FromDays(staleThresholdMonths * 30);
         var result = new List<Candidate>();
 
-        // Nothing at or below a project marker is suggested, so a marked folder's whole subtree is skipped.
+        // Nothing at or below a project marker is suggested, so a marked folder's whole subtree is skipped. A marker
+        // in a broad root (profile, Users, drive root; R14) only excludes that folder's own files.
         for (var a = scan.Root.Parent; a is not null; a = a.Parent)
-            if (a.HasProjectMarker) return [];
+            if (a.HasProjectMarker && !_broadRoots.Contains(a.FullPath)) return [];
 
         var stack = new Stack<DirNode>();
         stack.Push(scan.Root);
         while (stack.Count > 0)
         {
             var node = stack.Pop();
-            if (node.HasProjectMarker) continue;
+            if (node.HasProjectMarker && !_broadRoots.Contains(node.FullPath)) continue;
             foreach (var c in node.Children) stack.Push(c);
+            if (node.HasProjectMarker) continue; // broad root: its own files are in the project
 
             foreach (var f in node.LargeFiles)
             {

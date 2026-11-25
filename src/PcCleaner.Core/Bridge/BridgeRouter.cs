@@ -30,9 +30,11 @@ public sealed class BridgeRouter
     private bool _scanning;   // scan.start accepted until scan.done / scan.failed
     private bool _computing;  // scan running or suggestions being built: suggestions.get answers { computing: true }
     private bool _cleaning;   // suggestions.clean accepted until clean.done / clean.failed
+    private bool _emptying;   // suggestions.emptyRecycleBin running: recycling now could land in a bin being emptied
 
     /// <param name="suggestions">
-    /// Creates the suggestion engine on first use (off the UI thread; building it may run npm / pip). Null: the
+    /// Creates the suggestion engine on first use (off the UI thread; building it may run npm / pip). A failed creation
+    /// is not cached: the next use tries again. Null: the
     /// suggestions.* methods fail with <c>internal</c> and no <c>suggestions.ready</c> event is sent.
     /// </param>
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
@@ -40,7 +42,7 @@ public sealed class BridgeRouter
                         string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null)
     {
         _settings = settings;
-        _suggestions = suggestions is null ? null : new Lazy<SuggestionEngine>(suggestions, LazyThreadSafetyMode.ExecutionAndPublication);
+        _suggestions = suggestions is null ? null : new Lazy<SuggestionEngine>(suggestions, LazyThreadSafetyMode.PublicationOnly);
         _map = map; _actions = actions; _protection = protection; _personal = personal;
         _host = host; _scannerFactory = scannerFactory; _scanRoot = scanRoot;
     }
@@ -108,7 +110,7 @@ public sealed class BridgeRouter
         lock (_stateGate)
         {
             if (_scanning) throw new BridgeException("scan_busy", "A scan is already running");
-            if (_cleaning) throw new BridgeException("scan_busy", "A clean is running");
+            if (_cleaning || _emptying) throw new BridgeException("scan_busy", "A clean is running");
             _scanning = true;
             _computing = true;
         }
@@ -187,10 +189,12 @@ public sealed class BridgeRouter
 
     private object GetSuggestions()
     {
-        var engine = Engine();
+        if (_suggestions is null) throw new BridgeException("internal", "Suggestion engine not configured");
         lock (_stateGate)
             if (_computing) return new { computing = true };
-        var set = engine.Current ?? throw new BridgeException("no_scan", "No suggestions; run a scan first");
+        // Never created means never built: no need to create it (and run npm / pip) just to say so.
+        var set = (_suggestions.IsValueCreated ? _suggestions.Value.Current : null)
+                  ?? throw new BridgeException("no_scan", "No suggestions; run a scan first");
         var items = set.Items.Select(i => new SuggestionItemDto(i.Id, i.Category, i.Name, i.FullPath, i.SizeBytes,
             i.LastUsedUtc is { } t ? Iso(t) : null, i.Reason, i.Confidence, i.DefaultSelected, i.IsPersonal,
             i.TooLargeForRecycleBin, i.RequiresAdmin)).ToList();
@@ -209,6 +213,7 @@ public sealed class BridgeRouter
         {
             if (_scanning) throw new BridgeException("scan_busy", "A scan is running");
             if (_cleaning) throw new BridgeException("clean_busy", "A clean is already running");
+            if (_emptying) throw new BridgeException("clean_busy", "The Recycle Bin is being emptied");
             try { engine.Validate(ids); }
             catch (StaleSuggestionsException e) { throw new BridgeException("stale", e.Message); }
             _cleaning = true;
@@ -243,8 +248,19 @@ public sealed class BridgeRouter
     {
         var engine = Engine();
         lock (_stateGate)
+        {
             if (_cleaning) throw new BridgeException("clean_busy", "A clean is running");
-        return new { emptied = engine.EmptyRecycleBin(out _) };
+            if (_emptying) throw new BridgeException("clean_busy", "The Recycle Bin is already being emptied");
+            _emptying = true;
+        }
+        try
+        {
+            return new { emptied = engine.EmptyRecycleBin(out _) };
+        }
+        finally
+        {
+            lock (_stateGate) _emptying = false;
+        }
     }
 
     /// <summary>Reports synchronously on the calling thread (no SynchronizationContext hop, unlike Progress&lt;T&gt;).</summary>
@@ -301,8 +317,8 @@ public sealed class BridgeRouter
     {
         if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("ids", out var idsEl) || idsEl.ValueKind != JsonValueKind.Array)
             throw new BridgeException("bad_request", "'ids' must be an array of strings");
-        if (idsEl.GetArrayLength() > MaxCleanIds)
-            throw new BridgeException("bad_request", $"'ids' may hold at most {MaxCleanIds} items");
+        if (idsEl.GetArrayLength() is 0 or > MaxCleanIds)
+            throw new BridgeException("bad_request", $"'ids' must hold 1 to {MaxCleanIds} items");
         var ids = new List<string>(idsEl.GetArrayLength());
         foreach (var e in idsEl.EnumerateArray())
         {

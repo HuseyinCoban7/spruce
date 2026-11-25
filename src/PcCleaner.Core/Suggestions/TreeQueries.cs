@@ -37,12 +37,13 @@ public static class TreeQueries
 
     /// <summary>
     /// True when the node itself, any ancestor, or any folder in its subtree has a project marker. The subtree is
-    /// searched too because the MFT scanner marks only one parent of a hard-linked marker file.
+    /// searched too because the MFT scanner marks only one parent of a hard-linked marker file. Ancestors that are
+    /// <paramref name="broadRoots"/> (profile root, Users folder, drive root) do not count (R14).
     /// </summary>
-    public static bool AnyMarkerInAncestorsOrSubtree(DirNode node)
+    public static bool AnyMarkerInAncestorsOrSubtree(DirNode node, BroadMarkerRoots? broadRoots = null)
     {
         for (var a = node.Parent; a is not null; a = a.Parent)
-            if (a.HasProjectMarker) return true;
+            if (a.HasProjectMarker && broadRoots?.Contains(a.FullPath) != true) return true;
 
         var stack = new Stack<DirNode>();
         stack.Push(node);
