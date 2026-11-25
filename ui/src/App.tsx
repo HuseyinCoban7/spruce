@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from './bridge'
 import DiskMap from './screens/DiskMap/DiskMap'
 import type { AppInfo } from './types'
+import Settings from './screens/Settings/Settings'
 import { Suggestions } from './screens/Suggestions/Suggestions'
 import { Sidebar, type Screen } from './shell/Sidebar'
 import { useScan } from './shell/useScan'
@@ -44,11 +45,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
         )}
         {screen === 'suggestions' && <Suggestions scan={scan.state} onRetry={scan.start} />}
         {screen === 'diskmap' && <DiskMap bridge={bridge} scan={scan.state} />}
-        {screen === 'settings' && (
-          <main className="screen">
-            <h1>{tr.settings.heading}</h1>
-          </main>
-        )}
+        {screen === 'settings' && <Settings bridge={bridge} />}
       </div>
     </div>
   )

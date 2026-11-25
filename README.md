@@ -29,6 +29,21 @@ Geliştirme sırasında (yalnızca Debug derlemesi) arayüz Vite geliştirme sun
 `npm --prefix ui run dev` çalıştırıp `PCCLEANER_UI_URL=http://localhost:5173` ortam değişkenini ayarlayın.
 Yalnızca `http://localhost:<port>` ve `http://127.0.0.1:<port>` kabul edilir.
 
+## Ekranlar
+
+- **Öneriler:** açılışta otomatik tarama başlar; ilerleme ve sonuç özeti gösterilir. Temizlik önerileri henüz yok (yer tutucu).
+- **Disk haritası:** salt okunur panel. Dosya türü halkası, en büyük klasörler/dosyalar ve son açılma yaşı grafiği;
+  klasörlere girilebilir, öğeler Explorer'da açılabilir veya koruma listesine eklenebilir. Silme düğmesi yoktur.
+- **Ayarlar:** eski dosya eşiği (3/6/12/24 ay) ve koruma listesi (girdileri listeden çıkarma).
+
+## Uygulama ikonu
+
+İkon kaynakları `assets/icon/` altındadır. Yeniden üretmek için:
+
+```
+npm --prefix ui run icon
+```
+
 ## Testler
 
 ```
