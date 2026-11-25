@@ -1,0 +1,292 @@
+using PcCleaner.Core.Suggestions;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Suggestions;
+
+public class SuggestionEngineTests : IDisposable
+{
+    private const long MB = SuggestionRig.MB;
+    private readonly SuggestionRig _rig = new();
+    public void Dispose() => _rig.Dispose();
+
+    private static SuggestionItem ByName(SuggestionSet set, string name) => set.Items.Single(i => i.Name == name);
+
+    [Fact]
+    public void Build_FlagsItemsTooLargeForBin_AndUnselectsThem()
+    {
+        _rig.Bin.Capacity = 100 * MB;
+        _rig.T.Dir(Path.Combine(_rig.Roaming, "Postman"), 50 * MB, _rig.Old);
+        _rig.T.Dir(Path.Combine(_rig.Roaming, "Photoshop"), 200 * MB, _rig.Old);
+        _rig.T.File(Path.Combine(_rig.Data, "huge.iso"), 300 * MB, _rig.Old);
+
+        var set = _rig.Engine().Build(_rig.Scan());
+
+        Assert.Equal(1, set.Generation);
+        var fits = ByName(set, "Postman");
+        Assert.False(fits.TooLargeForRecycleBin);
+        Assert.True(fits.DefaultSelected);
+        var big = ByName(set, "Photoshop");
+        Assert.True(big.TooLargeForRecycleBin);
+        Assert.False(big.DefaultSelected);
+        Assert.True(ByName(set, "huge.iso").TooLargeForRecycleBin);
+        Assert.All(set.Items, i => Assert.StartsWith("g1-", i.Id));
+        Assert.Equal(set.Items.Count, set.Items.Select(i => i.Id).Distinct().Count());
+        Assert.Equal(7_000, set.RecycleBinBytes);
+        Assert.Equal(3, set.RecycleBinCount);
+    }
+
+    [Fact]
+    public void Build_UnknownCapacity_IsTooLarge()
+    {
+        _rig.Bin.Capacity = null;
+        _rig.T.Dir(Path.Combine(_rig.Roaming, "Postman"), 50 * MB, _rig.Old);
+
+        var item = Assert.Single(_rig.Engine().Build(_rig.Scan()).Items);
+
+        Assert.True(item.TooLargeForRecycleBin);
+        Assert.False(item.DefaultSelected);
+    }
+
+    [Fact]
+    public void Build_DetectorThrows_TreatsThatCategoryAsEmpty()
+    {
+        _rig.Programs = new ThrowingInstalledPrograms();
+        _rig.T.Dir(Path.Combine(_rig.Roaming, "Postman"), 50 * MB, _rig.Old);
+        _rig.T.File(Path.Combine(_rig.Data, "old.iso"), 150 * MB, _rig.Old);
+
+        var set = _rig.Engine().Build(_rig.Scan());
+
+        var item = Assert.Single(set.Items);
+        Assert.Equal(SuggestionCategory.StaleFiles, item.Category);
+    }
+
+    [Fact]
+    public void Build_IncludesCaches_NeverTooLarge()
+    {
+        _rig.Bin.Capacity = 1;
+        _rig.TempFile("old.tmp", 4_000);
+
+        var item = Assert.Single(_rig.Engine().Build(_rig.Scan()).Items);
+
+        Assert.Equal(SuggestionCategory.Caches, item.Category);
+        Assert.Equal(4_000, item.SizeBytes);
+        Assert.False(item.TooLargeForRecycleBin);
+        Assert.True(item.DefaultSelected);
+    }
+
+    [Fact]
+    public void Clean_UnknownOrOldGenerationId_Throws()
+    {
+        _rig.T.Dir(Path.Combine(_rig.Roaming, "Postman"), 50 * MB, _rig.Old);
+        var engine = _rig.Engine();
+        var first = engine.Build(_rig.Scan());
+        var second = engine.Build(_rig.Scan());
+        Assert.Equal(2, second.Generation);
+
+        Assert.Throws<StaleSuggestionsException>(() => engine.Clean([first.Items[0].Id], false, null, CancellationToken.None));
+        Assert.Throws<StaleSuggestionsException>(() => engine.Clean(["g2-999"], false, null, CancellationToken.None));
+        Assert.Throws<StaleSuggestionsException>(() => engine.Clean(["bogus"], false, null, CancellationToken.None));
+        Assert.Empty(_rig.Bin.Sent);
+        Assert.NotNull(engine.Current); // a rejected request changes nothing
+    }
+
+    [Fact]
+    public void Clean_AfterClean_IdsAreStale_AndCurrentIsNull()
+    {
+        var dir = _rig.Leftover(_rig.Roaming, "Postman");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+
+        engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
+
+        Assert.Null(engine.Current);
+        Assert.Throws<StaleSuggestionsException>(() => engine.Clean([set.Items[0].Id], false, null, CancellationToken.None));
+        Assert.Equal([dir], _rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_LeftoverWrittenSinceScan_IsSkippedAsChanged()
+    {
+        var dir = _rig.Leftover(_rig.Roaming, "Postman");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        // used after the scan: a brand-new file deep inside
+        Directory.CreateDirectory(Path.Combine(dir, "sub"));
+        File.WriteAllText(Path.Combine(dir, "sub", "new.txt"), "fresh");
+
+        var r = engine.Clean([ByName(set, "Postman").Id], false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("Postman", "changed")], r.Skipped);
+        Assert.Equal(0, r.Cleaned);
+        Assert.Equal(0, r.FreedBytes);
+        Assert.Empty(_rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_LeftoverThatBecameProject_IsSkippedAsChanged()
+    {
+        var inside = _rig.Leftover(_rig.Roaming, "Postman");
+        var below = _rig.Leftover(_rig.Roaming, "Slack");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        // old timestamps: only the marker itself can make these "changed"
+        _rig.Tree.File(Path.GetRelativePath(_rig.Tree.Root, Path.Combine(inside, "package.json")), 10, _rig.Old, _rig.Old);
+        _rig.Tree.File(Path.GetRelativePath(_rig.Tree.Root, Path.Combine(below, "deep", "app.csproj")), 10, _rig.Old, _rig.Old);
+
+        var r = engine.Clean([ByName(set, "Postman").Id, ByName(set, "Slack").Id], false, null, CancellationToken.None);
+
+        Assert.Equal(2, r.Skipped.Count);
+        Assert.All(r.Skipped, s => Assert.Equal("changed", s.Reason));
+        Assert.Empty(_rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_LeftoverUnderNewProjectAncestor_IsSkippedAsChanged()
+    {
+        _rig.Leftover(_rig.Roaming, "Postman");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        Directory.CreateDirectory(Path.Combine(_rig.Profile, ".git")); // the profile became a repository
+
+        var r = engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("Postman", "changed")], r.Skipped);
+        Assert.Empty(_rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_LeftoverReplacedByJunction_IsSkippedAsChanged()
+    {
+        var dir = _rig.Leftover(_rig.Roaming, "Postman");
+        Directory.CreateDirectory(Path.Combine(_rig.Tree.Root, "elsewhere"));
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        Directory.Delete(dir, true);
+        _rig.Tree.Junction(Path.GetRelativePath(_rig.Tree.Root, dir), "elsewhere");
+
+        var r = engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("Postman", "changed")], r.Skipped);
+        Assert.Empty(_rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_StaleFileUsedSinceScan_IsSkippedAsChanged()
+    {
+        var path = _rig.StaleFile(_rig.Data, "old.iso");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        File.SetLastAccessTimeUtc(path, DateTime.UtcNow);
+
+        var r = engine.Clean([set.Items[0].Id], false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("old.iso", "changed")], r.Skipped);
+        Assert.Empty(_rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_RequiresAdminWithoutElevation_IsSkipped()
+    {
+        _rig.Leftover(_rig.ProgramData, "OldVendorSuite");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        var item = Assert.Single(set.Items);
+        Assert.True(item.RequiresAdmin);
+        Assert.False(item.DefaultSelected);
+
+        var r = engine.Clean([item.Id], false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("OldVendorSuite", "admin")], r.Skipped);
+        Assert.Empty(_rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_ProgramDataLeftover_WhenElevated_IsSelectedAndRecycled()
+    {
+        var dir = _rig.Leftover(_rig.ProgramData, "OldVendorSuite");
+        _rig.Elevated = true;
+        var engine = _rig.Engine();
+        var item = Assert.Single(engine.Build(_rig.Scan()).Items);
+        Assert.False(item.RequiresAdmin);
+        Assert.True(item.DefaultSelected);
+
+        var r = engine.Clean([item.Id], false, null, CancellationToken.None);
+
+        Assert.Equal(1, r.Cleaned);
+        Assert.Equal([dir], _rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_MapsOutcomes_AndSumsFreedBytes()
+    {
+        _rig.Bin.Capacity = 200 * MB;
+        _rig.Bin.FailFor = "FailingApp";
+        var postman = _rig.Leftover(_rig.Roaming, "Postman");
+        var vanished = _rig.Leftover(_rig.Roaming, "VanishedApp");
+        var guarded = _rig.Leftover(_rig.Roaming, "GuardedApp");
+        _rig.Leftover(_rig.Roaming, "FailingApp");
+        var oldIso = _rig.StaleFile(_rig.Data, "old.iso");
+        _rig.StaleFile(_rig.Data, "huge.iso", 300 * MB);
+        _rig.StaleFile(_rig.Docs, "movie.mkv");
+        _rig.TempFile("a.tmp", 1_000);
+        _rig.TempFile("b.tmp", 2_000);
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        Directory.Delete(vanished, true);
+        _rig.Protection.AddUserPath(guarded);
+        var progress = new List<(int Done, int Total, string Name)>();
+
+        var r = engine.Clean(set.Items.Select(i => i.Id).ToList(), personalConfirmed: false,
+            new SyncProgress(progress), CancellationToken.None);
+
+        Assert.Equal(3, r.Cleaned); // Postman, old.iso, Temp
+        Assert.Equal(50 * MB + 150 * MB + 3_000, r.FreedBytes);
+        var skipped = r.Skipped.OrderBy(s => s.Name, StringComparer.Ordinal).ToList();
+        Assert.Equal(
+        [
+            new CleanSkip("FailingApp", "failed"),
+            new CleanSkip("GuardedApp", "protected"),
+            new CleanSkip("VanishedApp", "not_found"),
+            new CleanSkip("huge.iso", "too_large"),
+            new CleanSkip("movie.mkv", "personal"),
+        ], skipped);
+        Assert.Equal(new[] { postman, oldIso }.Order(), _rig.Bin.Sent.Order());
+        Assert.False(File.Exists(Path.Combine(_rig.TempDir, "a.tmp")));
+        Assert.Equal(set.Items.Count, progress.Count);
+        Assert.Equal(Enumerable.Range(0, set.Items.Count), progress.Select(p => p.Done));
+        Assert.All(progress, p => Assert.Equal(set.Items.Count, p.Total));
+    }
+
+    [Fact]
+    public void Clean_PersonalConfirmed_RecyclesPersonalStaleFile()
+    {
+        var movie = _rig.StaleFile(_rig.Docs, "movie.mkv");
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        Assert.True(set.Items[0].IsPersonal);
+
+        var r = engine.Clean([set.Items[0].Id], personalConfirmed: true, null, CancellationToken.None);
+
+        Assert.Equal(1, r.Cleaned);
+        Assert.Equal([movie], _rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void EmptyRecycleBin_EmptiesDriveC_AndRefreshesCurrent()
+    {
+        var engine = _rig.Engine();
+        engine.Build(_rig.Scan());
+
+        Assert.True(engine.EmptyRecycleBin(out var error));
+
+        Assert.Null(error);
+        Assert.Equal(1, _rig.BinInfo.EmptyCalls);
+        Assert.Equal(0, engine.Current!.RecycleBinBytes);
+        Assert.Equal(0, engine.Current!.RecycleBinCount);
+    }
+
+    private sealed class SyncProgress(List<(int, int, string)> sink) : IProgress<(int Done, int Total, string Name)>
+    {
+        public void Report((int Done, int Total, string Name) value) => sink.Add(value);
+    }
+}

@@ -28,6 +28,7 @@ public sealed class LeftoverDetector
     private readonly IInstalledPrograms _programs;
     private readonly string[] _roots;
     private readonly string[] _excludedRoots;
+    private readonly string? _programData;
 
     /// <param name="excludedRoots">Folders (e.g. developer cache roots) that a leftover may neither be nor contain.</param>
     public LeftoverDetector(IEnvironmentInfo env, ProtectionService protection, IInstalledPrograms programs,
@@ -38,6 +39,7 @@ public sealed class LeftoverDetector
         var localLow = string.IsNullOrWhiteSpace(env.UserProfile) ? null : Path.Combine(env.UserProfile, "AppData", "LocalLow");
         _roots = NormalizeAll([env.RoamingAppData, env.LocalAppData, localLow, env.ProgramData]);
         _excludedRoots = NormalizeAll(excludedRoots ?? []);
+        _programData = NormalizeAll([env.ProgramData]).FirstOrDefault();
     }
 
     public IReadOnlyList<Candidate> Find(ScanResult scan, DateTime nowUtc)
@@ -68,7 +70,8 @@ public sealed class LeftoverDetector
                 var confidence = MatcherCanVouchFor(dir.Name) ? Confidence.Certain : Confidence.Suspicious;
                 result.Add(new Candidate(SuggestionCategory.Leftovers, dir.Name, dir.FullPath, dir.SizeBytes, dir.NewestWriteUtc,
                     ReasonCode.NotInstalled, confidence, DefaultSelected: confidence == Confidence.Certain,
-                    IsPersonal: false, RequiresAdmin: false));
+                    // Recycling below ProgramData usually needs elevation (R6); the engine decides what that means now.
+                    IsPersonal: false, RequiresAdmin: rootPath.Equals(_programData, StringComparison.OrdinalIgnoreCase)));
             }
         }
 

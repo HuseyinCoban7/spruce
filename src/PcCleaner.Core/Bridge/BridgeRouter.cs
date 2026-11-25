@@ -4,6 +4,7 @@ using PcCleaner.Core.Actions;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Scanning;
 using PcCleaner.Core.Settings;
+using PcCleaner.Core.Suggestions;
 
 namespace PcCleaner.Core.Bridge;
 
@@ -22,13 +23,24 @@ public sealed class BridgeRouter
     private readonly Func<IDiskScanner> _scannerFactory;
     private readonly string _scanRoot;
     private readonly SettingsStore? _settings;
-    private int _scanning;
+    private readonly Lazy<SuggestionEngine>? _suggestions;
 
+    // Busy state; every transition happens under _stateGate so scan/clean exclusion has no check-then-set race.
+    private readonly object _stateGate = new();
+    private bool _scanning;   // scan.start accepted until scan.done / scan.failed
+    private bool _computing;  // scan running or suggestions being built: suggestions.get answers { computing: true }
+    private bool _cleaning;   // suggestions.clean accepted until clean.done / clean.failed
+
+    /// <param name="suggestions">
+    /// Creates the suggestion engine on first use (off the UI thread; building it may run npm / pip). Null: the
+    /// suggestions.* methods fail with <c>internal</c> and no <c>suggestions.ready</c> event is sent.
+    /// </param>
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
                         PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
-                        string scanRoot = @"C:\", SettingsStore? settings = null)
+                        string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null)
     {
         _settings = settings;
+        _suggestions = suggestions is null ? null : new Lazy<SuggestionEngine>(suggestions, LazyThreadSafetyMode.ExecutionAndPublication);
         _map = map; _actions = actions; _protection = protection; _personal = personal;
         _host = host; _scannerFactory = scannerFactory; _scanRoot = scanRoot;
     }
@@ -77,6 +89,9 @@ public sealed class BridgeRouter
         "settings.get" => Task.Run<object>(() => new { staleThresholdMonths = Settings().Load().StaleThresholdMonths }),
         "settings.set" => Task.Run<object>(() => SetSettings(p)),
         "protection.list" => Task.Run<object>(() => new { paths = _protection.UserPaths }),
+        "suggestions.get" => Task.Run(GetSuggestions),
+        "suggestions.clean" => Task.Run(() => StartClean(p)),
+        "suggestions.emptyRecycleBin" => Task.Run(EmptyRecycleBin),
         _ => throw new BridgeException("unknown_method", $"Unknown method '{method}'"),
     };
 
@@ -90,10 +105,20 @@ public sealed class BridgeRouter
 
     private object StartScan()
     {
-        if (Interlocked.CompareExchange(ref _scanning, 1, 0) != 0)
-            throw new BridgeException("scan_busy", "A scan is already running");
+        lock (_stateGate)
+        {
+            if (_scanning) throw new BridgeException("scan_busy", "A scan is already running");
+            if (_cleaning) throw new BridgeException("scan_busy", "A clean is running");
+            _scanning = true;
+            _computing = true;
+        }
         _ = Task.Run(RunScanAsync);
         return new { started = true };
+    }
+
+    private void EndScan()
+    {
+        lock (_stateGate) { _scanning = false; _computing = false; }
     }
 
     private async Task RunScanAsync()
@@ -105,7 +130,10 @@ public sealed class BridgeRouter
             if (scanner is FallbackScanner fs) fs.FallbackStarted += reason => Emit("scan.fallback", new { reason });
             var r = await scanner.ScanAsync(_scanRoot, progress, CancellationToken.None);
             _map.SetResult(r);
-            Volatile.Write(ref _scanning, 0);
+            // Suggestions are ready before scan.done; a failed build never costs the scan its scan.done.
+            var generation = BuildSuggestions(r);
+            EndScan();
+            if (generation is { } g) Emit("suggestions.ready", new { generation = g });
             Emit("scan.done", new
             {
                 rootPath = r.Root.FullPath, totalBytes = r.Root.SizeBytes, elapsedMs = (long)r.Elapsed.TotalMilliseconds,
@@ -114,8 +142,19 @@ public sealed class BridgeRouter
         }
         catch (Exception e)
         {
-            Volatile.Write(ref _scanning, 0);
+            EndScan();
             Emit("scan.failed", new { message = e.Message });
+        }
+    }
+
+    private int? BuildSuggestions(ScanResult r)
+    {
+        if (_suggestions is null) return null;
+        try { return _suggestions.Value.Build(r).Generation; }
+        catch (Exception e)
+        {
+            Debug.WriteLine($"Suggestion build failed: {e}");
+            return null;
         }
     }
 
@@ -137,6 +176,81 @@ public sealed class BridgeRouter
     {
         try { EventEmitted?.Invoke(JsonSerializer.Serialize(new { @event = name, data }, BridgeJson.Options)); }
         catch (Exception) { /* a faulty subscriber must not break the scan */ }
+    }
+
+    // ---- suggestions ----
+
+    private const int MaxCleanIds = 10_000;
+
+    private SuggestionEngine Engine() =>
+        _suggestions?.Value ?? throw new BridgeException("internal", "Suggestion engine not configured");
+
+    private object GetSuggestions()
+    {
+        var engine = Engine();
+        lock (_stateGate)
+            if (_computing) return new { computing = true };
+        var set = engine.Current ?? throw new BridgeException("no_scan", "No suggestions; run a scan first");
+        var items = set.Items.Select(i => new SuggestionItemDto(i.Id, i.Category, i.Name, i.FullPath, i.SizeBytes,
+            i.LastUsedUtc is { } t ? Iso(t) : null, i.Reason, i.Confidence, i.DefaultSelected, i.IsPersonal,
+            i.TooLargeForRecycleBin, i.RequiresAdmin)).ToList();
+        return new
+        {
+            computing = false, generation = set.Generation,
+            recycleBin = new { bytes = set.RecycleBinBytes, count = set.RecycleBinCount }, items,
+        };
+    }
+
+    private object StartClean(JsonElement p)
+    {
+        var (ids, personalConfirmed) = CleanParams(p);
+        var engine = Engine();
+        lock (_stateGate)
+        {
+            if (_scanning) throw new BridgeException("scan_busy", "A scan is running");
+            if (_cleaning) throw new BridgeException("clean_busy", "A clean is already running");
+            try { engine.Validate(ids); }
+            catch (StaleSuggestionsException e) { throw new BridgeException("stale", e.Message); }
+            _cleaning = true;
+        }
+        _ = Task.Run(() => RunClean(engine, ids, personalConfirmed));
+        return new { started = true };
+    }
+
+    private void RunClean(SuggestionEngine engine, IReadOnlyList<string> ids, bool personalConfirmed)
+    {
+        try
+        {
+            var progress = new DirectProgress<(int Done, int Total, string Name)>(
+                pr => Emit("clean.progress", new { done = pr.Done, total = pr.Total, name = pr.Name }));
+            var r = engine.Clean(ids, personalConfirmed, progress, CancellationToken.None);
+            EndClean();
+            Emit("clean.done", new { freedBytes = r.FreedBytes, cleaned = r.Cleaned, skipped = r.Skipped });
+        }
+        catch (Exception e)
+        {
+            EndClean();
+            Emit("clean.failed", new { message = e.Message });
+        }
+    }
+
+    private void EndClean()
+    {
+        lock (_stateGate) _cleaning = false;
+    }
+
+    private object EmptyRecycleBin()
+    {
+        var engine = Engine();
+        lock (_stateGate)
+            if (_cleaning) throw new BridgeException("clean_busy", "A clean is running");
+        return new { emptied = engine.EmptyRecycleBin(out _) };
+    }
+
+    /// <summary>Reports synchronously on the calling thread (no SynchronizationContext hop, unlike Progress&lt;T&gt;).</summary>
+    private sealed class DirectProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 
     // ---- disk ----
@@ -182,6 +296,23 @@ public sealed class BridgeRouter
     }
 
     // ---- param helpers ----
+
+    private static (IReadOnlyList<string> Ids, bool PersonalConfirmed) CleanParams(JsonElement p)
+    {
+        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("ids", out var idsEl) || idsEl.ValueKind != JsonValueKind.Array)
+            throw new BridgeException("bad_request", "'ids' must be an array of strings");
+        if (idsEl.GetArrayLength() > MaxCleanIds)
+            throw new BridgeException("bad_request", $"'ids' may hold at most {MaxCleanIds} items");
+        var ids = new List<string>(idsEl.GetArrayLength());
+        foreach (var e in idsEl.EnumerateArray())
+        {
+            if (e.ValueKind != JsonValueKind.String) throw new BridgeException("bad_request", "'ids' must be an array of strings");
+            ids.Add(e.GetString()!);
+        }
+        if (!p.TryGetProperty("personalConfirmed", out var pc) || (pc.ValueKind != JsonValueKind.True && pc.ValueKind != JsonValueKind.False))
+            throw new BridgeException("bad_request", "'personalConfirmed' must be a boolean");
+        return (ids, pc.GetBoolean());
+    }
 
     private static string Path(JsonElement p)
     {

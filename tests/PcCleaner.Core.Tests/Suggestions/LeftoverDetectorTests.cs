@@ -247,6 +247,19 @@ public class LeftoverDetectorTests
     }
 
     [Fact]
+    public void Leftover_InProgramData_RequiresAdmin_OthersDoNot()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 10 * MB, Old);
+        t.Dir(ProgramData + @"\OldVendor", 20 * MB, Old);
+
+        var found = Detector().Find(t.Scan(), Now).ToDictionary(c => c.Name);
+
+        Assert.True(found["OldVendor"].RequiresAdmin);
+        Assert.False(found["Postman"].RequiresAdmin);
+    }
+
+    [Fact]
     public void Leftover_ProtectedOrContainingProtected_IsNotSuggested()
     {
         var t = new TreeBuilder();

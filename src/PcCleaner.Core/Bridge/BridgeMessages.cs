@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PcCleaner.Core.Safety;
+using PcCleaner.Core.Suggestions;
 
 namespace PcCleaner.Core.Bridge;
 
@@ -16,7 +17,10 @@ internal static class BridgeJson
     }
 }
 
-/// <summary>Protocol error; <see cref="Code"/> is one of bad_request, unknown_method, scan_busy, no_scan, not_found.</summary>
+/// <summary>
+/// Protocol error; <see cref="Code"/> is one of bad_request, unknown_method, scan_busy, clean_busy, no_scan, not_found,
+/// stale, internal.
+/// </summary>
 internal sealed class BridgeException(string code, string message) : Exception(message)
 {
     public string Code { get; } = code;
@@ -35,3 +39,7 @@ internal sealed record ChildItemDto(string Name, string FullPath, long SizeBytes
 internal sealed record RestDto(int Count, long SizeBytes);
 
 internal sealed record BreakdownDto(long[] Categories, long[] Ages);
+
+internal sealed record SuggestionItemDto(string Id, SuggestionCategory Category, string Name, string FullPath, long SizeBytes,
+    string? LastUsedUtc, ReasonCode Reason, Confidence Confidence, bool DefaultSelected, bool IsPersonal,
+    bool TooLargeForRecycleBin, bool RequiresAdmin);

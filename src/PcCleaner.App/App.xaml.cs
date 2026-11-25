@@ -7,6 +7,7 @@ using PcCleaner.Core.Hosting;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Scanning;
 using PcCleaner.Core.Settings;
+using PcCleaner.Core.Suggestions;
 
 namespace PcCleaner.App;
 
@@ -58,10 +59,27 @@ public partial class App : Application
             MessageBox.Show("Ayar dosyası bozuktu; koruma listen sıfırlandı. Eski dosya settings.json.bad olarak saklandı.",
                 "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Warning);
         var personal = new PersonalDataClassifier(env);
-        var actions = new DiskActions(protection, personal, new ShellRecycleBin());
+        var recycleBin = new ShellRecycleBin();
+        var actions = new DiskActions(protection, personal, recycleBin);
         var appHost = new AppHost();
+
+        // Built on first use, off the UI thread (resolving the npm / pip cache roots runs those tools).
+        SuggestionEngine CreateSuggestions()
+        {
+            var cacheLocations = new CacheLocations(env, CacheLocations.RunTool, isElevated: appHost.IsElevated);
+            var leftovers = new LeftoverDetector(env, protection, new RegistryInstalledPrograms(),
+                excludedRoots: cacheLocations.Roots().Select(r => r.Path));
+            return new SuggestionEngine(leftovers, new StaleFileDetector(env, protection, personal),
+                new CacheDetector(cacheLocations, protection), cacheLocations, new CacheCleaner(cacheLocations, protection),
+                actions, recycleBin, new ShellRecycleBinInfo(),
+                staleMonths: () => settingsStore.Load().StaleThresholdMonths,
+                isElevated: () => appHost.IsElevated,
+                clock: () => DateTime.UtcNow);
+        }
+
         var router = new BridgeRouter(new DiskMapService(), actions, protection, personal,
-            appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore);
+            appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore,
+            suggestions: CreateSuggestions);
 
         // Elevated and non-elevated instances never share a WebView2 profile: the old instance's
         // browser processes may still hold the non-elevated folder right after an elevated relaunch.
