@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Intermediate PNGs from `npm run icon`
+.icon-tmp
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
