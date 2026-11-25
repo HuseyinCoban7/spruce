@@ -2,7 +2,7 @@ namespace PcCleaner.Core.Scanning.Mft;
 
 /// <summary>
 /// Compact per-record storage indexed by MFT record number (parallel arrays instead of one object per
-/// record, so a 2–3 million record volume stays around 100 MB).
+/// record, so a 2–3 million record volume stays around 150 MB).
 /// </summary>
 internal sealed class RecordTable
 {
@@ -13,6 +13,8 @@ internal sealed class RecordTable
     public int[] Parents;
     public long[] Sizes;
     public FileAttributes[] Attributes;
+    public long[] WriteTimes;   // raw FILETIME from the base record's $STANDARD_INFORMATION
+    public long[] AccessTimes;  // raw FILETIME from the base record's $STANDARD_INFORMATION
 
     public RecordTable(int capacity)
     {
@@ -21,6 +23,8 @@ internal sealed class RecordTable
         Parents = new int[capacity];
         Sizes = new long[capacity];
         Attributes = new FileAttributes[capacity];
+        WriteTimes = new long[capacity];
+        AccessTimes = new long[capacity];
     }
 
     /// <summary>One past the highest record number stored.</summary>
@@ -39,10 +43,15 @@ internal sealed class RecordTable
         Parents[i] = ToIndex(r.ParentRecordNumber);
         Sizes[i] = r.Size;
         Attributes[i] = r.Attributes;
+        WriteTimes[i] = r.LastWriteFileTime;
+        AccessTimes[i] = r.LastAccessFileTime;
         if (i >= Count) Count = i + 1;
     }
 
-    /// <summary>Adds an extension record's $DATA size (and name, if the base has none) to its base record.</summary>
+    /// <summary>
+    /// Adds an extension record's $DATA size (and name, if the base has none) to its base record.
+    /// Times always stay those of the base record's $STANDARD_INFORMATION.
+    /// </summary>
     public void Merge(MftRecord extension)
     {
         if (extension.BaseRecordNumber >= int.MaxValue) return;
@@ -67,5 +76,7 @@ internal sealed class RecordTable
         Array.Resize(ref Parents, size);
         Array.Resize(ref Sizes, size);
         Array.Resize(ref Attributes, size);
+        Array.Resize(ref WriteTimes, size);
+        Array.Resize(ref AccessTimes, size);
     }
 }

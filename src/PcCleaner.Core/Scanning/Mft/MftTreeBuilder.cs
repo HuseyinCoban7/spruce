@@ -8,8 +8,13 @@ namespace PcCleaner.Core.Scanning.Mft;
 /// - root is record 5; NTFS metafiles (records 0–15 except the root, incl. $Extend and its subtree) are excluded;
 /// - reparse-point directories are neither listed nor entered;
 /// - Offline / RecallOnDataAccess files count 0 bytes but still count as files;
-/// - a hard-linked file is counted once, under the parent of the name the parser chose (differs from the folder walk);
-/// - extension records add their $DATA size (and, if the base has none, their name) to the base record;
+/// - a hard-linked file is counted once (size and stats), under the parent of the name the parser chose (differs from the folder walk);
+/// - extension records add their $DATA size (and, if the base has none, their name) to the base record; times come only
+///   from the base record's $STANDARD_INFORMATION;
+/// - every counted, non-cloud file feeds <see cref="NodeStats.AddFile"/>; directories merge children with
+///   <see cref="NodeStats.MergeChild"/>, so CategoryBytes and AgeBytes each sum to SizeBytes on every node;
+/// - <see cref="DirNode.HasProjectMarker"/> looks at the preferred name of every direct child (files of any size,
+///   cloud files and included directories; reparse-point directories are not children);
 /// - records whose parent chain does not reach the root (orphans, cycles) are ignored.
 /// </summary>
 internal static class MftTreeBuilder
@@ -21,7 +26,10 @@ internal static class MftTreeBuilder
 
     private const byte Unknown = 0, Included = 1, Excluded = 2, Visiting = 3;
 
-    public static DirNode Build(IEnumerable<MftRecord> records, string volumeRoot, string rootPath, int capacityHint = 0)
+    /// <summary>Largest FILETIME that still fits in <see cref="DateTime"/>.</summary>
+    private static readonly long MaxFileTime = DateTime.MaxValue.ToFileTimeUtc();
+
+    public static DirNode Build(IEnumerable<MftRecord> records, string volumeRoot, string rootPath, int capacityHint, DateTime nowUtc)
     {
         var table = new RecordTable(Math.Max(capacityHint, RootRecord + 1));
         var extensions = new List<MftRecord>();
@@ -38,8 +46,12 @@ internal static class MftTreeBuilder
         var state = ResolveDirectories(table);
         var (head, next) = LinkDirectories(table, state);
         int subtree = FindSubtree(table, head, next, volumeRoot, rootPath, out var subtreePath);
-        return Materialise(table, head, next, subtree, subtreePath, volumeRoot);
+        return Materialise(table, head, next, subtree, subtreePath, volumeRoot, nowUtc);
     }
+
+    /// <summary>Raw FILETIME to UTC; 0, negative or out-of-range values (garbage) become <see cref="DateTime.MinValue"/>.</summary>
+    internal static DateTime FromFileTime(long fileTime)
+        => fileTime <= 0 || fileTime > MaxFileTime ? DateTime.MinValue : DateTime.FromFileTimeUtc(fileTime);
 
     /// <summary>Marks every directory Included (reachable from the root through normal directories) or Excluded.</summary>
     private static byte[] ResolveDirectories(RecordTable t)
@@ -110,7 +122,8 @@ internal static class MftTreeBuilder
         return cur;
     }
 
-    private static DirNode Materialise(RecordTable t, int[] head, int[] next, int subtree, string subtreePath, string volumeRoot)
+    private static DirNode Materialise(RecordTable t, int[] head, int[] next, int subtree, string subtreePath, string volumeRoot,
+                                       DateTime nowUtc)
     {
         var nodes = new DirNode?[t.Count];
         var root = new DirNode { Name = subtree == RootRecord ? volumeRoot : t.Names[subtree]!, FullPath = subtreePath };
@@ -125,6 +138,7 @@ internal static class MftTreeBuilder
             for (int c = head[d]; c != -1; c = next[c])
             {
                 var name = t.Names[c]!;
+                if (ProjectMarkers.IsMarker(name, isDirectory: true)) parent.HasProjectMarker = true;
                 var node = new DirNode { Name = name, FullPath = Path.Join(parent.FullPath, name), Parent = parent };
                 parent.Children.Add(node);
                 nodes[c] = node;
@@ -135,12 +149,22 @@ internal static class MftTreeBuilder
 
         for (int i = FirstUserRecord; i < t.Count; i++)
         {
-            if (!t.IsFile(i) || string.IsNullOrEmpty(t.Names[i])) continue;
+            if (!t.IsFile(i) || t.Names[i] is not { Length: > 0 } name) continue;
             int p = t.Parents[i];
             if (p < 0 || p >= t.Count || nodes[p] is not { } dir) continue;
-            long size = (t.Attributes[i] & ZeroSizeAttributes) != 0 ? 0 : t.Sizes[i];
+            if (ProjectMarkers.IsMarker(name, isDirectory: false)) dir.HasProjectMarker = true;
+
+            bool isCloud = (t.Attributes[i] & ZeroSizeAttributes) != 0;
+            long size = isCloud ? 0 : t.Sizes[i];
+            var lastWrite = FromFileTime(t.WriteTimes[i]);
+            var lastAccess = FromFileTime(t.AccessTimes[i]);
+            if (!isCloud) NodeStats.AddFile(dir, name, size, lastWrite, lastAccess, nowUtc);
+
             if (size >= DirNode.LargeFileThresholdBytes)
-                dir.LargeFiles.Add(new FileEntry(t.Names[i]!, Path.Join(dir.FullPath, t.Names[i]), size));
+                dir.LargeFiles.Add(new FileEntry(name, Path.Join(dir.FullPath, name), size)
+                {
+                    LastUsedUtc = AgeBuckets.LastUsed(lastWrite, lastAccess),
+                });
             else
             {
                 dir.SmallFilesBytes += size;
@@ -156,6 +180,7 @@ internal static class MftTreeBuilder
             var node = nodes[order[k]]!;
             node.Parent!.SizeBytes += node.SizeBytes;
             node.Parent.FileCount += node.FileCount;
+            NodeStats.MergeChild(node.Parent, node);
         }
         return root;
     }

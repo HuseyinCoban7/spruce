@@ -9,16 +9,35 @@ public class MftTreeBuilderTests
     private const FileAttributes RecallOnDataAccess = (FileAttributes)0x400000;
     private const long MB = 1_048_576;
 
-    private static MftRecord File(ulong n, ulong parent, string name, long size, FileAttributes a = 0, bool inUse = true, ulong baseRec = 0)
-        => new(n, parent, name, false, size, inUse, baseRec, a);
+    private static readonly DateTime Now = new(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);
+
+    private static MftRecord File(ulong n, ulong parent, string name, long size, FileAttributes a = 0, bool inUse = true, ulong baseRec = 0,
+                                  long write = 0, long access = 0)
+        => new(n, parent, name, false, size, inUse, baseRec, a, write, access);
 
     private static MftRecord Dir(ulong n, ulong parent, string name, FileAttributes a = 0, bool inUse = true)
-        => new(n, parent, name, true, 0, inUse, 0, a);
+        => new(n, parent, name, true, 0, inUse, 0, a, 0, 0);
+
+    private static DateTime DaysAgo(double days) => Now.AddDays(-days);
+    private static long Ft(DateTime utc) => utc.ToFileTimeUtc();
 
     private static readonly MftRecord RootRec = Dir(5, 5, ".");
 
     private static DirNode Build(string rootPath, params MftRecord[] records)
-        => MftTreeBuilder.Build(records, @"C:\", rootPath);
+        => MftTreeBuilder.Build(records, @"C:\", rootPath, 0, Now);
+
+    private static IEnumerable<DirNode> All(DirNode n) => n.Children.SelectMany(All).Prepend(n);
+
+    private static void AssertInvariants(DirNode root)
+    {
+        foreach (var n in All(root))
+        {
+            Assert.True(n.CategoryBytes.Sum() == n.SizeBytes, $"CategoryBytes sum != SizeBytes at {n.FullPath}");
+            Assert.True(n.AgeBytes.Sum() == n.SizeBytes, $"AgeBytes sum != SizeBytes at {n.FullPath}");
+        }
+    }
+
+    private static long Cat(DirNode n, FileCategory c) => n.CategoryBytes[(int)c];
 
     [Fact] public void Build_LinksChildrenFromRoot_AndAggregatesSizesBottomUp()
     {
@@ -143,4 +162,162 @@ public class MftTreeBuilderTests
 
     [Fact] public void Build_Throws_WhenRootRecordMissing()
         => Assert.Throws<InvalidDataException>(() => Build(@"C:\", Dir(20, 5, "Users")));
+
+    [Fact] public void Build_FillsCategoryAgeNewestWriteAndMarkers()
+    {
+        var mp4Write = DaysAgo(400);
+        var pdfWrite = DaysAgo(2);
+        var root = Build(@"C:\", RootRec,
+            Dir(20, 5, "proj"),
+            File(30, 20, "package.json", 200, write: Ft(DaysAgo(10)), access: Ft(DaysAgo(10))),
+            File(31, 20, "a.mp4", 2 * MB, write: Ft(mp4Write), access: Ft(DaysAgo(500))),
+            File(32, 20, "b.pdf", 500, write: Ft(pdfWrite), access: Ft(DaysAgo(3))));
+
+        var proj = Assert.Single(root.Children);
+        Assert.True(proj.HasProjectMarker);
+        Assert.False(root.HasProjectMarker);
+
+        foreach (var n in new[] { proj, root })
+        {
+            Assert.Equal(2 * MB, Cat(n, FileCategory.Video));
+            Assert.Equal(500, Cat(n, FileCategory.Document));
+            Assert.Equal(200, Cat(n, FileCategory.Developer));
+            Assert.Equal(700, n.AgeBytes[0]);
+            Assert.Equal(2 * MB, n.AgeBytes[AgeBuckets.Count - 1]);
+            Assert.Equal(pdfWrite, n.NewestWriteUtc);
+            Assert.Equal(n.SizeBytes, n.CategoryBytes.Sum());
+            Assert.Equal(n.SizeBytes, n.AgeBytes.Sum());
+        }
+        Assert.Equal(mp4Write, Assert.Single(proj.LargeFiles).LastUsedUtc); // write is newer than access
+    }
+
+    [Fact] public void Build_InvalidTimes_AreBucketZero_AndIgnoredForNewest()
+    {
+        var root = Build(@"C:\", RootRec,
+            File(30, 5, "zero.bin", 100, write: 0, access: 0),
+            File(31, 5, "y1601.bin", 200, write: 1, access: 1),
+            File(32, 5, "negative.bin", 300, write: -5, access: long.MinValue),
+            File(33, 5, "beyond-max.bin", 2 * MB, write: long.MaxValue, access: DateTime.MaxValue.ToFileTimeUtc() + 1));
+
+        Assert.Equal(2 * MB + 600, root.AgeBytes[0]);
+        Assert.Equal(2 * MB + 600, root.SizeBytes);
+        Assert.Equal(DateTime.MinValue, root.NewestWriteUtc);
+        Assert.Equal(DateTime.MinValue, Assert.Single(root.LargeFiles).LastUsedUtc);
+        AssertInvariants(root);
+    }
+
+    [Fact] public void Build_CloudFile_ContributesNothing()
+    {
+        var t = Ft(DaysAgo(1));
+        var root = Build(@"C:\", RootRec,
+            Dir(20, 5, "od"),
+            File(30, 20, "offline.mp4", 5000, FileAttributes.Offline, write: t, access: t),
+            File(31, 20, "cloud.pdf", 7 * MB, RecallOnDataAccess, write: t, access: t),
+            File(32, 20, "package.json", 10, RecallOnDataAccess, write: t, access: t));
+
+        var od = Assert.Single(root.Children);
+        foreach (var n in new[] { od, root })
+        {
+            Assert.All(n.CategoryBytes, b => Assert.Equal(0, b));
+            Assert.All(n.AgeBytes, b => Assert.Equal(0, b));
+            Assert.Equal(DateTime.MinValue, n.NewestWriteUtc);
+            Assert.Equal(0, n.SizeBytes); Assert.Equal(3, n.FileCount);
+        }
+        Assert.Equal(3, od.SmallFilesCount); Assert.Empty(od.LargeFiles);
+        Assert.True(od.HasProjectMarker); // the name still counts, as in the folder walk
+    }
+
+    [Fact] public void Build_HardLinkedFile_CountedOnceInStats()
+    {
+        var w = DaysAgo(5);
+        var raw = new MftRecordBuilder().InUse().Number(50).StandardInfo(0, w, DaysAgo(6))
+            .FileName(20, "a.dll").FileName(21, "b.dll").Data(false, 2 * MB).Build();
+        var rec = MftRecordParser.Parse(raw, 512)!;
+        var root = Build(@"C:\", RootRec, Dir(20, 5, "WinSxS"), Dir(21, 5, "System32"), rec);
+
+        var sxs = root.Children.Single(c => c.Name == "WinSxS");
+        var sys32 = root.Children.Single(c => c.Name == "System32");
+        Assert.Equal(2 * MB, Cat(root, FileCategory.Application)); Assert.Equal(2 * MB, root.CategoryBytes.Sum());
+        Assert.Equal(2 * MB, root.AgeBytes[0]); Assert.Equal(w, root.NewestWriteUtc);
+        Assert.Equal(2 * MB, Cat(sxs, FileCategory.Application)); Assert.Equal(w, sxs.NewestWriteUtc);
+        Assert.Equal(w, Assert.Single(sxs.LargeFiles).LastUsedUtc);
+        Assert.Equal(0, sys32.CategoryBytes.Sum()); Assert.Equal(DateTime.MinValue, sys32.NewestWriteUtc);
+        AssertInvariants(root);
+    }
+
+    [Fact] public void Build_ExtensionRecord_AddsSizeToBaseStats_ButNotItsTimes()
+    {
+        var baseWrite = DaysAgo(200);
+        var root = Build(@"C:\",
+            File(61, 0, "", 5000 * MB, baseRec: 60, write: Ft(DaysAgo(1)), access: Ft(DaysAgo(1))), // extension seen first
+            RootRec, File(60, 5, "huge.vhdx", 0, write: Ft(baseWrite), access: Ft(baseWrite)));
+
+        Assert.Equal(5000 * MB, Cat(root, FileCategory.Archive));
+        Assert.Equal(5000 * MB, root.AgeBytes[3]); // 180..364 days
+        Assert.Equal(baseWrite, root.NewestWriteUtc);
+        Assert.Equal(baseWrite, Assert.Single(root.LargeFiles).LastUsedUtc);
+        AssertInvariants(root);
+    }
+
+    [Fact] public void Build_ProjectMarkers_ComeFromDirectChildrenOnly_AndSkipReparseDirectories()
+    {
+        var root = Build(@"C:\", RootRec,
+            Dir(20, 5, "gitdir"), Dir(21, 20, ".git"),
+            Dir(22, 5, "submodule"), File(40, 22, ".git", 30),
+            Dir(23, 5, "junctioned"), Dir(24, 23, ".idea", FileAttributes.ReparsePoint),
+            Dir(25, 5, "outer"), Dir(26, 25, "inner"), File(41, 26, "Cargo.toml", 5),
+            Dir(27, 5, "ideafile"), File(42, 27, ".idea", 5),
+            Dir(28, 5, "sln"), File(43, 28, "App.SLN", 5),
+            Dir(29, 5, "dosonly"), File(44, 29, "", 5));
+
+        bool Marked(string name) => root.Children.Single(c => c.Name == name).HasProjectMarker;
+        Assert.True(Marked("gitdir"));
+        Assert.True(Marked("submodule"));
+        Assert.False(Marked("junctioned"));
+        Assert.False(Marked("outer"));
+        Assert.True(root.Children.Single(c => c.Name == "outer").Children.Single().HasProjectMarker);
+        Assert.False(Marked("ideafile"));
+        Assert.True(Marked("sln"));
+        Assert.False(Marked("dosonly"));
+        Assert.False(root.HasProjectMarker);
+    }
+
+    [Fact] public void Build_Subtree_StatsAndMarkersIgnoreFilesOutsideIt()
+    {
+        var root = Build(@"C:\Users\u", RootRec,
+            Dir(20, 5, "Users"), Dir(21, 20, "u"),
+            File(40, 21, "notes.txt", 50, write: Ft(DaysAgo(40)), access: Ft(DaysAgo(40))),
+            File(41, 20, "package.json", 999, write: Ft(DaysAgo(1)), access: Ft(DaysAgo(1))));
+
+        Assert.False(root.HasProjectMarker);
+        Assert.Equal(50, Cat(root, FileCategory.Document)); Assert.Equal(50, root.AgeBytes[1]);
+        Assert.Equal(DaysAgo(40), root.NewestWriteUtc);
+        AssertInvariants(root);
+    }
+
+    [Fact] public void Build_EveryNode_CategoryAndAgeSumsEqualSize_InMixedTree()
+    {
+        var link = MftRecordParser.Parse(new MftRecordBuilder().InUse().Number(90).StandardInfo(0, DaysAgo(100), DaysAgo(20))
+            .FileName(21, "shared.dll").FileName(22, "shared-copy.dll").Data(false, 3 * MB).Build(), 512)!;
+        var root = Build(@"C:\", RootRec,
+            Dir(20, 5, "Users"), Dir(21, 20, "u"), Dir(22, 21, "Docs"), Dir(23, 22, "deep"),
+            File(40, 21, "movie.mkv", 700 * MB, write: Ft(DaysAgo(800)), access: Ft(DaysAgo(800))),
+            File(41, 22, "cv.docx", 40_000, write: Ft(DaysAgo(60)), access: Ft(DaysAgo(45))),
+            File(42, 23, "noext", 7, write: Ft(DaysAgo(150))),
+            File(43, 23, "photo.jpg", 4 * MB, write: Ft(DaysAgo(300)), access: Ft(DaysAgo(1))),
+            File(44, 5, "pagefile.sys", 8 * MB, FileAttributes.System, write: Ft(Now.AddDays(3))), // future time
+            File(45, 22, "cloud.mp4", 900 * MB, RecallOnDataAccess, write: Ft(DaysAgo(2))),
+            Dir(46, 21, "link", FileAttributes.ReparsePoint), File(47, 46, "hidden.iso", 50 * MB, write: Ft(DaysAgo(1))),
+            File(48, 23, "big.vhdx", 0, write: Ft(DaysAgo(10)), access: Ft(DaysAgo(10))),
+            File(49, 0, "", 123 * MB, baseRec: 48, write: Ft(DaysAgo(0.5))),
+            File(50, 21, "zero-time.txt", 9),
+            link);
+
+        AssertInvariants(root);
+        Assert.Equal(700 * MB + 40_000 + 7 + 4 * MB + 8 * MB + 123 * MB + 3 * MB + 9, root.SizeBytes);
+        Assert.Equal(Now.AddDays(3), root.NewestWriteUtc);
+        var u = root.Children.Single().Children.Single();
+        Assert.Equal(DaysAgo(10), u.NewestWriteUtc);
+        Assert.DoesNotContain(u.Children, c => c.Name == "link");
+    }
 }

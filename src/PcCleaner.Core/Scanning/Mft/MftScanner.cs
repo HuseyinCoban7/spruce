@@ -22,6 +22,7 @@ public sealed class MftScanner : IDiskScanner
     private ScanResult Scan(string rootPath, IProgress<ScanProgress>? progress, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
+        var nowUtc = DateTime.UtcNow; // one reference time for every age bucket of this scan
         var full = Path.GetFullPath(rootPath);
         var volumeRoot = Path.GetPathRoot(full);
         if (string.IsNullOrEmpty(volumeRoot)) throw new ArgumentException($"Not a local volume path: {rootPath}", nameof(rootPath));
@@ -31,7 +32,7 @@ public sealed class MftScanner : IDiskScanner
         int capacity = (int)Math.Min(int.MaxValue - 1, geo.MftValidDataLength / Math.Max(1, geo.BytesPerRecord));
         var counter = new ProgressCounter(progress, full);
         var records = counter.Observe(MftRecordStream.Enumerate(volume, geo, ChunkBytes, ct));
-        var root = MftTreeBuilder.Build(records, volumeRoot, full, capacity);
+        var root = MftTreeBuilder.Build(records, volumeRoot, full, capacity, nowUtc);
 
         progress?.Report(new ScanProgress(root.FileCount, root.SizeBytes, full));
         sw.Stop();

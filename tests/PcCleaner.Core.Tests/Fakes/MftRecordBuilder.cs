@@ -40,12 +40,23 @@ public sealed class MftRecordBuilder
     }
 
     public MftRecordBuilder StandardInfo(FileAttributes attributes)
+        => StandardInfo(attributes, DateTime.MinValue, DateTime.MinValue);
+
+    /// <summary>$STANDARD_INFORMATION with modified (0x08) and accessed (0x18) times; MinValue writes FILETIME 0.</summary>
+    public MftRecordBuilder StandardInfo(FileAttributes attributes, DateTime modifiedUtc, DateTime accessedUtc)
     {
         var v = new byte[0x48];
-        BinaryPrimitives.WriteUInt32LittleEndian(v.AsSpan(0x20), (uint)attributes);
+        var s = v.AsSpan();
+        BinaryPrimitives.WriteInt64LittleEndian(s[0x00..], 0x01D0_0000_0000_0000);  // creation: must not be read
+        BinaryPrimitives.WriteInt64LittleEndian(s[0x08..], ToFileTime(modifiedUtc));
+        BinaryPrimitives.WriteInt64LittleEndian(s[0x10..], 0x01D1_0000_0000_0000);  // MFT change: must not be read
+        BinaryPrimitives.WriteInt64LittleEndian(s[0x18..], ToFileTime(accessedUtc));
+        BinaryPrimitives.WriteUInt32LittleEndian(s[0x20..], (uint)attributes);
         _attrs.Add(Resident(0x10, null, v));
         return this;
     }
+
+    private static long ToFileTime(DateTime utc) => utc == DateTime.MinValue ? 0 : utc.ToFileTimeUtc();
 
     /// <param name="ns">0 POSIX, 1 Win32, 2 DOS, 3 Win32&amp;DOS.</param>
     public MftRecordBuilder FileName(ulong parent, string name, byte ns = 1)

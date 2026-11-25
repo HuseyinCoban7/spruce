@@ -14,6 +14,8 @@ public static class MftRecordParser
     private const ushort FlagDirectory = 0x02;
     private const ulong ReferenceMask = 0x0000_FFFF_FFFF_FFFF; // low 48 bits = record number, high 16 = sequence
     private const int FileNameMinValue = 0x42;
+    private const int StandardInfoLastWrite = 0x08;   // FILETIME, "modified"
+    private const int StandardInfoLastAccess = 0x18;  // FILETIME
     private const int StandardInfoAttributesEnd = 0x24;
 
     private const byte NsPosix = 0, NsWin32 = 1, NsWin32AndDos = 3;
@@ -31,11 +33,12 @@ public static class MftRecordParser
         ulong number = recordNumber ?? BinaryPrimitives.ReadUInt32LittleEndian(r[0x2C..]);
         bool isDirectory = (flags & FlagDirectory) != 0;
         if ((flags & FlagInUse) == 0)
-            return new MftRecord(number, 0, "", isDirectory, 0, false, baseRecord, 0);
+            return new MftRecord(number, 0, "", isDirectory, 0, false, baseRecord, 0, 0, 0);
 
         if (!TryCreateReader(r, out var attrs)) return null;
 
         uint attributes = 0;
+        long lastWrite = 0, lastAccess = 0;
         long size = 0;
         bool haveSize = false;
         int bestRank = 0;
@@ -48,7 +51,11 @@ public static class MftRecordParser
             {
                 case MftAttributeReader.StandardInformation:
                     if (attrs.TryGetResidentValue(out var si) && si.Length >= StandardInfoAttributesEnd)
+                    {
+                        lastWrite = BinaryPrimitives.ReadInt64LittleEndian(si[StandardInfoLastWrite..]);
+                        lastAccess = BinaryPrimitives.ReadInt64LittleEndian(si[StandardInfoLastAccess..]);
                         attributes = BinaryPrimitives.ReadUInt32LittleEndian(si[0x20..]);
+                    }
                     break;
 
                 case MftAttributeReader.FileName:
@@ -83,7 +90,7 @@ public static class MftRecordParser
         if (attrs.Corrupt) return null;
 
         string name = bestRank == 0 ? "" : Encoding.Unicode.GetString(bestName);
-        return new MftRecord(number, parent, name, isDirectory, size, true, baseRecord, (FileAttributes)attributes);
+        return new MftRecord(number, parent, name, isDirectory, size, true, baseRecord, (FileAttributes)attributes, lastWrite, lastAccess);
     }
 
     /// <summary>Extracts the mapping pairs of the unnamed, non-resident $DATA extent starting at VCN 0 (used for $MFT itself).</summary>

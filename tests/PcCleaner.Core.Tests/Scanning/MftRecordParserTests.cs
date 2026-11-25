@@ -137,6 +137,31 @@ public class MftRecordParserTests
         Assert.Equal(attrs, MftRecordParser.Parse(rec, 512)!.Attributes);
     }
 
+    [Fact] public void Parse_ReadsStandardInformationTimes() { var w = new DateTime(2024,5,1,0,0,0,DateTimeKind.Utc); var a = new DateTime(2025,6,1,0,0,0,DateTimeKind.Utc);
+        var rec = new MftRecordBuilder(1024, 512).InUse().StandardInfo(0, w, a).FileName(parent: 5, "x.pdf", ns: 1).Data(resident: false, realSize: 100).Build();
+        var r = MftRecordParser.Parse(rec, 512)!; Assert.Equal(w.ToFileTimeUtc(), r.LastWriteFileTime); Assert.Equal(a.ToFileTimeUtc(), r.LastAccessFileTime); }
+
+    [Fact] public void Parse_TimesAreZero_WithoutStandardInformation_OrForDeletedRecord()
+    {
+        var noSi = MftRecordParser.Parse(new MftRecordBuilder().InUse().FileName(5, "a.txt").Data(true, 3).Build(), 512)!;
+        Assert.Equal(0, noSi.LastWriteFileTime); Assert.Equal(0, noSi.LastAccessFileTime);
+
+        var t = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var deleted = MftRecordParser.Parse(new MftRecordBuilder().StandardInfo(0, t, t).FileName(5, "d.txt").Build(), 512)!;
+        Assert.False(deleted.InUse); Assert.Equal(0, deleted.LastWriteFileTime); Assert.Equal(0, deleted.LastAccessFileTime);
+    }
+
+    [Fact] public void Parse_IgnoresTimes_WhenStandardInformationTooShort()
+    {
+        var t = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var b = new MftRecordBuilder().InUse().StandardInfo(FileAttributes.Hidden, t, t).FileName(5, "a.txt");
+        var rec = b.Build();
+        int header = b.FirstAttributeOffset;
+        BinaryPrimitives.WriteUInt32LittleEndian(rec.AsSpan(header + 0x10), 0x20); // value length 0x20 < 0x24
+        var r = MftRecordParser.Parse(rec, 512)!;
+        Assert.Equal(0, r.LastWriteFileTime); Assert.Equal(0, r.LastAccessFileTime); Assert.Equal((FileAttributes)0, r.Attributes);
+    }
+
     [Fact] public void Parse_ReadsBaseRecordReference_WithoutSequenceNumber()
     {
         var rec = new MftRecordBuilder().InUse().BaseRecord(1234, sequence: 7).Data(false, 50).Build();
