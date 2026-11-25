@@ -67,13 +67,21 @@ public sealed class StartMenuPrograms : IInstalledPrograms
     }
 }
 
-/// <summary>Concatenates several inventories. A source that throws is ignored; never throws.</summary>
-public sealed class CompositeInstalledPrograms(params IInstalledPrograms[] sources) : IInstalledPrograms
+/// <summary>
+/// A required inventory (the registry) widened by extra ones (Start menu, Store packages). When the required source
+/// throws or is empty the result is empty, whatever the extras say: leftover detection then fails closed (R17). An
+/// extra source that throws is ignored. Never throws.
+/// </summary>
+public sealed class CompositeInstalledPrograms(IInstalledPrograms required, params IInstalledPrograms[] extras) : IInstalledPrograms
 {
     public IReadOnlyList<InstalledProgram> List()
     {
         var all = new List<InstalledProgram>();
-        foreach (var s in sources)
+        try { all.AddRange(required.List()); }
+        catch (Exception) { return []; }
+        if (all.Count == 0) return [];
+
+        foreach (var s in extras)
         {
             try { all.AddRange(s.List()); }
             catch (Exception) { /* other sources still count */ }

@@ -9,10 +9,28 @@ public interface IInstalledPrograms
     IReadOnlyList<InstalledProgram> List();
 }
 
-/// <summary>Reads HKLM, HKLM\WOW6432Node and HKCU Uninstall keys (SystemComponent entries included). Never throws.</summary>
+/// <summary>The inventory could not be read completely, so nothing can be proven uninstalled (R17).</summary>
+public sealed class InstalledProgramsUnavailableException(string message) : Exception(message);
+
+/// <summary>
+/// Reads HKLM, HKLM\WOW6432Node and HKCU Uninstall keys (SystemComponent entries included). A missing key is simply
+/// empty; a key or entry that throws while being read makes <see cref="List"/> throw
+/// <see cref="InstalledProgramsUnavailableException"/>: a partial list could make an installed program look gone.
+/// </summary>
 public sealed class RegistryInstalledPrograms : IInstalledPrograms
 {
-    public IReadOnlyList<InstalledProgram> List() => UninstallRegistry.ReadAll();
+    private readonly IReadOnlyList<Func<RegistryKey?>> _hives;
+
+    public RegistryInstalledPrograms() : this(UninstallRegistry.DefaultHives) { }
+
+    /// <param name="hives">Openers of the Uninstall keys to read; null = missing key. Test seam.</param>
+    internal RegistryInstalledPrograms(IReadOnlyList<Func<RegistryKey?>> hives) => _hives = hives;
+
+    public IReadOnlyList<InstalledProgram> List()
+    {
+        var list = UninstallRegistry.ReadAll(_hives, out var complete);
+        return complete ? list : throw new InstalledProgramsUnavailableException("An Uninstall registry key could not be read");
+    }
 }
 
 internal static class UninstallRegistry
@@ -20,28 +38,40 @@ internal static class UninstallRegistry
     private const string Native = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
     private const string Wow64 = @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 
-    public static List<InstalledProgram> ReadAll()
+    internal static readonly IReadOnlyList<Func<RegistryKey?>> DefaultHives =
+    [
+        () => Registry.LocalMachine.OpenSubKey(Native),
+        () => Registry.LocalMachine.OpenSubKey(Wow64),
+        () => Registry.CurrentUser.OpenSubKey(Native),
+    ];
+
+    /// <summary>Best effort: whatever could be read (dev-tool install folders only widen protection).</summary>
+    public static List<InstalledProgram> ReadAll() => ReadAll(DefaultHives, out _);
+
+    /// <param name="complete">False when any key or entry threw while being read (a missing key is not a failure).</param>
+    public static List<InstalledProgram> ReadAll(IReadOnlyList<Func<RegistryKey?>> hives, out bool complete)
     {
         var result = new List<InstalledProgram>();
-        Scan(Registry.LocalMachine, Native, result);
-        Scan(Registry.LocalMachine, Wow64, result);
-        Scan(Registry.CurrentUser, Native, result);
+        complete = true;
+        foreach (var open in hives)
+            if (!Scan(open, result)) complete = false;
         return result;
     }
 
-    private static void Scan(RegistryKey root, string subPath, List<InstalledProgram> into)
+    private static bool Scan(Func<RegistryKey?> open, List<InstalledProgram> into)
     {
+        var ok = true;
         try
         {
-            using var key = root.OpenSubKey(subPath);
-            if (key is null) return;
+            using var key = open();
+            if (key is null) return true;
             foreach (var name in key.GetSubKeyNames())
             {
                 try
                 {
                     using var sub = key.OpenSubKey(name);
-                    if (sub is null) continue;
-                    // Per-value GetValue + as-string: some subkeys hold odd value kinds; one bad entry must not break the list.
+                    if (sub is null) continue; // deleted meanwhile: uninstalled
+                    // Per-value GetValue + as-string: odd value kinds yield null, not an exception.
                     var display = (sub.GetValue("DisplayName") as string)?.Trim();
                     if (string.IsNullOrEmpty(display)) continue;
                     var publisher = (sub.GetValue("Publisher") as string)?.Trim();
@@ -51,9 +81,10 @@ internal static class UninstallRegistry
                         string.IsNullOrEmpty(publisher) ? null : publisher,
                         string.IsNullOrEmpty(location) ? null : location));
                 }
-                catch (Exception) { /* skip bad subkey */ }
+                catch (Exception) { ok = false; /* unreadable entry: its program is unknown, keep reading the rest */ }
             }
         }
-        catch (Exception) { /* skip unreadable root */ }
+        catch (Exception) { ok = false; /* unreadable key */ }
+        return ok;
     }
 }

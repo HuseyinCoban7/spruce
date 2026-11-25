@@ -48,7 +48,9 @@ public sealed class LeftoverDetector
 
     public IReadOnlyList<Candidate> Find(ScanResult scan, DateTime nowUtc)
     {
-        var installed = _programs.List();
+        IReadOnlyList<InstalledProgram> installed;
+        try { installed = _programs.List(); }
+        catch (Exception) { return []; } // inventory unreadable (R17): nothing can be proven uninstalled
         // An empty inventory means the registry read failed: nothing can be proven uninstalled.
         if (installed.Count == 0) return [];
         var recentSince = nowUtc - UnusedFor;

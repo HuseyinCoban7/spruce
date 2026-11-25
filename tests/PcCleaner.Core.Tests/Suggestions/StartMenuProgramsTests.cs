@@ -60,13 +60,87 @@ public class StartMenuProgramsTests
     }
 
     [Fact]
-    public void Composite_OneSourceThrows_OthersStillCount()
+    public void Composite_ExtraSourceThrows_OthersStillCount()
+    {
+        var composite = new CompositeInstalledPrograms(
+            new FakeInstalledPrograms(new InstalledProgram("Foo", null, null)),
+            new ThrowingPrograms(),
+            new FakeInstalledPrograms(new InstalledProgram("Bar", null, null)));
+
+        Assert.Equal(["Foo", "Bar"], composite.List().Select(p => p.DisplayName).ToArray());
+    }
+
+    [Fact]
+    public void Composite_RequiredSourceThrows_IsEmpty_WhateverTheExtrasSay()
     {
         var composite = new CompositeInstalledPrograms(
             new ThrowingPrograms(),
             new FakeInstalledPrograms(new InstalledProgram("Foo", null, null)));
 
-        var p = Assert.Single(composite.List());
-        Assert.Equal("Foo", p.DisplayName);
+        Assert.Empty(composite.List());
+    }
+
+    [Fact]
+    public void Composite_RequiredSourceEmpty_IsEmpty_WhateverTheExtrasSay()
+    {
+        var composite = new CompositeInstalledPrograms(
+            new FakeInstalledPrograms(),
+            new FakeInstalledPrograms(new InstalledProgram("Foo", null, null)));
+
+        Assert.Empty(composite.List());
+    }
+
+    [Fact]
+    public void Leftover_EmptyRegistry_WithStartMenuShortcuts_SuggestsNothing()
+    {
+        // R17: the Start menu only widens the registry inventory; it never stands in for a failed / empty one.
+        using var t = new TempTree();
+        t.File(@"Programs\Some Tool\Some Tool.lnk", 0);
+        var inv = new CompositeInstalledPrograms(
+            new FakeInstalledPrograms(),
+            new StartMenuPrograms(Path.Combine(t.Root, "Programs")));
+        Assert.NotEmpty(new StartMenuPrograms(Path.Combine(t.Root, "Programs")).List());
+
+        Assert.Empty(Detector(inv).Find(PostmanTree(), Now));
+    }
+
+    [Fact]
+    public void Leftover_RegistryHiveThrows_SuggestsNothing()
+    {
+        using var t = new TempTree();
+        t.File(@"Programs\Some Tool\Some Tool.lnk", 0);
+        var inv = new CompositeInstalledPrograms(
+            new RegistryInstalledPrograms([() => null, () => throw new UnauthorizedAccessException("hive")]),
+            new StartMenuPrograms(Path.Combine(t.Root, "Programs")));
+
+        Assert.Empty(Detector(inv).Find(PostmanTree(), Now));
+    }
+
+    [Fact]
+    public void Leftover_InventoryThrowsDirectly_SuggestsNothing()
+    {
+        Assert.Empty(Detector(new ThrowingPrograms()).Find(PostmanTree(), Now));
+    }
+
+    [Fact]
+    public void Leftover_RequiredInventoryOk_StillSuggests()
+    {
+        var inv = new CompositeInstalledPrograms(new FakeInstalledPrograms(new InstalledProgram("Qwxyz", null, null)));
+
+        Assert.Equal("Postman", Assert.Single(Detector(inv).Find(PostmanTree(), Now)).Name);
+    }
+
+    private static LeftoverDetector Detector(IInstalledPrograms inv)
+    {
+        var env = new FakeEnvironmentInfo();
+        var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "pcc-test-" + Guid.NewGuid().ToString("N") + ".json"));
+        return new LeftoverDetector(env, new ProtectionService(env, store), inv);
+    }
+
+    private static PcCleaner.Core.Scanning.ScanResult PostmanTree()
+    {
+        var b = new TreeBuilder();
+        b.Dir(Roaming + @"\Postman", 50 * MB, Old);
+        return b.Scan();
     }
 }
