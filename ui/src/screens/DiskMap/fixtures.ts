@@ -24,9 +24,9 @@ export const ROOT_LISTING: Listing = {
   breakdown: { categories: [0, 0, 0, 100, 700, 0, 200, 500, 100], ages: [300, 0, 200, 100, 1000] },
   items: [
     item('big.iso', 'C:\\', 700, { isDirectory: false }),
-    item('Windows', 'C:\\', 400, { protection: { reason: 'System', contains: false } }),
+    item('Windows', 'C:\\', 400, { protection: { reason: 'System', contains: false, exact: false } }),
     item('Users', 'C:\\', 300, { isPersonal: true }),
-    item('Tools', 'C:\\', 200, { protection: { reason: 'DevTool', contains: true } }),
+    item('Tools', 'C:\\', 200, { protection: { reason: 'DevTool', contains: true, exact: false } }),
   ],
   rest: null,
 }

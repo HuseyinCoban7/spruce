@@ -2,7 +2,10 @@ export type ProtectionReason = 'System' | 'DevTool' | 'EnvironmentVariable' | 'D
 
 export interface Protection {
   reason: ProtectionReason
+  /** Not protected itself, but something protected lies inside. */
   contains: boolean
+  /** Only this folder entry is protected (e.g. Users, Documents), not its contents. */
+  exact: boolean
 }
 
 /** One child of the listed folder, as sent by `disk.children`. */

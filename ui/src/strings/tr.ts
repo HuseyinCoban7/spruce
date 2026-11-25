@@ -60,6 +60,7 @@ export const tr = {
     waitingHint: 'Tarama bitince disk haritası burada görünecek.',
     emptyFolder: 'Bu klasör boş',
     loading: 'Yükleniyor…',
+    retry: 'Tekrar dene',
     smallFiles: (count: number, bytes: number) =>
       `Küçük dosyalar: ${count.toLocaleString('tr-TR')} dosya, ${formatBytes(bytes)}`,
     typesHeading: 'Dosya türleri',
@@ -84,16 +85,13 @@ export const tr = {
   breadcrumb: { label: 'Konum' },
   item: {
     files: (n: number) => `${n.toLocaleString('tr-TR')} dosya`,
-    personalTag: 'Kişisel',
     lock: '🔒',
     protectedContains: (reason: string) => `Korunan öğeler içeriyor: ${reason}`,
   },
   actions: {
     explorer: "Explorer'da aç",
-    recycle: "Geri Dönüşüm Kutusu'na gönder",
     protect: 'Koruma listesine ekle',
     forItem: (action: string, name: string) => `${action}: ${name}`,
-    sending: 'Gönderiliyor…',
   },
   protection: {
     System: 'Windows sistem dosyası',
@@ -102,6 +100,7 @@ export const tr = {
     DevConfig: 'Geliştirici yapılandırması',
     Wsl: 'WSL / Docker diski',
     User: 'Koruma listende',
+    exactSystem: 'Windows klasörü — yalnızca klasörün kendisi korunur',
     unknown: 'Korumalı',
   } as Record<string, string>,
   confirm: {
@@ -111,20 +110,6 @@ export const tr = {
     ok: 'Gönder',
     cancel: 'Vazgeç',
   },
-  outcome: {
-    Recycled: "Geri Dönüşüm Kutusu'na gönderildi.",
-    RefusedProtected: 'Bu öğe korunuyor, silinemez.',
-    NeedsPersonalConfirmation: 'Kişisel veri konumu için ek onay gerekiyor.',
-    TooLargeForRecycleBin: 'Bu öğe Geri Dönüşüm Kutusu için çok büyük. Bu ekranda kalıcı silme yapılmaz.',
-    Failed: 'Silinemedi: öğe kullanımda olabilir.',
-    NotFound: 'Öğe artık yerinde değil.',
-  } as Record<string, string>,
-  // Keyed by DeleteResult.Detail; wins over the plain outcome message when present.
-  outcomeDetail: {
-    'capacity unknown': 'Geri Dönüşüm Kutusu kapasitesi okunamadı; güvenlik için silme yapılmadı.',
-    'access denied': 'Erişim reddedildi. Yönetici olarak yeniden başlatmayı deneyin.',
-    'recycling disabled': 'Geri Dönüşüm Kutusu bu sürücüde kapalı; güvenlik için silme yapılmadı.',
-  } as Record<string, string>,
   toast: {
     protectAdded: (name: string) => `${name} koruma listesine eklendi.`,
     explorerFailed: "Explorer'da açılamadı.",

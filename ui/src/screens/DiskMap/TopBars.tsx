@@ -1,7 +1,7 @@
 import { useId, type JSX } from 'react'
 import { formatBytes, formatPercent } from '../../format'
 import { tr } from '../../strings/tr'
-import { protectionText } from './protection'
+import { protectionView } from './protection'
 import type { ChildItem, Rest } from './types'
 
 const SHOWN = 10
@@ -21,7 +21,7 @@ const width = (bytes: number, max: number) => (max > 0 && bytes > 0 ? `${Math.ro
 
 /**
  * The ten largest children as horizontal bars plus one "Diğer" bar for everything else.
- * Read-only: folders drill down, every row can be shown in Explorer, unprotected folders can be protected.
+ * Read-only: folders drill down, every row can be shown in Explorer, folders that are not locked can be protected.
  */
 export function TopBars({ items, rest, parentBytes, onOpen, onExplorer, onProtect }: Props): JSX.Element {
   const id = useId()
@@ -35,8 +35,9 @@ export function TopBars({ items, rest, parentBytes, onOpen, onExplorer, onProtec
   return (
     <ul className="top-bars" aria-label={tr.diskMap.barsHeading}>
       {top.map((item, n) => {
-        const reason = protectionText(item)
-        const kind = reason ? 'locked' : item.isDirectory ? 'dir' : 'file'
+        const prot = protectionView(item)
+        const locked = prot?.locked ?? false
+        const kind = locked ? 'locked' : item.isDirectory ? 'dir' : 'file'
         const figId = `${id}-${n}`
         const body = (
           <>
@@ -79,7 +80,7 @@ export function TopBars({ items, rest, parentBytes, onOpen, onExplorer, onProtec
               >
                 {tr.actions.explorer}
               </button>
-              {item.isDirectory && !reason && (
+              {item.isDirectory && !locked && (
                 <button
                   type="button"
                   aria-label={tr.actions.forItem(tr.actions.protect, item.name)}
@@ -89,11 +90,14 @@ export function TopBars({ items, rest, parentBytes, onOpen, onExplorer, onProtec
                 </button>
               )}
             </span>
-            {reason && (
-              <span className="tb-lock">
-                <span aria-hidden="true">{tr.item.lock}</span> <span>{reason}</span>
-              </span>
-            )}
+            {prot &&
+              (locked ? (
+                <span className="tb-lock">
+                  <span aria-hidden="true">{tr.item.lock}</span> <span>{prot.text}</span>
+                </span>
+              ) : (
+                <span className="tb-lock muted">{prot.text}</span>
+              ))}
           </li>
         )
       })}

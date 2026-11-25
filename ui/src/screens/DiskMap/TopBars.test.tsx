@@ -82,6 +82,27 @@ test('protected item shows lock and reason, has no add-protection button', () =>
   expect(within(tools).queryByRole('button', { name: new RegExp(tr.actions.protect) })).toBeNull()
 })
 
+test('exact-only System folder shows the muted folder-only note and keeps the protect button', async () => {
+  const user = userEvent.setup()
+  const docs = item('Documents', 'C:\\Users\\u', 500, { protection: { reason: 'System', contains: false, exact: true } })
+  const win = item('Windows', 'C:\\', 400,{ protection: { reason: 'System', contains: false, exact: false } })
+  const h = renderBars([docs, win])
+  const [docsRow, winRow] = rows()
+
+  const note = within(docsRow).getByText(tr.protection.exactSystem)
+  expect(note).toHaveClass('muted')
+  expect(within(docsRow).queryByText(tr.protection.System)).toBeNull()
+  expect(within(docsRow).queryByText(tr.item.lock)).toBeNull()
+  expect(docsRow).not.toHaveClass('locked')
+  await user.click(within(docsRow).getByRole('button', { name: tr.actions.forItem(tr.actions.protect, 'Documents') }))
+  expect(h.onProtect).toHaveBeenCalledWith(docs)
+
+  expect(within(winRow).getByText(tr.protection.System)).toBeInTheDocument()
+  expect(within(winRow).getByText(tr.item.lock)).toBeInTheDocument()
+  expect(winRow).toHaveClass('locked')
+  expect(within(winRow).queryByRole('button', { name: new RegExp(tr.actions.protect) })).toBeNull()
+})
+
 test('long names are truncated with full name in title', () => {
   const long = 'Çok uzun bir klasör adı ' + 'x'.repeat(200)
   const file = 'çok-uzun-dosya-' + 'y'.repeat(200) + '.bin'

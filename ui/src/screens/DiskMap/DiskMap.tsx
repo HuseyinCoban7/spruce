@@ -34,6 +34,8 @@ export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bri
   // The host has no scan result yet (no_scan): a waiting state, not an error.
   const [waiting, setWaiting] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
+  // Load failed before anything was shown: the message plus the crumbs "Tekrar dene" asks for again.
+  const [loadError, setLoadError] = useState<{ text: string; crumbs: Crumb[] } | null>(null)
   // Load ticket: only the newest request may commit its result.
   const latest = useRef(0)
 
@@ -43,6 +45,7 @@ export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bri
     async (crumbs: Crumb[]) => {
       const ticket = ++latest.current
       setLoading(true)
+      setLoadError(null)
       try {
         const listing = await bridge.call<Listing>('disk.children', { path: crumbs[crumbs.length - 1].path })
         if (ticket !== latest.current) return
@@ -53,6 +56,8 @@ export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bri
       } catch (e) {
         if (ticket !== latest.current) return
         if (e instanceof BridgeError && e.code === 'no_scan') setWaiting(true)
+        // Nothing on screen yet: show the error in place of the dashboard, with a retry.
+        else if (!viewRef.current) setLoadError({ text: errorText(e), crumbs })
         else fail(e)
       } finally {
         if (ticket === latest.current) setLoading(false)
@@ -146,6 +151,15 @@ export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bri
         <section className="map-state">
           <p className="map-state-title">{tr.diskMap.waiting}</p>
           <p className="map-state-meta">{tr.diskMap.waitingHint}</p>
+        </section>
+      ) : loadError ? (
+        <section className="map-state">
+          <p className="map-state-title" role="alert">
+            {loadError.text}
+          </p>
+          <button type="button" onClick={() => void load(loadError.crumbs)}>
+            {tr.diskMap.retry}
+          </button>
         </section>
       ) : (
         <section className="map-state">

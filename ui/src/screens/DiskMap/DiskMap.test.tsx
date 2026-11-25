@@ -180,3 +180,60 @@ test('a slow earlier load cannot overwrite the folder the user moved to', async 
   expect(within(crumbs()).getByText('Windows')).toHaveAttribute('aria-current', 'page')
   expect(within(crumbs()).queryByText('Users')).toBeNull()
 })
+
+test('exact-only System folders show the folder-only note and can be protected; locked ones cannot', async () => {
+  const user = userEvent.setup()
+  const users: Listing = {
+    ...USERS_LISTING,
+    items: [
+      item('u', 'C:\\Users', 200, { protection: { reason: 'System', contains: false, exact: true } }),
+      item('Default', 'C:\\Users', 100, { protection: { reason: 'System', contains: false, exact: false } }),
+    ],
+  }
+  const { fake } = await loaded(DONE, { ...LISTINGS, 'C:\\Users': users })
+  await user.click(screen.getByRole('button', { name: 'Users' }))
+  await screen.findByRole('button', { name: 'u' })
+
+  const [uRow, defaultRow] = within(bars()).getAllByRole('listitem')
+  expect(within(uRow).getByText(tr.protection.exactSystem)).toBeInTheDocument()
+  expect(within(uRow).queryByText(tr.protection.System)).toBeNull()
+  await user.click(within(uRow).getByRole('button', { name: tr.actions.forItem(tr.actions.protect, 'u') }))
+  await waitFor(() => expect(fake.calls).toContainEqual(['protection.add', { path: 'C:\\Users\\u' }]))
+
+  expect(within(defaultRow).getByText(tr.protection.System)).toBeInTheDocument()
+  expect(within(defaultRow).queryByRole('button', { name: new RegExp(tr.actions.protect) })).toBeNull()
+})
+
+test('a failed first load shows the error and Tekrar dene retries the same path', async () => {
+  const user = userEvent.setup()
+  let fail = true
+  const fake = fakeBridge({
+    'disk.children': () => (fail ? new BridgeError('internal', 'boom') : ROOT_LISTING),
+  })
+  render(<DiskMap bridge={fake.bridge} scan={DONE} />)
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(tr.error.internal)
+  expect(screen.queryByText(tr.diskMap.loading)).toBeNull()
+
+  fail = false
+  await user.click(screen.getByRole('button', { name: tr.diskMap.retry }))
+  expect(await screen.findByRole('list', { name: tr.diskMap.barsHeading })).toBeInTheDocument()
+  expect(fake.calls).toEqual([
+    ['disk.children', { path: 'C:\\' }],
+    ['disk.children', { path: 'C:\\' }],
+  ])
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('button', { name: tr.diskMap.retry })).toBeNull()
+})
+
+test('retry after a failed first load of a custom scan root asks for that root again', async () => {
+  const user = userEvent.setup()
+  const scan: ScanState = { ...DONE, done: { ...DONE.done!, rootPath: 'D:\\' } }
+  const fake = fakeBridge({ 'disk.children': () => new BridgeError('not_found', 'x') })
+  render(<DiskMap bridge={fake.bridge} scan={scan} />)
+  expect(await screen.findByRole('alert')).toHaveTextContent(tr.error.not_found)
+  await user.click(screen.getByRole('button', { name: tr.diskMap.retry }))
+  await waitFor(() => expect(fake.callsTo('disk.children')).toBe(2))
+  expect(fake.calls[1]).toEqual(['disk.children', { path: 'D:\\' }])
+  expect(await screen.findByRole('alert')).toHaveTextContent(tr.error.not_found)
+})
