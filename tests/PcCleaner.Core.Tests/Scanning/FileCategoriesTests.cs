@@ -18,6 +18,16 @@ public class FileCategoriesTests
     [InlineData(".gitignore", FileCategory.Other)]
     [InlineData("trailing.", FileCategory.Other)]
     [InlineData("", FileCategory.Other)]
+    [InlineData("disk.vmdk", FileCategory.Archive)]
+    [InlineData("install.WIM", FileCategory.Archive)]
+    [InlineData("app-release.apk", FileCategory.Developer)]
+    [InlineData("classes.dex", FileCategory.Developer)]
+    [InlineData("mail.pst", FileCategory.Document)]
+    [InlineData("cache.ost", FileCategory.Document)]
+    [InlineData("level.uasset", FileCategory.Application)]
+    [InlineData("pak01_dir.vpk", FileCategory.Application)]
+    [InlineData("data.bin", FileCategory.Other)]
+    [InlineData("save.dat", FileCategory.Other)]
     public void Classify(string n, FileCategory c) => Assert.Equal(c, FileCategories.Classify(n));
 
     [Fact]
