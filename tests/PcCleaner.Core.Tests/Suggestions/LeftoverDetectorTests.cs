@@ -15,12 +15,48 @@ public class LeftoverDetectorTests
     private static readonly DateTime Now = new(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Old = Now.AddDays(-400);
 
-    private static LeftoverDetector Detector(IEnumerable<string>? excludedRoots = null, params InstalledProgram[] programs)
+    // An empty inventory means the registry read failed (detector returns nothing), so tests default to one program
+    // whose name matches none of the test folders.
+    private static readonly InstalledProgram Unrelated = new("Qwxyz Placeholder", null, null);
+
+    private static LeftoverDetector Detector(IEnumerable<string>? excludedRoots = null, params InstalledProgram[] programs) =>
+        DetectorWith(excludedRoots, programs.Length == 0 ? [Unrelated] : programs);
+
+    private static LeftoverDetector DetectorWith(IEnumerable<string>? excludedRoots, InstalledProgram[] programs)
     {
         var env = new FakeEnvironmentInfo();
         // Missing settings file: Load returns defaults and nothing is written.
         var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "pcc-test-" + Guid.NewGuid().ToString("N") + ".json"));
         return new LeftoverDetector(env, new ProtectionService(env, store), new FakeInstalledPrograms(programs), excludedRoots);
+    }
+
+    [Fact]
+    public void Leftover_ContainingProtectedFile_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Local + @"\WslData", 50 * MB, Old);
+        t.File(Local + @"\WslData\ext4.vhdx", 40 * MB, Old); // protected by name anywhere
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_RecentlyAccessedBytes_IsNotSuggested()
+    {
+        var t = new TreeBuilder();
+        var dir = t.Dir(Roaming + @"\Postman", 50 * MB, Old); // old write time ...
+        dir.AgeBytes[0] = 5 * MB;                             // ... but some bytes used within 30 days
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_EmptyProgramInventory_FindsNothing()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Roaming + @"\Postman", 50 * MB, Old);
+
+        Assert.Empty(DetectorWith(null, []).Find(t.Scan(), Now));
     }
 
     [Fact]

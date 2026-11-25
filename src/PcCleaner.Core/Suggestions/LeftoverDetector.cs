@@ -43,6 +43,8 @@ public sealed class LeftoverDetector
     public IReadOnlyList<Candidate> Find(ScanResult scan, DateTime nowUtc)
     {
         var installed = _programs.List();
+        // An empty inventory means the registry read failed: nothing can be proven uninstalled.
+        if (installed.Count == 0) return [];
         var recentSince = nowUtc - UnusedFor;
         var result = new List<Candidate>();
 
@@ -54,11 +56,13 @@ public sealed class LeftoverDetector
             {
                 if (dir.SizeBytes < MinSizeBytes) continue;
                 if (!AgeBuckets.IsValid(dir.NewestWriteUtc) || dir.NewestWriteUtc >= recentSince) continue;
+                if (dir.AgeBytes[0] > 0) continue; // some bytes used (write or access) within 30 days
                 if (IsWindowsName(dir.Name)) continue;
                 if (TouchesExcludedRoot(dir.FullPath)) continue;
                 if (TreeQueries.HasSkippedUnder(dir.FullPath, scan.SkippedPaths)) continue;
                 if (TreeQueries.AnyMarkerInAncestorsOrSubtree(dir)) continue;
                 if (_protection.Check(dir.FullPath) is not null || _protection.FindRuleRootWithin(dir.FullPath) is not null) continue;
+                if (ContainsProtectedFile(dir)) continue;
                 if (ProgramMatcher.IsInstalled(dir.Name, dir.FullPath, installed)) continue;
 
                 var confidence = MatcherCanVouchFor(dir.Name) ? Confidence.Certain : Confidence.Suspicious;
@@ -83,6 +87,24 @@ public sealed class LeftoverDetector
         if (name.Length <= 3 || GenericNames.Contains(name)) return false;
         if (ProgramMatcher.Tokens(name).Count == 0) return false;
         return name.Count(char.IsLetterOrDigit) >= 4;
+    }
+
+    /// <summary>
+    /// True when a large file in the subtree is protected by a name rule (e.g. <c>ext4.vhdx</c>), which
+    /// <see cref="ProtectionService.FindRuleRootWithin"/> does not see. Such files are always at least 1 MB.
+    /// </summary>
+    private bool ContainsProtectedFile(DirNode dir)
+    {
+        var stack = new Stack<DirNode>();
+        stack.Push(dir);
+        while (stack.Count > 0)
+        {
+            var n = stack.Pop();
+            foreach (var f in n.LargeFiles)
+                if (_protection.Check(f.FullPath) is not null) return true;
+            foreach (var c in n.Children) stack.Push(c);
+        }
+        return false;
     }
 
     private bool TouchesExcludedRoot(string fullPath)
