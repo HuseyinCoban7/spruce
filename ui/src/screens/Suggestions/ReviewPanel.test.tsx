@@ -86,3 +86,21 @@ test('each row shows name with full path, size, last use and tags; Esc closes', 
   await user.keyboard('{Escape}')
   expect(props.onClose).toHaveBeenCalledTimes(1)
 })
+
+test('Tab and Shift+Tab stay inside the sheet', async () => {
+  const user = userEvent.setup()
+  show('Leftovers', [item({ name: 'Postman' })], [])
+  const close = screen.getByRole('button', { name: tr.review.close })
+  const done = screen.getByRole('button', { name: tr.review.done })
+  expect(close).toHaveFocus()
+  await user.tab({ shift: true })
+  expect(done).toHaveFocus()
+  await user.tab()
+  expect(close).toHaveFocus()
+
+  const sheet = screen.getByRole('dialog')
+  expect(sheet).toHaveAttribute('tabindex', '-1')
+  sheet.focus()
+  await user.tab({ shift: true })
+  expect(done).toHaveFocus()
+})

@@ -99,3 +99,56 @@ test('elevate button in the sidebar asks the host to restart as administrator', 
   await user.click(await screen.findByRole('button', { name: tr.shell.elevate }))
   await waitFor(() => expect(fake.callsTo('app.restartElevated')).toBe(1))
 })
+
+const SET = {
+  computing: false,
+  generation: 1,
+  recycleBin: { bytes: 0, count: 0 },
+  items: [
+    { id: 'g1-1', category: 'Leftovers', name: 'Postman', fullPath: 'C:\\Users\\u\\AppData\\Roaming\\Postman', sizeBytes: 5 * GB,
+      lastUsedUtc: null, reason: 'NotInstalled', confidence: 'Certain', defaultSelected: true, isPersonal: false,
+      tooLargeForRecycleBin: false, requiresAdmin: false },
+    { id: 'g1-2', category: 'Caches', name: 'Temp', fullPath: 'C:\\Users\\u\\AppData\\Local\\Temp', sizeBytes: 1 * GB,
+      lastUsedUtc: null, reason: 'TempOld', confidence: 'Certain', defaultSelected: true, isPersonal: false,
+      tooLargeForRecycleBin: false, requiresAdmin: false },
+  ],
+}
+
+async function startCleanThenLeave(user: ReturnType<typeof userEvent.setup>) {
+  const fake = setup({ 'suggestions.get': () => SET, 'suggestions.clean': () => ({ started: true }) })
+  await screen.findByText('C: 711,2 GB / 952,5 GB')
+  act(() => {
+    fake.emit('suggestions.ready', { generation: 1 })
+    fake.emit('scan.done', DONE)
+  })
+  await user.click(await screen.findByRole('button', { name: tr.suggestions.cleanSelected }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.clean.confirm }))
+  await waitFor(() => expect(fake.callsTo('suggestions.clean')).toBe(1))
+  await user.click(screen.getByRole('button', { name: tr.nav.diskMap }))
+  return fake
+}
+
+test('navigating away during a clean and back shows the progress card, not the list', async () => {
+  const user = userEvent.setup()
+  const fake = await startCleanThenLeave(user)
+  act(() => fake.emit('clean.progress', { done: 1, total: 2, name: 'Temp' }))
+  await user.click(screen.getByRole('button', { name: tr.nav.suggestions }))
+
+  const hero = screen.getByRole('region', { name: tr.suggestions.heroLabel })
+  expect(within(hero).getByText('1/2 · Temp')).toBeInTheDocument()
+  await act(async () => {})
+  expect(screen.queryByRole('button', { name: tr.suggestions.cleanSelected })).not.toBeInTheDocument()
+})
+
+test('clean.done while on another screen, then back, shows the result card with the skipped list', async () => {
+  const user = userEvent.setup()
+  const fake = await startCleanThenLeave(user)
+  act(() => fake.emit('clean.done', { freedBytes: 5 * GB, cleaned: 2, skipped: [{ name: 'Temp', reason: 'in_use' }] }))
+  fake.responses['suggestions.get'] = () => new BridgeError('no_scan', 'gone')
+  await user.click(screen.getByRole('button', { name: tr.nav.suggestions }))
+
+  expect(screen.getByText(tr.clean.freedRecycled(5 * GB))).toBeInTheDocument()
+  expect(screen.getByText('Temp — kullanımda')).toBeInTheDocument()
+  await act(async () => {})
+  expect(screen.getByRole('button', { name: tr.suggestions.rescan })).toBeInTheDocument()
+})

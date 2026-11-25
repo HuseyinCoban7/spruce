@@ -3,54 +3,51 @@ import { BridgeError, type Bridge } from '../../bridge'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { formatBytes, shortenPath } from '../../format'
 import { AlertIcon, TrashIcon } from '../../shell/icons'
+import type { CleanApi } from '../../shell/useClean'
 import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
 import { CategoryRow } from './CategoryRow'
 import { TONE } from './meta'
-import { CleanConfirm, CleanProgressCard, CleanResultCard, type CleanOutcome } from './CleanFlow'
+import { CleanConfirm, CleanProgressCard, CleanResultCard } from './CleanFlow'
 import { ReviewPanel } from './ReviewPanel'
 import {
   CATEGORIES,
   isPreselected,
   isSelectable,
   type Category,
-  type CleanDone,
-  type CleanProgress,
   type SuggestionItem,
   type SuggestionSet,
   type SuggestionsReply,
 } from './types'
 
-type Status = 'loading' | 'computing' | 'ready' | 'none'
-type Clean = { stage: 'idle' } | ({ stage: 'running' } & CleanProgress) | { stage: 'over'; outcome: CleanOutcome }
+type Status = 'loading' | 'computing' | 'ready' | 'none' | 'error'
 type Notice = { kind: 'info' | 'error'; text: string }
 type Selection = { generation: number; ids: ReadonlySet<string> }
 
-const IDLE: Clean = { stage: 'idle' }
 const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 const sum = (items: SuggestionItem[]) => items.reduce((n, i) => n + i.sizeBytes, 0)
 
 interface Props {
   bridge: Bridge
   scan: ScanState
+  /** The shell's clean and bin-emptying operations (useClean): they outlive this screen. */
+  clean: CleanApi
   /** Starts a new disk scan (the shell's useScan). */
   onRescan(): void
 }
 
 /** Home screen: what can be cleaned safely, why, and the confirm → progress → result clean flow. */
-export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
+export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Element {
   const [status, setStatus] = useState<Status>('loading')
   const [set, setSet] = useState<SuggestionSet | null>(null)
   const [selection, setSelection] = useState<Selection>({ generation: -1, ids: new Set() })
   const [reviewing, setReviewing] = useState<Category | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [binConfirm, setBinConfirm] = useState<'row' | 'all' | null>(null)
-  const [clean, setClean] = useState<Clean>(IDLE)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [loadError, setLoadError] = useState('')
   // Only the newest suggestions.get reply counts; late replies of older calls are dropped.
   const loadSeq = useRef(0)
-  // Whether the running clean includes leftovers / stale files (moved to the bin) — picks the result wording.
-  const recycled = useRef(true)
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current
@@ -73,7 +70,8 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
         setSet(null)
         setStatus('none')
       } else {
-        setNotice({ kind: 'error', text: errorText(e) })
+        setLoadError(errorText(e))
+        setStatus('error')
       }
     }
   }, [bridge])
@@ -85,20 +83,8 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
         setReviewing(null)
         setConfirming(false)
         setStatus('loading')
-        setClean((c) => (c.stage === 'over' ? IDLE : c))
         void load()
       }),
-      bridge.onEvent('clean.progress', (d: CleanProgress) => setClean({ stage: 'running', ...d })),
-      bridge.onEvent('clean.done', (d: CleanDone) => {
-        // The host drops its suggestions after a clean: show the result, not an empty list.
-        loadSeq.current++
-        setSet(null)
-        setStatus('none')
-        setClean({ stage: 'over', outcome: { kind: 'done', result: d, recycled: recycled.current } })
-      }),
-      bridge.onEvent('clean.failed', (d: { message: string }) =>
-        setClean({ stage: 'over', outcome: { kind: 'failed', message: d.message } }),
-      ),
     ]
     // Fetching from the host is the external sync; load() sets state only after the reply.
     // oxlint-disable-next-line react/set-state-in-effect
@@ -109,6 +95,15 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
       offs.forEach((off) => off())
     }
   }, [bridge, load])
+
+  // Reload whenever a scan finishes, also one that sent no suggestions.ready (e.g. the engine failed).
+  const prevPhase = useRef(scan.phase)
+  useEffect(() => {
+    const was = prevPhase.current
+    prevPhase.current = scan.phase
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (scan.phase === 'done' && was !== 'done') void load()
+  }, [scan.phase, load])
 
   const items = set?.items ?? []
   const chosen = items.filter((i) => isSelectable(i) && selection.ids.has(i.id))
@@ -136,20 +131,18 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
 
   async function startClean(personalConfirmed: boolean) {
     setConfirming(false)
-    const ids = chosen.map((i) => i.id)
-    if (ids.length === 0) return // the host rejects an empty list
-    recycled.current = chosen.some((i) => i.category !== 'Caches')
     setNotice(null)
-    setClean({ stage: 'running', done: 0, total: ids.length, name: '' })
+    const recycled = chosen.some((i) => i.category !== 'Caches')
     try {
-      await bridge.call('suggestions.clean', { ids, personalConfirmed })
+      await clean.start(
+        chosen.map((i) => i.id),
+        personalConfirmed,
+        recycled,
+      )
     } catch (e) {
-      setClean((c) => (c.stage === 'running' ? IDLE : c))
       if (e instanceof BridgeError && e.code === 'stale') {
         setNotice({ kind: 'info', text: tr.suggestions.stale })
         void load()
-      } else if (e instanceof BridgeError && e.code === 'clean_busy') {
-        setNotice({ kind: 'error', text: tr.clean.busy })
       } else {
         setNotice({ kind: 'error', text: errorText(e) })
       }
@@ -158,10 +151,12 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
 
   async function emptyBin() {
     setBinConfirm(null)
+    setNotice(null)
+    const refresh = clean.state.phase === 'idle' && set !== null
     try {
-      const r = await bridge.call<{ emptied: boolean }>('suggestions.emptyRecycleBin')
-      setNotice(r.emptied ? { kind: 'info', text: tr.recycleBin.emptied } : { kind: 'error', text: tr.recycleBin.failed })
-      if (set) void load() // refresh the bin's size
+      const emptied = await clean.emptyBin()
+      setNotice(emptied ? { kind: 'info', text: tr.recycleBin.emptied } : { kind: 'error', text: tr.recycleBin.failed })
+      if (refresh) void load() // refresh the bin's size
     } catch (e) {
       setNotice({ kind: 'error', text: errorText(e) })
     }
@@ -177,7 +172,9 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
   }
 
   function rescan() {
-    setClean(IDLE)
+    // The host refuses a scan while the bin is being emptied (the buttons are disabled then too).
+    if (clean.emptying) return
+    clean.reset()
     setNotice(null)
     setStatus('loading')
     onRescan()
@@ -186,8 +183,10 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
   const closeReview = useCallback(() => setReviewing(null), [])
 
   const { phase, done } = scan
+  const cleaning = clean.state
+  const busy = clean.emptying
   const view =
-    clean.stage !== 'idle'
+    cleaning.phase !== 'idle'
       ? 'clean'
       : phase === 'failed'
         ? 'scanFailed'
@@ -197,15 +196,18 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
             ? 'ready'
             : status === 'none'
               ? 'none'
-              : 'computing'
+              : status === 'error'
+                ? 'loadFailed'
+                : 'computing'
 
   const statusText = {
     clean:
-      clean.stage === 'running'
+      cleaning.phase === 'running'
         ? tr.clean.running
-        : clean.stage === 'over' && clean.outcome.kind === 'failed'
+        : cleaning.phase === 'over' && cleaning.outcome.kind === 'failed'
           ? tr.clean.failedLabel
           : tr.clean.doneLabel,
+    loadFailed: tr.suggestions.loadFailed,
     scanFailed: tr.suggestions.failedLabel,
     scanning: tr.scan.scanning,
     ready: tr.suggestions.readyLabel,
@@ -223,6 +225,13 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
         {statusText}
       </p>
 
+      {busy && (
+        <p className="note busy">
+          <span className="pulse" aria-hidden="true" />
+          {tr.recycleBin.emptying}
+        </p>
+      )}
+
       {notice && (
         <div className={`toast ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
           <span>{notice.text}</span>
@@ -232,9 +241,11 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
         </div>
       )}
 
-      {view === 'clean' && clean.stage === 'running' && <CleanProgressCard done={clean.done} total={clean.total} name={clean.name} />}
-      {view === 'clean' && clean.stage === 'over' && (
-        <CleanResultCard outcome={clean.outcome} onRescan={rescan} onEmptyBin={() => setBinConfirm('all')} />
+      {view === 'clean' && cleaning.phase === 'running' && (
+        <CleanProgressCard done={cleaning.done} total={cleaning.total} name={cleaning.name} />
+      )}
+      {view === 'clean' && cleaning.phase === 'over' && (
+        <CleanResultCard outcome={cleaning.outcome} busy={busy} onRescan={rescan} onEmptyBin={() => setBinConfirm('all')} />
       )}
 
       {view === 'scanFailed' && (
@@ -243,7 +254,26 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
             <p className="hero-label">{tr.suggestions.failedLabel}</p>
             <p className="hero-message">{tr.scan.failed(scan.error ?? tr.error.internal)}</p>
           </div>
-          <button type="button" className="primary hero-action" onClick={onRescan}>
+          <button type="button" className="primary hero-action" disabled={busy} onClick={rescan}>
+            {tr.suggestions.retry}
+          </button>
+        </section>
+      )}
+
+      {view === 'loadFailed' && (
+        <section className="hero hero-failed" aria-label={tr.suggestions.heroLabel}>
+          <div className="hero-body">
+            <p className="hero-label">{tr.suggestions.loadFailed}</p>
+            <p className="hero-message">{loadError}</p>
+          </div>
+          <button
+            type="button"
+            className="primary hero-action"
+            onClick={() => {
+              setStatus('loading')
+              void load()
+            }}
+          >
             {tr.suggestions.retry}
           </button>
         </section>
@@ -291,7 +321,7 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
             <p className="hero-message">{tr.suggestions.noneHint}</p>
             {scanMeta}
           </div>
-          <button type="button" className="primary hero-action" onClick={rescan}>
+          <button type="button" className="primary hero-action" disabled={busy} onClick={rescan}>
             {tr.suggestions.rescan}
           </button>
         </section>
@@ -317,7 +347,7 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
             <button
               type="button"
               className="primary hero-action"
-              disabled={chosen.length === 0}
+              disabled={chosen.length === 0 || busy}
               onClick={() => setConfirming(true)}
             >
               {tr.suggestions.cleanSelected}
@@ -354,7 +384,7 @@ export function Suggestions({ bridge, scan, onRescan }: Props): JSX.Element {
               <button
                 type="button"
                 className="ghost danger"
-                disabled={set.recycleBin.count === 0}
+                disabled={set.recycleBin.count === 0 || busy}
                 onClick={() => setBinConfirm('row')}
               >
                 {tr.recycleBin.action}

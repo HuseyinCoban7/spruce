@@ -157,6 +157,10 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
 .hero-bar { display: flex; gap: 3px; height: 6px; margin-top: 12px; max-width: 420px; border-radius: 3px; background: rgba(255, 255, 255, 0.05); overflow: hidden; }
 .hero-bar > span { display: block; min-width: 6px; border-radius: 3px; background: var(--tone); transition: flex-grow 0.25s ease; }
 .hero-result { background: linear-gradient(135deg, #15302d 0%, #1b1f2a 62%); }
+.hero h2.hero-label { font-size: 13px; font-weight: 400; color: var(--muted); }
+.hero h2.hero-label:focus { outline: none; }
+.dialog:focus, .sheet:focus { outline: none; }
+.note.busy { color: var(--accent); }
 .hero-action:disabled { background: #2a3b3a; color: #6d8582; }
 .progress { height: 6px; margin-top: 12px; max-width: 460px; border-radius: 3px; background: rgba(61, 214, 198, 0.1); overflow: hidden; }
 .progress > div { height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--accent), #6f9bff); transition: width 0.2s ease; }

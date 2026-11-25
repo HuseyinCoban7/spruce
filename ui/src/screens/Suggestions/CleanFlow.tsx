@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { formatBytes } from '../../format'
 import { AlertIcon, CheckIcon, TrashIcon } from '../../shell/icons'
+import type { CleanOutcome } from '../../shell/useClean'
 import { tr } from '../../strings/tr'
-import type { CleanDone, CleanProgress } from './types'
+import type { CleanProgress } from './types'
 
 /** Step 1: summary of what happens to the selection; personal files need an extra, explicit tick. */
 export function CleanConfirm({
@@ -41,13 +42,16 @@ export function CleanConfirm({
 
 /** Step 2: per-item progress, in place of the hero. */
 export function CleanProgressCard({ done, total, name }: CleanProgress) {
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  // The confirm dialog and its trigger are gone: put keyboard and screen-reader focus on the progress.
+  useEffect(() => headingRef.current?.focus(), [])
   return (
     <section className="hero hero-cleaning" aria-label={tr.suggestions.heroLabel}>
       <div className="hero-body">
-        <p className="hero-label">
+        <h2 ref={headingRef} className="hero-label" tabIndex={-1}>
           <span className="pulse" aria-hidden="true" />
           {tr.clean.running}
-        </p>
+        </h2>
         <p className="hero-message">{tr.clean.progress(done, total, name)}</p>
         <div
           className="progress"
@@ -65,20 +69,21 @@ export function CleanProgressCard({ done, total, name }: CleanProgress) {
   )
 }
 
-export type CleanOutcome = { kind: 'done'; result: CleanDone; recycled: boolean } | { kind: 'failed'; message: string }
-
 /** Step 3: what was cleaned, what was skipped and why; the host has dropped its suggestions, so offer a rescan. */
 export function CleanResultCard({
   outcome,
+  busy,
   onRescan,
   onEmptyBin,
 }: {
   outcome: CleanOutcome
+  /** The bin is being emptied: the host refuses scans meanwhile. */
+  busy: boolean
   onRescan(): void
   onEmptyBin(): void
 }) {
   const rescan = (
-    <button type="button" className="primary hero-action" onClick={onRescan}>
+    <button type="button" className="primary hero-action" disabled={busy} onClick={onRescan}>
       {tr.suggestions.rescan}
     </button>
   )
@@ -114,7 +119,7 @@ export function CleanResultCard({
       <div className="panel result-info">
         <p>{recycled ? tr.clean.freedRecycled(result.freedBytes) : tr.clean.freedDeleted(result.freedBytes)}</p>
         {recycled && (
-          <button type="button" className="ghost" onClick={onEmptyBin}>
+          <button type="button" className="ghost" disabled={busy} onClick={onEmptyBin}>
             <TrashIcon />
             {tr.recycleBin.actionLong}
           </button>

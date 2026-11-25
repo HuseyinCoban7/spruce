@@ -41,6 +41,7 @@ export function ConfirmDialog({ title, children, confirmLabel, confirmDisabled, 
       <div
         ref={dialogRef}
         className="dialog"
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}

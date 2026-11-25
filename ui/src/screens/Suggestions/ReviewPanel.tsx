@@ -52,6 +52,7 @@ export function ReviewPanel({ category, items, selected, onToggle, onClose, onOp
       <div
         ref={sheetRef}
         className={`sheet ${TONE[category]}`}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={`${id}-title`}

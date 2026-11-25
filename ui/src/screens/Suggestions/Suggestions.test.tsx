@@ -2,11 +2,18 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 import { BridgeError } from '../../bridge'
+import { useClean } from '../../shell/useClean'
 import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
 import { fakeBridge } from '../../testing/fakeBridge'
 import { HUGE, item, MB, POSTMAN, SET } from './fixtures'
 import { Suggestions } from './Suggestions'
+
+// The clean state lives in the shell (useClean), as in App.
+function Harness({ bridge, scan, onRescan }: { bridge: ReturnType<typeof fakeBridge>['bridge']; scan: ScanState; onRescan(): void }) {
+  const clean = useClean(bridge)
+  return <Suggestions bridge={bridge} scan={scan} clean={clean} onRescan={onRescan} />
+}
 
 const DONE: ScanState = {
   phase: 'done',
@@ -27,8 +34,9 @@ function setup(responses: Record<string, (p: any) => unknown> = {}, scan: ScanSt
     'disk.openInExplorer': () => ({ opened: true }),
     ...responses,
   })
-  const view = render(<Suggestions bridge={fake.bridge} scan={scan} onRescan={onRescan} />)
-  return { fake, onRescan, user: userEvent.setup(), ...view }
+  const view = render(<Harness bridge={fake.bridge} scan={scan} onRescan={onRescan} />)
+  const setScan = (next: ScanState) => view.rerender(<Harness bridge={fake.bridge} scan={next} onRescan={onRescan} />)
+  return { fake, onRescan, setScan, user: userEvent.setup(), ...view }
 }
 
 const hero = () => screen.getByRole('region', { name: tr.suggestions.heroLabel })
@@ -137,6 +145,7 @@ test('clean flow shows progress then result with mapped skip reasons', async () 
   )
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(within(hero()).getByText(tr.clean.running)).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: tr.clean.running })).toHaveFocus()
 
   act(() => fake.emit('clean.progress', { done: 1, total: 3, name: 'Temp' }))
   expect(within(hero()).getByText('1/3 · Temp')).toBeInTheDocument()
@@ -254,4 +263,79 @@ test('with no suggestions on the host the home screen offers a rescan', async ()
   await waitFor(() => expect(within(hero()).getByText(tr.suggestions.noneLabel)).toBeInTheDocument())
   await user.click(within(hero()).getByRole('button', { name: tr.suggestions.rescan }))
   expect(onRescan).toHaveBeenCalledTimes(1)
+})
+
+/** A host reply the test releases by hand. */
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return { promise, resolve }
+}
+
+const SCANNING: ScanState = { phase: 'scanning', filesSeen: 10, bytesSeen: 2048 }
+
+test('emptying the bin disables Yeniden tara until it finishes, then rescan works', async () => {
+  const empty = deferred<{ emptied: boolean }>()
+  const { user, fake, onRescan } = await ready({ 'suggestions.emptyRecycleBin': () => empty.promise })
+  await user.click(cleanButton())
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.clean.confirm }))
+  act(() => fake.emit('clean.done', { freedBytes: 250 * MB, cleaned: 3, skipped: [] }))
+
+  await user.click(screen.getByRole('button', { name: tr.recycleBin.actionLong }))
+  const dialog = screen.getByRole('dialog', { name: tr.recycleBin.confirmTitle })
+  expect(within(dialog).getByText(tr.recycleBin.confirmBodyAll)).toBeInTheDocument()
+  await user.click(within(dialog).getByRole('button', { name: tr.recycleBin.action }))
+
+  expect(screen.getByText(tr.recycleBin.emptying)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: tr.suggestions.rescan })).toBeDisabled()
+  expect(screen.getByRole('button', { name: tr.recycleBin.actionLong })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: tr.suggestions.rescan }))
+  expect(onRescan).not.toHaveBeenCalled()
+
+  await act(async () => empty.resolve({ emptied: true }))
+  expect(screen.queryByText(tr.recycleBin.emptying)).not.toBeInTheDocument()
+  expect(screen.getByText(tr.recycleBin.emptied)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: tr.suggestions.rescan }))
+  expect(onRescan).toHaveBeenCalledTimes(1)
+})
+
+test('emptying the bin disables cleaning and a second empty', async () => {
+  const empty = deferred<{ emptied: boolean }>()
+  const { user } = await ready({ 'suggestions.emptyRecycleBin': () => empty.promise })
+  const bin = screen.getByRole('region', { name: tr.recycleBin.title })
+  await user.click(within(bin).getByRole('button', { name: tr.recycleBin.action }))
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.recycleBin.action }))
+
+  expect(screen.getByText(tr.recycleBin.emptying)).toBeInTheDocument()
+  expect(cleanButton()).toBeDisabled()
+  expect(within(bin).getByRole('button', { name: tr.recycleBin.action })).toBeDisabled()
+
+  await act(async () => empty.resolve({ emptied: true }))
+  await waitFor(() => expect(cleanButton()).toBeEnabled())
+})
+
+test('a scan.done without suggestions.ready still reloads the suggestions', async () => {
+  const { setScan, fake } = setup({}, SCANNING)
+  await waitFor(() => expect(fake.callsTo('suggestions.get')).toBe(1))
+  setScan(DONE)
+  expect(await screen.findByText(tr.suggestions.safeLabel)).toBeInTheDocument()
+  expect(fake.callsTo('suggestions.get')).toBe(2)
+})
+
+test('a failed suggestions.get offers Tekrar dene', async () => {
+  let fail = true
+  const { user } = setup({ 'suggestions.get': () => (fail ? new BridgeError('internal', 'boom') : SET) })
+  await waitFor(() => expect(within(hero()).getByText(tr.suggestions.loadFailed)).toBeInTheDocument())
+  expect(within(hero()).getByText(tr.error.internal)).toBeInTheDocument()
+  fail = false
+  await user.click(within(hero()).getByRole('button', { name: tr.suggestions.retry }))
+  expect(await screen.findByText(tr.suggestions.safeLabel)).toBeInTheDocument()
+})
+
+test('a busy host shows the clean_busy message', async () => {
+  const { user } = await ready({ 'suggestions.clean': () => new BridgeError('clean_busy', 'busy') })
+  await user.click(cleanButton())
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.clean.confirm }))
+  expect(await screen.findByText(tr.error.clean_busy)).toBeInTheDocument()
+  expect(await screen.findByText(tr.suggestions.safeLabel)).toBeInTheDocument()
 })

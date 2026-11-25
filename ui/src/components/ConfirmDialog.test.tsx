@@ -53,3 +53,15 @@ test('a disabled confirm button cannot be reached or clicked', async () => {
   await user.click(ok)
   expect(onConfirm).not.toHaveBeenCalled()
 })
+
+test('focus on the dialog container itself still cycles inside', async () => {
+  const { user } = setup()
+  const dialog = screen.getByRole('dialog')
+  expect(dialog).toHaveAttribute('tabindex', '-1')
+  dialog.focus()
+  await user.tab({ shift: true })
+  expect(screen.getByRole('button', { name: 'Sil' })).toHaveFocus()
+  dialog.focus()
+  await user.tab()
+  expect(screen.getByRole('button', { name: tr.confirm.cancel })).toHaveFocus()
+})

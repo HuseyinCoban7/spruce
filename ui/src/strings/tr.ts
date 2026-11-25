@@ -39,6 +39,7 @@ export const tr = {
     failedLabel: 'Tarama durdu',
     retry: 'Tekrar dene',
     computing: 'Öneriler hazırlanıyor…',
+    loadFailed: 'Öneriler yüklenemedi',
     readyLabel: 'Öneriler hazır',
     safeLabel: 'Güvenle temizlenebilir',
     safeHint: 'Projelerin ve son 30 günde kullandığın klasörler hariç',
@@ -134,7 +135,6 @@ export const tr = {
     failedLabel: 'Temizlik yarıda kaldı',
     failed: (message: string) => `Temizlik durdu: ${message}`,
     failedHint: 'Bazı öğeler temizlenmiş olabilir. Güncel durumu görmek için yeniden tara.',
-    busy: 'Bir temizlik zaten sürüyor.',
   },
   recycleBin: {
     title: 'Geri Dönüşüm Kutusu',
@@ -147,6 +147,7 @@ export const tr = {
     confirmBody: (count: number, bytes: number) =>
       `${count.toLocaleString('tr-TR')} öğe (${formatBytes(bytes)}) kalıcı silinir. Bu işlem geri alınamaz.`,
     confirmBodyAll: "Geri Dönüşüm Kutusu'ndaki her şey kalıcı silinir. Bu işlem geri alınamaz.",
+    emptying: 'Geri Dönüşüm Kutusu boşaltılıyor… Bitene kadar tarama ve temizlik bekler.',
     emptied: 'Geri Dönüşüm Kutusu boşaltıldı.',
     failed: 'Geri Dönüşüm Kutusu boşaltılamadı.',
   },

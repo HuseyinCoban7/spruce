@@ -5,6 +5,7 @@ import type { AppInfo } from './types'
 import Settings from './screens/Settings/Settings'
 import { Suggestions } from './screens/Suggestions/Suggestions'
 import { Sidebar, type Screen } from './shell/Sidebar'
+import { useClean } from './shell/useClean'
 import { useScan } from './shell/useScan'
 import { tr } from './strings/tr'
 
@@ -15,6 +16,8 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
   const scan = useScan(bridge)
+  // App-level, like the scan: a clean's progress and result survive switching screens.
+  const clean = useClean(bridge)
 
   useEffect(() => {
     let live = true
@@ -43,7 +46,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
             </button>
           </div>
         )}
-        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} onRescan={scan.start} />}
+        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} onRescan={scan.start} />}
         {screen === 'diskmap' && <DiskMap bridge={bridge} scan={scan.state} />}
         {screen === 'settings' && <Settings bridge={bridge} />}
       </div>
