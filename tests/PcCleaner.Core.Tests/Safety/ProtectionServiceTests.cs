@@ -418,4 +418,80 @@ public class ProtectionServiceTests : IDisposable
         Assert.Null(s.Check(@"C:\Users\u\AppData\Local\Packages\Microsoft.WindowsStore_8wekyb3d8bbwe"));
         Assert.Null(s.Check(@"C:\Users\u\AppData\Local\Packages\SomeApp_abc\LocalCache\x"));
     }
+
+    // ---- R23: the Windows\Temp carve-out ----
+
+    [Fact]
+    public void CheckInWindowsTemp_IgnoresOnlyTheWindowsDirRule_ForWindowsTempAndBelow()
+    {
+        var s = Svc();
+        Assert.Null(s.CheckInWindowsTemp(@"C:\Windows\Temp"));
+        Assert.Null(s.CheckInWindowsTemp(@"C:\Windows\Temp\old.log"));
+        Assert.Null(s.CheckInWindowsTemp(@"c:\windows\temp\Sub\x.tmp"));
+    }
+
+    [Fact]
+    public void Check_DefaultBehavior_StillProtectsWindowsTemp()
+    {
+        // Disk map, recycling and every other category keep refusing Windows\Temp.
+        var s = Svc();
+        var info = s.Check(@"C:\Windows\Temp\old.log");
+        Assert.Equal(ProtectionReason.System, info!.Reason);
+        Assert.Equal("Windows", info.MatchedRule);
+        Assert.Equal(ProtectionReason.System, s.Check(@"C:\Windows\Temp")!.Reason);
+    }
+
+    [Fact]
+    public void CheckInWindowsTemp_OutsideWindowsTemp_IsTheFullCheck()
+    {
+        var s = Svc();
+        Assert.Equal("Windows", s.CheckInWindowsTemp(@"C:\Windows\System32\x.dll")!.MatchedRule);
+        Assert.Equal("Windows", s.CheckInWindowsTemp(@"C:\Windows")!.MatchedRule);
+        Assert.Equal("Windows", s.CheckInWindowsTemp(@"C:\Windows\TempX\a")!.MatchedRule);   // sibling, same prefix
+        Assert.Equal("Windows", s.CheckInWindowsTemp(@"C:\Windows\Temp2")!.MatchedRule);
+        Assert.Equal(ProtectionReason.DevConfig, s.CheckInWindowsTemp(@"C:\Users\u\.ssh\id")!.Reason);
+    }
+
+    [Fact]
+    public void CheckInWindowsTemp_EveryOtherRuleStillApplies()
+    {
+        var s = Svc(env: new() { ["PATH"] = @"C:\Windows\Temp\tools", ["JAVA_HOME"] = @"C:\Windows\Temp\jdk" },
+            dev: [@"C:\Windows\Temp\devtool"]);
+        s.AddUserPath(@"C:\Windows\Temp\keep");
+
+        Assert.Equal(ProtectionReason.User, s.CheckInWindowsTemp(@"C:\Windows\Temp\keep\a.txt")!.Reason);
+        Assert.Equal(ProtectionReason.EnvironmentVariable, s.CheckInWindowsTemp(@"C:\Windows\Temp\tools\x.exe")!.Reason);
+        Assert.Equal(ProtectionReason.EnvironmentVariable, s.CheckInWindowsTemp(@"C:\Windows\Temp\jdk")!.Reason);
+        Assert.Equal(ProtectionReason.DevTool, s.CheckInWindowsTemp(@"C:\Windows\Temp\devtool\bin")!.Reason);
+        Assert.Equal(ProtectionReason.Wsl, s.CheckInWindowsTemp(@"C:\Windows\Temp\distro\ext4.vhdx")!.Reason);
+        Assert.Null(s.CheckInWindowsTemp(@"C:\Windows\Temp\other.tmp"));
+    }
+
+    [Fact]
+    public void CheckInWindowsTemp_DefaultPathEntryForTheWindowsDir_IsDroppedToo_ButNotDeeperOnes()
+    {
+        // The default PATH names %SystemRoot% itself: that entry protects the Windows directory, not its Temp folder.
+        var s = Svc(env: new() { ["PATH"] = @"C:\Windows;C:\Windows\System32;C:\Windows\Temp" });
+        Assert.Equal(ProtectionReason.EnvironmentVariable, s.CheckInWindowsTemp(@"C:\Windows\Temp\a.log")!.Reason);
+
+        var s2 = Svc(env: new() { ["PATH"] = @"%SystemRoot%;C:\Windows\System32", ["SystemRoot"] = @"C:\Windows" });
+        Assert.Null(s2.CheckInWindowsTemp(@"C:\Windows\Temp\a.log"));
+        Assert.NotNull(s2.Check(@"C:\Windows\Temp\a.log"));
+    }
+
+    [Fact]
+    public void CheckInWindowsTemp_UserRuleOnTheWindowsDirItself_StillProtects()
+    {
+        var s = Svc();
+        s.AddUserPath(@"C:\Windows");
+        Assert.Equal(ProtectionReason.User, s.CheckInWindowsTemp(@"C:\Windows\Temp\a.log")!.Reason);
+    }
+
+    [Fact]
+    public void CheckInWindowsTemp_UsesTheEnvironmentsWindowsDir()
+    {
+        var s = new ProtectionService(new FakeEnvironmentInfo { WindowsDir = @"D:\Win" }, new SettingsStore(TempFile()));
+        Assert.Null(s.CheckInWindowsTemp(@"D:\Win\Temp\a.log"));
+        Assert.Equal(ProtectionReason.System, s.CheckInWindowsTemp(@"D:\Win\System32")!.Reason);
+    }
 }

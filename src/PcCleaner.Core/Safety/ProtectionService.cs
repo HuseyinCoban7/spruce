@@ -24,6 +24,9 @@ public sealed class ProtectionService
             Exact ? normalizedPath.Equals(Root, StringComparison.OrdinalIgnoreCase) : PathUtil.IsSameOrUnder(normalizedPath, Root);
     }
     private readonly string? _packagesDir;
+    /// <summary>The Windows directory (normalized) and its <c>Temp</c> folder, the only place the R23 carve-out applies.</summary>
+    private readonly string? _windowsDir;
+    private readonly string? _windowsTemp;
     private List<string> _userPaths;
     private Rule[] _userRules = [];
 
@@ -80,6 +83,9 @@ public sealed class ProtectionService
             Add(Path.Combine(local, "Docker", "wsl"), ProtectionReason.Wsl, @"%LOCALAPPDATA%\Docker\wsl");
             _packagesDir = Path.Combine(local, "Packages");
         }
+
+        _windowsDir = Absolute(env.WindowsDir);
+        if (_windowsDir is not null && !PathUtil.IsDriveRoot(_windowsDir)) _windowsTemp = Path.Combine(_windowsDir, "Temp");
 
         _userPaths = _settings.Load().UserProtectedPaths.Select(Absolute).OfType<string>().ToList();
         RebuildUserRules();
@@ -142,9 +148,29 @@ public sealed class ProtectionService
     /// Most specific (longest) matching rule, or null when the path may be touched. On equal length a subtree rule
     /// wins over a folder-only (exact) one, so a user rule on e.g. Documents reports <see cref="ProtectionReason.User"/>.
     /// </summary>
-    public ProtectionInfo? Check(string path)
+    public ProtectionInfo? Check(string path) => CheckCore(PathUtil.Normalize(path), windowsTempCarveOut: false);
+
+    /// <summary>
+    /// R23 carve-out, used only by the Windows Temp cache path (<see cref="Suggestions.CacheDetector"/> and
+    /// <see cref="Suggestions.CacheCleaner"/> for the <c>WindowsTemp</c> root). For a path at or below
+    /// <c>&lt;WindowsDir&gt;\Temp</c> it is <see cref="Check"/> without the automatic rules rooted exactly at the Windows
+    /// directory: the System "Windows" rule and an environment-variable / PATH entry naming the Windows directory itself
+    /// (the default PATH does). Every other rule still applies: user rules, rules rooted at or below Windows\Temp, dev
+    /// tools, dev config, WSL, ext4.vhdx, any other System rule. Any other path gets the full <see cref="Check"/>.
+    /// </summary>
+    public ProtectionInfo? CheckInWindowsTemp(string path)
     {
         var p = PathUtil.Normalize(path);
+        return CheckCore(p, windowsTempCarveOut: _windowsTemp is not null && PathUtil.IsSameOrUnder(p, _windowsTemp));
+    }
+
+    /// <summary>True for an automatic rule the Windows Temp carve-out drops (see <see cref="CheckInWindowsTemp"/>).</summary>
+    private bool IsWindowsDirRule(Rule r) =>
+        _windowsDir is not null && r.Root.Equals(_windowsDir, StringComparison.OrdinalIgnoreCase)
+        && r.Reason is ProtectionReason.System or ProtectionReason.EnvironmentVariable;
+
+    private ProtectionInfo? CheckCore(string p, bool windowsTempCarveOut)
+    {
         (string Rule, ProtectionReason Reason, int Len, bool Exact)? best = null;
         void Consider(ProtectionReason reason, string rule, int len, bool exact = false)
         {
@@ -154,7 +180,9 @@ public sealed class ProtectionService
 
         Rule[] user;
         lock (_gate) user = _userRules;
-        foreach (var r in _autoRules.Concat(user))
+        foreach (var r in _autoRules)
+            if (r.Matches(p) && !(windowsTempCarveOut && IsWindowsDirRule(r))) Consider(r.Reason, r.Name, r.Root.Length, r.Exact);
+        foreach (var r in user)
             if (r.Matches(p)) Consider(r.Reason, r.Name, r.Root.Length, r.Exact);
 
         // Drive-root system entries, by path shape <X>:\<name>
