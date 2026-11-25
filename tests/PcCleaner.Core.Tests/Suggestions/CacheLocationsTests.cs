@@ -1,0 +1,174 @@
+using PcCleaner.Core.Suggestions;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Suggestions;
+
+public class CacheLocationsTests
+{
+    private static CacheRoot? Root(IReadOnlyList<CacheRoot> roots, ReasonCode reason) => roots.SingleOrDefault(r => r.Reason == reason);
+
+    [Fact]
+    public void Locations_UsesToolOutput_ElseFallback_SkipsMissing()
+    {
+        using var s = new CacheSandbox();
+        var npmFromTool = s.Dir(@"elsewhere\npm-cache");
+        var pipFallback = s.Dir(@"local\pip\Cache");
+        s.Dir("temp");
+        s.Dir(@"win\Temp");
+        s.Dir(@"profile\.m2\repository");
+        // .gradle dists / modules-2 and npm's fallback do not exist.
+        var calls = new List<string>();
+
+        var roots = s.Locations(cmd =>
+        {
+            calls.Add(cmd);
+            return cmd == "npm config get cache" ? npmFromTool + Environment.NewLine : null;
+        }).Roots();
+
+        Assert.Equal(["npm config get cache", "pip cache dir"], calls.Order().ToArray());
+        Assert.Equal(
+            [ReasonCode.TempOld, ReasonCode.WindowsTemp, ReasonCode.NpmCache, ReasonCode.PipCache, ReasonCode.MavenUnused],
+            roots.Select(r => r.Reason).ToArray());
+        Assert.Equal(s.TempDir, Root(roots, ReasonCode.TempOld)!.Path, ignoreCase: true);
+        Assert.Equal(Path.Combine(s.WinDir, "Temp"), Root(roots, ReasonCode.WindowsTemp)!.Path, ignoreCase: true);
+        Assert.Equal(npmFromTool, Root(roots, ReasonCode.NpmCache)!.Path, ignoreCase: true);
+        Assert.Equal(pipFallback, Root(roots, ReasonCode.PipCache)!.Path, ignoreCase: true);
+        Assert.Equal(Path.Combine(s.Profile, ".m2", "repository"), Root(roots, ReasonCode.MavenUnused)!.Path, ignoreCase: true);
+        Assert.True(Root(roots, ReasonCode.WindowsTemp)!.RequiresAdmin);
+        Assert.All(roots.Where(r => r.Reason != ReasonCode.WindowsTemp), r => Assert.False(r.RequiresAdmin));
+    }
+
+    [Fact]
+    public void Locations_AllRootsPresent_GradleToo()
+    {
+        using var s = new CacheSandbox();
+        s.Dir("temp");
+        s.Dir(@"local\npm-cache");
+        var dists = s.Dir(@"profile\.gradle\wrapper\dists");
+        var modules = s.Dir(@"profile\.gradle\caches\modules-2");
+
+        var roots = s.Locations().Roots();
+
+        Assert.Equal(
+            [ReasonCode.TempOld, ReasonCode.NpmCache, ReasonCode.GradleDistUnused, ReasonCode.GradleCacheUnused],
+            roots.Select(r => r.Reason).ToArray());
+        Assert.Equal(Path.Combine(s.Local, "npm-cache"), Root(roots, ReasonCode.NpmCache)!.Path, ignoreCase: true);
+        Assert.Equal(dists, Root(roots, ReasonCode.GradleDistUnused)!.Path, ignoreCase: true);
+        Assert.Equal(modules, Root(roots, ReasonCode.GradleCacheUnused)!.Path, ignoreCase: true);
+    }
+
+    [Fact]
+    public void Locations_ToolOutputMissingOrRelative_FallsBack()
+    {
+        using var s = new CacheSandbox();
+        var npmFallback = s.Dir(@"local\npm-cache");
+        var pipFallback = s.Dir(@"local\pip\Cache");
+
+        var roots = s.Locations(cmd => cmd.StartsWith("npm") ? Path.Combine(s.Tree.Root, "missing-cache") : @"pip\cache").Roots();
+
+        Assert.Equal(npmFallback, Root(roots, ReasonCode.NpmCache)!.Path, ignoreCase: true);
+        Assert.Equal(pipFallback, Root(roots, ReasonCode.PipCache)!.Path, ignoreCase: true);
+    }
+
+    [Fact]
+    public void Locations_DangerousToolOutput_IsRejected()
+    {
+        // A misconfigured tool must never turn a drive, the profile or a folder without "cache" in its name into a
+        // root whose children are all permanently deleted.
+        using var s = new CacheSandbox();
+        s.Dir(@"profile\Projects");
+        foreach (var output in new[] { @"C:\", s.Profile, Path.Combine(s.Profile, "Projects"), s.Tree.Root })
+        {
+            var roots = s.Locations(_ => output).Roots();
+            Assert.DoesNotContain(roots, r => r.Reason is ReasonCode.NpmCache or ReasonCode.PipCache);
+        }
+    }
+
+    [Fact]
+    public void Locations_TempPathAtDriveRootOrProfile_IsRejected()
+    {
+        using var s = new CacheSandbox();
+        s.Dir(@"profile\Downloads");
+        foreach (var temp in new[] { @"C:\", s.Profile, s.Tree.Root })
+        {
+            var roots = new CacheLocations(s.Env, _ => null, temp).Roots();
+            Assert.DoesNotContain(roots, r => r.Reason == ReasonCode.TempOld);
+        }
+    }
+
+    [Fact]
+    public void Locations_RootThatIsAJunction_IsSkipped()
+    {
+        using var s = new CacheSandbox();
+        s.Dir("real-temp");
+        s.Tree.Junction("temp", "real-temp");
+
+        Assert.DoesNotContain(s.Locations().Roots(), r => r.Reason == ReasonCode.TempOld);
+    }
+
+    [Fact]
+    public void Locations_CallsEachToolOnce()
+    {
+        using var s = new CacheSandbox();
+        var count = 0;
+        var loc = s.Locations(_ => { count++; return null; });
+
+        loc.Roots();
+        loc.Roots();
+
+        Assert.Equal(2, count);
+    }
+
+    [Fact]
+    public void RunTool_UnknownCommand_ReturnsNull()
+    {
+        Assert.Null(CacheLocations.RunTool("cmd /c del x"));
+        Assert.Null(CacheLocations.RunTool(""));
+        Assert.Null(CacheLocations.RunTool("npm install"));
+    }
+
+    [Fact]
+    public void RunTool_ResolvesToolOnPath_ReturnsExistingAbsoluteDirectory()
+    {
+        using var s = new CacheSandbox();
+        var bin = s.Dir("bin");
+        var cache = s.Dir(@"elsewhere\npm-cache");
+        System.IO.File.WriteAllText(Path.Combine(bin, "npm.cmd"), "@echo off\r\necho.\r\necho " + cache + "\r\n");
+
+        Assert.Equal(cache, CacheLocations.RunTool("npm config get cache", bin, TimeSpan.FromSeconds(5)), ignoreCase: true);
+    }
+
+    [Fact]
+    public void RunTool_NonDirectoryOutput_ReturnsNull()
+    {
+        using var s = new CacheSandbox();
+        var bin = s.Dir("bin");
+        System.IO.File.WriteAllText(Path.Combine(bin, "npm.cmd"), "@echo off\r\necho not a path\r\n");
+
+        Assert.Null(CacheLocations.RunTool("npm config get cache", bin, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void RunTool_ToolMissingFromPath_ReturnsNull()
+    {
+        using var s = new CacheSandbox();
+        var bin = s.Dir("bin");
+
+        Assert.Null(CacheLocations.RunTool("pip cache dir", bin, TimeSpan.FromSeconds(5)));
+        Assert.Null(CacheLocations.RunTool("pip cache dir", "relative-dir;;", TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public void RunTool_Timeout_KillsAndReturnsNull()
+    {
+        using var s = new CacheSandbox();
+        var bin = s.Dir("bin");
+        var cache = s.Dir(@"elsewhere\npm-cache");
+        System.IO.File.WriteAllText(Path.Combine(bin, "npm.cmd"),
+            "@echo off\r\nping -n 30 127.0.0.1 >nul\r\necho " + cache + "\r\n");
+
+        var started = DateTime.UtcNow;
+        Assert.Null(CacheLocations.RunTool("npm config get cache", bin, TimeSpan.FromMilliseconds(500)));
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10));
+    }
+}

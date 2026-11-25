@@ -1,0 +1,231 @@
+using PcCleaner.Core.Suggestions;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Suggestions;
+
+public class CacheCleanerTests
+{
+    private static readonly DateTime Old = DateTime.UtcNow.AddDays(-30);
+
+    private static CacheRoot TempRoot(CacheSandbox s) => s.Locations().Roots().Single(r => r.Reason == ReasonCode.TempOld);
+
+    private static CacheEntry Entry(string path, long size = 0) => new(path, size, Old);
+
+    private static CleanResult Clean(CacheSandbox s, CacheRoot root, params CacheEntry[] entries) =>
+        new CacheCleaner(s.Locations(), s.Protection()).Clean(root, entries, CancellationToken.None);
+
+    [Fact]
+    public void Cleaner_NeverDeletesRootOrOutsideRoot()
+    {
+        using var s = new CacheSandbox();
+        var inRoot = s.File(@"temp\keep-root-content.tmp", 10, Old);
+        var outside = s.File(@"outside\x.bin", 10, Old);
+        var sibling = s.File(@"temp-sibling\y.bin", 10, Old); // shares the "temp" prefix but is not under it
+        var root = TempRoot(s);
+
+        var result = Clean(s, root,
+            Entry(root.Path),
+            Entry(root.Path + @"\"),
+            Entry(outside),
+            Entry(Path.Combine(root.Path, @"..\outside\x.bin")),
+            Entry(sibling),
+            Entry(@"relative\path"));
+
+        Assert.Equal(0, result.Cleaned);
+        Assert.Equal(0, result.FreedBytes);
+        Assert.Equal(6, result.Skipped.Count);
+        Assert.All(result.Skipped, k => Assert.Equal("failed", k.Reason));
+        Assert.True(File.Exists(inRoot));
+        Assert.True(File.Exists(outside));
+        Assert.True(File.Exists(sibling));
+        Assert.True(Directory.Exists(root.Path));
+    }
+
+    [Fact]
+    public void Cleaner_RootNotAllowListed_DeletesNothing()
+    {
+        using var s = new CacheSandbox();
+        var f = s.File(@"other\a.bin", 10, Old);
+        var fake = new CacheRoot(ReasonCode.TempOld, Path.Combine(s.Tree.Root, "other"), RequiresAdmin: false);
+
+        var result = Clean(s, fake, Entry(f, 10));
+
+        Assert.Equal("failed", Assert.Single(result.Skipped).Reason);
+        Assert.True(File.Exists(f));
+    }
+
+    [Fact]
+    public void Cleaner_DoesNotFollowJunction()
+    {
+        using var s = new CacheSandbox();
+        var outsideFile = s.File(@"outside\precious.bin", 1000, Old);
+        s.File(@"temp\entry\a.bin", 10, Old);
+        var link = s.Tree.Junction(@"temp\entry\link", "outside");
+        var root = TempRoot(s);
+
+        var result = Clean(s, root, Entry(Path.Combine(root.Path, "entry"), 10));
+
+        Assert.True(File.Exists(outsideFile));
+        Assert.False(Directory.Exists(link));
+        Assert.False(Directory.Exists(Path.Combine(root.Path, "entry")));
+        Assert.Equal(1, result.Cleaned);
+        Assert.Equal(10, result.FreedBytes);
+        Assert.Empty(result.Skipped);
+    }
+
+    [Fact]
+    public void Cleaner_EntryThatIsItselfAJunction_RemovesOnlyTheLink()
+    {
+        using var s = new CacheSandbox();
+        var outsideFile = s.File(@"outside\precious.bin", 1000, Old);
+        s.Dir("temp");
+        var link = s.Tree.Junction(@"temp\link", "outside");
+        var root = TempRoot(s);
+
+        var result = Clean(s, root, Entry(link));
+
+        Assert.True(File.Exists(outsideFile));
+        Assert.False(Directory.Exists(link));
+        Assert.Equal(1, result.Cleaned);
+        Assert.Equal(0, result.FreedBytes);
+    }
+
+    [Fact]
+    public void Cleaner_SkipsLockedFile_AndContinues()
+    {
+        using var s = new CacheSandbox();
+        var a = s.File(@"temp\a.bin", 100, Old);
+        var locked = s.File(@"temp\locked.bin", 200, Old);
+        var c = s.File(@"temp\c.bin", 300, Old);
+        var root = TempRoot(s);
+
+        CleanResult result;
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            result = Clean(s, root, Entry(a, 100), Entry(locked, 200), Entry(c, 300));
+
+        var skip = Assert.Single(result.Skipped);
+        Assert.Equal("in_use", skip.Reason);
+        Assert.Equal(locked, skip.Name, ignoreCase: true);
+        Assert.Equal(2, result.Cleaned);
+        Assert.Equal(400, result.FreedBytes);
+        Assert.False(File.Exists(a));
+        Assert.False(File.Exists(c));
+        Assert.True(File.Exists(locked));
+    }
+
+    [Fact]
+    public void Cleaner_PartiallyLockedDirectory_IsInUse_FreedBytesCountDeletedPart()
+    {
+        using var s = new CacheSandbox();
+        var free = s.File(@"temp\dir\free.bin", 100, Old);
+        var locked = s.File(@"temp\dir\sub\locked.bin", 200, Old);
+        var root = TempRoot(s);
+
+        CleanResult result;
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+            result = Clean(s, root, Entry(Path.Combine(root.Path, "dir"), 300));
+
+        Assert.Equal("in_use", Assert.Single(result.Skipped).Reason);
+        Assert.Equal(0, result.Cleaned);
+        Assert.Equal(100, result.FreedBytes);
+        Assert.False(File.Exists(free));
+        Assert.True(File.Exists(locked));
+    }
+
+    [Fact]
+    public void Cleaner_ReadOnlyFile_IsDeleted()
+    {
+        using var s = new CacheSandbox();
+        var ro = s.File(@"temp\ro.bin", 100, Old);
+        var nested = s.File(@"temp\dir\ro2.bin", 50, Old);
+        File.SetAttributes(ro, FileAttributes.ReadOnly);
+        File.SetAttributes(nested, FileAttributes.ReadOnly | FileAttributes.Hidden);
+        var root = TempRoot(s);
+
+        var result = Clean(s, root, Entry(ro, 100), Entry(Path.Combine(root.Path, "dir"), 50));
+
+        Assert.Empty(result.Skipped);
+        Assert.Equal(2, result.Cleaned);
+        Assert.Equal(150, result.FreedBytes);
+        Assert.False(File.Exists(ro));
+        Assert.False(Directory.Exists(Path.Combine(root.Path, "dir")));
+    }
+
+    [Fact]
+    public void Cleaner_SkipsProtectedEntry()
+    {
+        using var s = new CacheSandbox();
+        var keep = s.File(@"temp\keep.tmp", 10, Old);
+        var inner = s.File(@"temp\holder\inner\x.bin", 10, Old);
+        var free = s.File(@"temp\free.tmp", 10, Old);
+        var root = TempRoot(s);
+        var protection = s.Protection(keep, Path.GetDirectoryName(inner)!);
+
+        var result = new CacheCleaner(s.Locations(), protection).Clean(root,
+            [Entry(keep, 10), Entry(Path.Combine(root.Path, "holder"), 10), Entry(free, 10)], CancellationToken.None);
+
+        Assert.Equal(2, result.Skipped.Count);
+        Assert.All(result.Skipped, k => Assert.Equal("protected", k.Reason));
+        Assert.Equal(1, result.Cleaned);
+        Assert.True(File.Exists(keep));
+        Assert.True(File.Exists(inner));
+        Assert.False(File.Exists(free));
+    }
+
+    [Fact]
+    public void Cleaner_FreedBytes_IsActuallyDeleted()
+    {
+        using var s = new CacheSandbox();
+        s.File(@"temp\one.tmp", 100, Old);
+        s.File(@"temp\dir\a.bin", 200, Old);
+        s.File(@"temp\dir\sub\b.bin", 300, Old);
+        s.File(@"temp\claims-more.tmp", 50, Old);
+        var root = TempRoot(s);
+
+        var result = Clean(s, root,
+            Entry(Path.Combine(root.Path, "one.tmp"), 100),
+            Entry(Path.Combine(root.Path, "dir"), 500),
+            Entry(Path.Combine(root.Path, "claims-more.tmp"), 9999),
+            Entry(Path.Combine(root.Path, "already-gone.tmp"), 777));
+
+        Assert.Equal(650, result.FreedBytes);
+        Assert.Equal(4, result.Cleaned);
+        Assert.Empty(result.Skipped);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(root.Path));
+    }
+
+    [Fact]
+    public void Cleaner_Cancelled_StopsBetweenEntries_WithoutThrowing()
+    {
+        using var s = new CacheSandbox();
+        var a = s.File(@"temp\a.tmp", 10, Old);
+        var root = TempRoot(s);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var result = new CacheCleaner(s.Locations(), s.Protection()).Clean(root, [Entry(a, 10)], cts.Token);
+
+        Assert.Equal(0, result.Cleaned);
+        Assert.Equal(0, result.FreedBytes);
+        Assert.True(File.Exists(a));
+    }
+
+    [Fact]
+    public void Cleaner_DetectorEntries_RoundTrip()
+    {
+        using var s = new CacheSandbox();
+        var old = DateTime.UtcNow.AddDays(-10);
+        s.File(@"temp\old.tmp", 100, old);
+        var fresh = s.File(@"temp\fresh.tmp", 100, DateTime.UtcNow);
+        var locations = s.Locations();
+        var protection = s.Protection();
+        var root = TempRoot(s);
+        var entries = new CacheDetector(locations, protection).Entries(root, DateTime.UtcNow);
+
+        var result = new CacheCleaner(locations, protection).Clean(root, entries, CancellationToken.None);
+
+        Assert.Equal(1, result.Cleaned);
+        Assert.Equal(100, result.FreedBytes);
+        Assert.True(File.Exists(fresh));
+    }
+}
