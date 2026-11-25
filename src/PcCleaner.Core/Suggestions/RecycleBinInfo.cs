@@ -13,9 +13,9 @@ public interface IRecycleBinInfo
 
 public static class RecycleCapacity
 {
-    /// <summary>True only when the capacity is known, positive and at least <paramref name="sizeBytes"/>.</summary>
+    /// <summary>True only when the size is non-negative and the capacity is known, positive and at least <paramref name="sizeBytes"/>.</summary>
     public static bool Fits(long sizeBytes, long? capacityBytes) =>
-        capacityBytes is > 0 && sizeBytes <= capacityBytes.Value;
+        sizeBytes >= 0 && capacityBytes is > 0 && sizeBytes <= capacityBytes.Value;
 }
 
 public sealed class ShellRecycleBinInfo : IRecycleBinInfo
@@ -39,28 +39,50 @@ public sealed class ShellRecycleBinInfo : IRecycleBinInfo
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHEmptyRecycleBinW(IntPtr hwnd, string? pszRootPath, uint dwFlags);
 
-    public (long Bytes, long Count) Query(string driveRoot)
+    private readonly Func<string, (bool Ok, long Bytes, long Count)> _tryQuery;
+    private readonly Func<string, int> _empty;
+
+    public ShellRecycleBinInfo() : this(NativeTryQuery, NativeEmpty) { }
+
+    // Seam for unit tests; never used with the real bin in tests.
+    internal ShellRecycleBinInfo(Func<string, (bool Ok, long Bytes, long Count)> tryQuery, Func<string, int> empty)
+    {
+        _tryQuery = tryQuery;
+        _empty = empty;
+    }
+
+    private static (bool Ok, long Bytes, long Count) NativeTryQuery(string root)
     {
         try
         {
             var info = new SHQUERYRBINFO { cbSize = (uint)Marshal.SizeOf<SHQUERYRBINFO>() };
-            if (SHQueryRecycleBinW(driveRoot, ref info) != 0) return (0, 0);
-            return (Math.Max(0, info.i64Size), Math.Max(0, info.i64NumItems));
+            if (SHQueryRecycleBinW(root, ref info) != 0) return (false, 0, 0);
+            return (true, Math.Max(0, info.i64Size), Math.Max(0, info.i64NumItems));
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or MarshalDirectiveException)
         {
-            return (0, 0);
+            return (false, 0, 0);
         }
+    }
+
+    private static int NativeEmpty(string root) =>
+        SHEmptyRecycleBinW(IntPtr.Zero, root, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
+
+    public (long Bytes, long Count) Query(string driveRoot)
+    {
+        var (ok, bytes, count) = _tryQuery(driveRoot);
+        return ok ? (bytes, count) : (0, 0);
     }
 
     public bool Empty(string driveRoot, out string? error)
     {
         try
         {
-            // Emptying an already-empty bin can return a failure HRESULT on some builds.
-            if (Query(driveRoot).Count == 0) { error = null; return true; }
-            var hr = SHEmptyRecycleBinW(IntPtr.Zero, driveRoot,
-                SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
+            // Emptying an already-empty bin can return a failure HRESULT on some builds,
+            // but a failed query must not be mistaken for "empty".
+            var (ok, _, count) = _tryQuery(driveRoot);
+            if (ok && count == 0) { error = null; return true; }
+            var hr = _empty(driveRoot);
             if (hr != 0) { error = $"SHEmptyRecycleBin 0x{hr:X8}"; return false; }
             error = null;
             return true;
