@@ -51,6 +51,91 @@ public class LeftoverDetectorTests
     }
 
     [Fact]
+    public void Leftover_UnderLocalLow_IsSuspiciousAndUnselected()
+    {
+        // R20: LocalLow is where games keep their data (saves, profiles): never preselected.
+        var t = new TreeBuilder();
+        t.Dir(LocalLow + @"\OldGame", 30 * MB, Old);
+        t.Dir(Roaming + @"\Postman", 30 * MB, Old);
+
+        var found = Detector().Find(t.Scan(), Now).ToDictionary(c => c.Name);
+
+        Assert.Equal(Confidence.Suspicious, found["OldGame"].Confidence);
+        Assert.False(found["OldGame"].DefaultSelected);
+        Assert.Equal(Confidence.Certain, found["Postman"].Confidence);
+        Assert.True(found["Postman"].DefaultSelected);
+    }
+
+    [Theory]
+    [InlineData(@"\Saved")]
+    [InlineData(@"\WWE2K24\SaveGames")]
+    [InlineData(@"\a\b\saves")]                 // third level, any case
+    [InlineData(@"\Profiles")]
+    [InlineData(@"\Chromium\User Data")]
+    public void Leftover_HoldingSaveOrProfileFolder_IsSuspiciousAndUnselected(string sub)
+    {
+        var t = new TreeBuilder();
+        t.Dir(Local + @"\OldGame", 50 * MB, Old);
+        t.Dir(Local + @"\OldGame" + sub, 0, Old);
+
+        var c = Assert.Single(Detector().Find(t.Scan(), Now));
+
+        Assert.Equal(Confidence.Suspicious, c.Confidence);
+        Assert.False(c.DefaultSelected);
+    }
+
+    [Fact]
+    public void Leftover_SaveFolderDeeperThanThreeLevels_DoesNotCount()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Local + @"\OldTool", 50 * MB, Old);
+        t.Dir(Local + @"\OldTool\a\b\c\Saved", 0, Old);
+        t.Dir(Local + @"\OldTool\SavedState", 0, Old);  // whole name only
+
+        var c = Assert.Single(Detector().Find(t.Scan(), Now));
+
+        Assert.Equal(Confidence.Certain, c.Confidence);
+        Assert.True(c.DefaultSelected);
+    }
+
+    [Fact]
+    public void Leftover_HoldingLargeSavFileInScan_IsSuspicious()
+    {
+        var t = new TreeBuilder();
+        t.Dir(Local + @"\OldGame", 50 * MB, Old);
+        t.File(Local + @"\OldGame\slot\profile1.SAV", 2 * MB, Old);
+
+        Assert.Equal(Confidence.Suspicious, Assert.Single(Detector().Find(t.Scan(), Now)).Confidence);
+    }
+
+    [Fact]
+    public void Leftover_SmallSavFileOnDisk_IsSuspicious_DeeperOneOrLinkedOneIsNot()
+    {
+        // *.sav files are usually under 1 MB (not in the scan tree): the live folder is checked too, three levels deep,
+        // without entering reparse points.
+        using var tree = new TempTree();
+        var local = Path.Combine(tree.Root, "Local");
+        var env = new FakeEnvironmentInfo { UserProfile = Path.Combine(tree.Root, "profile"), LocalAppData = local };
+        var store = new SettingsStore(Path.Combine(tree.Root, "settings.json"));
+        var detector = new LeftoverDetector(env, new ProtectionService(new FakeEnvironmentInfo(), store),
+            new FakeInstalledPrograms(Unrelated));
+        tree.File(@"Local\SaveGame\a\b\slot1.sav", 10);           // level 3: counts
+        tree.File(@"Local\DeepTool\a\b\c\slot1.sav", 10);         // level 4: does not
+        tree.File(@"elsewhere\x\y.sav", 10);
+        tree.File(@"Local\LinkTool\readme.txt", 10);
+        tree.Junction(@"Local\LinkTool\link", "elsewhere");      // never entered
+        var t = new TreeBuilder();
+        foreach (var name in new[] { "SaveGame", "DeepTool", "LinkTool" })
+            t.Dir(Path.Combine(local, name), 50 * MB, Old);
+
+        var found = detector.Find(t.Scan(), Now).ToDictionary(c => c.Name, c => c.Confidence);
+
+        Assert.Equal(Confidence.Suspicious, found["SaveGame"]);
+        Assert.Equal(Confidence.Certain, found["DeepTool"]);
+        Assert.Equal(Confidence.Certain, found["LinkTool"]);
+    }
+
+    [Fact]
     public void Leftover_EmptyProgramInventory_FindsNothing()
     {
         var t = new TreeBuilder();

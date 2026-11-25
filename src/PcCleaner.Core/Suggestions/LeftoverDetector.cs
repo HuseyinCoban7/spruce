@@ -24,8 +24,17 @@ public sealed class LeftoverDetector
         "Data", "Logs", "Cache", "Config", "Local", "Roaming", "Settings", "Backup", "Temp2",
     };
 
+    /// <summary>Folder names that suggest saves or profiles (R20): such leftovers are never preselected.</summary>
+    private static readonly HashSet<string> UserDataFolderNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Saved", "SaveGames", "Saves", "Profiles", "User Data",
+    };
+
+    private const int SaveSearchDepth = 3;
+
     private readonly ProtectionService _protection;
     private readonly IInstalledPrograms _programs;
+    private readonly string? _localLow;
     private readonly string[] _roots;
     private readonly string[] _excludedRoots;
     private readonly string? _programData;
@@ -43,6 +52,7 @@ public sealed class LeftoverDetector
         _roots = NormalizeAll([env.RoamingAppData, env.LocalAppData, localLow, env.ProgramData]);
         _excludedRoots = NormalizeAll(excludedRoots ?? []);
         _programData = NormalizeAll([env.ProgramData]).FirstOrDefault();
+        _localLow = NormalizeAll([localLow]).FirstOrDefault();
         MarkerRoots = new BroadMarkerRoots(env);
     }
 
@@ -73,7 +83,8 @@ public sealed class LeftoverDetector
                 if (ContainsProtectedFile(dir)) continue;
                 if (ProgramMatcher.IsInstalled(dir.Name, dir.FullPath, installed)) continue;
 
-                var confidence = MatcherCanVouchFor(dir.Name) ? Confidence.Certain : Confidence.Suspicious;
+                var confidence = MatcherCanVouchFor(dir.Name) && !MayHoldUserData(rootPath, dir)
+                    ? Confidence.Certain : Confidence.Suspicious;
                 result.Add(new Candidate(SuggestionCategory.Leftovers, dir.Name, dir.FullPath, dir.SizeBytes, dir.NewestWriteUtc,
                     ReasonCode.NotInstalled, confidence, DefaultSelected: confidence == Confidence.Certain,
                     // Recycling below ProgramData usually needs elevation (R6); the engine decides what that means now.
@@ -83,6 +94,61 @@ public sealed class LeftoverDetector
 
         return result.OrderByDescending(c => c.SizeBytes).ThenBy(c => c.FullPath, StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    /// <summary>
+    /// True when the folder may hold saves or profiles (R20): it is under LocalLow (games), or within three levels it
+    /// holds a folder named like save / profile data or a <c>*.sav</c> file. Checked in the scan tree and, for small
+    /// files the tree does not list, on disk without entering reparse points; an unreadable folder counts as "may".
+    /// </summary>
+    private bool MayHoldUserData(string rootPath, DirNode dir)
+    {
+        if (_localLow is not null && rootPath.Equals(_localLow, StringComparison.OrdinalIgnoreCase)) return true;
+
+        var stack = new Stack<(DirNode Node, int Depth)>();
+        stack.Push((dir, 0));
+        while (stack.Count > 0)
+        {
+            var (n, depth) = stack.Pop();
+            if (depth > 0 && UserDataFolderNames.Contains(n.Name)) return true;
+            if (depth < SaveSearchDepth)
+                foreach (var f in n.LargeFiles)
+                    if (IsSaveFile(f.Name)) return true;
+            if (depth < SaveSearchDepth)
+                foreach (var c in n.Children) stack.Push((c, depth + 1));
+        }
+        return MayHoldUserDataOnDisk(dir.FullPath);
+    }
+
+    private static bool MayHoldUserDataOnDisk(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path)) return false; // gone: the clean step reports it as not found
+            var stack = new Stack<(DirectoryInfo Dir, int Depth)>();
+            stack.Push((new DirectoryInfo(path), 0));
+            while (stack.Count > 0)
+            {
+                var (d, depth) = stack.Pop();
+                if (CacheDetector.IsReparse(d)) continue;
+                foreach (var c in d.EnumerateFileSystemInfos("*", CacheDetector.ListAll))
+                {
+                    if (c is DirectoryInfo sub)
+                    {
+                        if (UserDataFolderNames.Contains(sub.Name)) return true;
+                        if (depth + 1 < SaveSearchDepth && !CacheDetector.IsReparse(sub)) stack.Push((sub, depth + 1));
+                    }
+                    else if (IsSaveFile(c.Name)) return true;
+                }
+            }
+            return false;
+        }
+        catch (Exception)
+        {
+            return true; // cannot tell: do not preselect
+        }
+    }
+
+    private static bool IsSaveFile(string name) => name.EndsWith(".sav", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsWindowsName(string name) =>
         WindowsNames.Contains(name) || name.StartsWith("regid.", StringComparison.OrdinalIgnoreCase);
