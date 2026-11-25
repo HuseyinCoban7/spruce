@@ -27,11 +27,18 @@ public sealed class CacheDetector
 
     private readonly CacheLocations _locations;
     private readonly ProtectionService _protection;
+    private readonly Func<IReadOnlyList<string>>? _pendingRenames;
 
-    public CacheDetector(CacheLocations locations, ProtectionService protection)
+    /// <param name="pendingRenames">
+    /// Source of the raw <c>PendingFileRenameOperations(2)</c> strings (production:
+    /// <see cref="PendingFileRenames.ReadRegistry"/>); it throws when they cannot be read. Without a source, or when it
+    /// fails, Windows Temp offers nothing (fail closed, R23).
+    /// </param>
+    public CacheDetector(CacheLocations locations, ProtectionService protection, Func<IReadOnlyList<string>>? pendingRenames = null)
     {
         _locations = locations;
         _protection = protection;
+        _pendingRenames = pendingRenames;
     }
 
     public IReadOnlyList<Candidate> Find(bool isElevated, DateTime nowUtc)
@@ -39,6 +46,15 @@ public sealed class CacheDetector
         var result = new List<Candidate>();
         foreach (var root in _locations.Roots())
         {
+            if (root.Reason == ReasonCode.WindowsTemp && !isElevated)
+            {
+                // Windows\Temp cannot be listed without elevation: show the row, size unknown, never selected (R23).
+                if (_locations.IsWindowsTempRoot(root))
+                    result.Add(new Candidate(SuggestionCategory.Caches, Label(root.Reason), root.Path, 0, null, root.Reason,
+                        Confidence.Certain, DefaultSelected: false, IsPersonal: false, RequiresAdmin: true, SizeUnknown: true));
+                continue;
+            }
+
             var entries = Entries(root, nowUtc);
             var total = entries.Sum(e => e.SizeBytes);
             if (total <= 0) continue;
@@ -57,7 +73,13 @@ public sealed class CacheDetector
         try
         {
             var rootDir = new DirectoryInfo(PathUtil.Normalize(root.Path));
-            if (!NoFollowFs.IsExactDirectory(rootDir.FullName) || _protection.Check(rootDir.FullName) is not null) return [];
+            // The Windows Temp carve-out (R23) is decided by the reason AND the exact <WindowsDir>\Temp path from the
+            // environment; a Windows Temp reason on any other path is refused.
+            var windowsTemp = root.Reason == ReasonCode.WindowsTemp;
+            if (windowsTemp && !_locations.IsWindowsTempRoot(root)) return [];
+            if (!NoFollowFs.IsExactDirectory(rootDir.FullName) || Check(rootDir.FullName, windowsTemp) is not null) return [];
+            IReadOnlyList<string>? pending = null;
+            if (windowsTemp && (pending = ReadPendingRenames()) is null) return [];
 
             IEnumerable<FileSystemInfo> candidates;
             TimeSpan? maxAge;
@@ -93,7 +115,9 @@ public sealed class CacheDetector
                 if (!TryMeasure(item, out var size, out var lastUsed, out var holdsMarker)) continue;
                 if (skipProjects && holdsMarker) continue;
                 if (maxAge is { } age && (!AgeBuckets.IsValid(lastUsed) || lastUsed > nowUtc - age)) continue;
-                if (IsProtected(item)) continue;
+                if (IsProtected(item, windowsTemp)) continue;
+                // Scheduled to be moved / replaced at the next boot: the entry is, or contains, a source or target.
+                if (pending is not null && pending.Any(p => PathUtil.IsSameOrUnder(p, item.FullName))) continue;
                 result.Add(new CacheEntry(item.FullName, size, lastUsed));
             }
             return result.OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToList();
@@ -104,9 +128,20 @@ public sealed class CacheDetector
         }
     }
 
-    private bool IsProtected(FileSystemInfo item)
+    /// <summary>Raw pending operations as comparable paths, read once per call; null (offer nothing) on any failure.</summary>
+    private IReadOnlyList<string>? ReadPendingRenames()
     {
-        if (_protection.Check(item.FullName) is not null) return true;
+        if (_pendingRenames is null) return null;
+        try { return PendingFileRenames.ToPaths(_pendingRenames() ?? throw new InvalidOperationException("no list")); }
+        catch (Exception) { return null; }
+    }
+
+    private ProtectionInfo? Check(string path, bool windowsTemp) =>
+        windowsTemp ? _protection.CheckInWindowsTemp(path) : _protection.Check(path);
+
+    private bool IsProtected(FileSystemInfo item, bool windowsTemp)
+    {
+        if (Check(item.FullName, windowsTemp) is not null) return true;
         return item is DirectoryInfo && !IsReparse(item) && _protection.FindRuleRootWithin(item.FullName) is not null;
     }
 

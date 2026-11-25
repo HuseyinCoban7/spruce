@@ -96,11 +96,16 @@ public sealed class SuggestionRig : IDisposable
     public string Data => Path.Combine(Tree.Root, "data");
     public string TempDir => Path.Combine(Tree.Root, "temp");
     public FakeEnvironmentInfo Env { get; }
-    public ProtectionService Protection { get; }
+    /// <summary>Rules of a default (C:\Users\u) machine unless a test swaps in others (e.g. <see cref="SandboxProtection"/>).</summary>
+    public ProtectionService Protection { get; set; }
     public ScriptedBin Bin { get; } = new();
     public FakeRecycleBinInfo BinInfo { get; } = new();
     public TreeBuilder T { get; } = new();
+    /// <summary>Whether the process counts as elevated (engine and cache locations; set before <see cref="Engine"/>).</summary>
     public bool Elevated { get; set; }
+    public string WinTemp => Path.Combine(Env.WindowsDir, "Temp");
+    /// <summary>Raw PendingFileRenameOperations strings seen by the cache detector; nothing pending by default.</summary>
+    public Func<IReadOnlyList<string>> PendingRenames { get; set; } = () => [];
     public int StaleMonths { get; set; } = 6;
     public IInstalledPrograms Programs { get; set; } = new FakeInstalledPrograms(new InstalledProgram("Qwxyz Placeholder", null, null));
 
@@ -150,18 +155,26 @@ public sealed class SuggestionRig : IDisposable
     public string TempFile(string name, long size) =>
         Tree.File(Path.GetRelativePath(Tree.Root, Path.Combine(TempDir, name)), size, Old, Old);
 
+    /// <summary>A real old file in the sandbox Windows Temp folder (8+ days old).</summary>
+    public string WinTempFile(string name, long size) =>
+        Tree.File(Path.GetRelativePath(Tree.Root, Path.Combine(WinTemp, name)), size, Old, Old);
+
+    /// <summary>Protection rules built from the sandbox machine itself: its Windows directory is protected like C:\Windows.</summary>
+    public ProtectionService SandboxProtection() =>
+        new(Env, new SettingsStore(Path.Combine(Tree.Root, "settings-sandbox-" + Guid.NewGuid().ToString("N") + ".json")));
+
     public ScanResult Scan() => T.Scan();
 
     /// <param name="leftoverEnv">Environment of the leftover detector (it also decides the broad marker roots, R14).</param>
     /// <param name="sandboxFloor">False: live ancestor checks run up to the real drive root, as in production.</param>
     public SuggestionEngine Engine(IEnvironmentInfo? leftoverEnv = null, bool sandboxFloor = true)
     {
-        var locations = new CacheLocations(Env, _ => null, TempDir, isElevated: false);
+        var locations = new CacheLocations(Env, _ => null, TempDir, isElevated: Elevated);
         var personal = new PersonalDataClassifier(Env);
         var cacheRoots = locations.Roots().Select(r => r.Path).ToList();
         var leftovers = new LeftoverDetector(leftoverEnv ?? Env, Protection, Programs, cacheRoots);
         var stale = new StaleFileDetector(Env, Protection, personal, cacheRoots);
-        var caches = new CacheDetector(locations, Protection);
+        var caches = new CacheDetector(locations, Protection, () => PendingRenames());
         var cleaner = new CacheCleaner(locations, Protection);
         var actions = new DiskActions(Protection, personal, Bin);
         return new SuggestionEngine(leftovers, stale, caches, locations, cleaner, actions, Bin, BinInfo,

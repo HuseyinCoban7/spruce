@@ -74,7 +74,8 @@ public partial class App : Application
                     new StorePackagePrograms(Path.Combine(env.LocalAppData, "Packages"))),
                 excludedRoots: cacheRoots);
             return new SuggestionEngine(leftovers, new StaleFileDetector(env, protection, personal, excludedRoots: cacheRoots),
-                new CacheDetector(cacheLocations, protection), cacheLocations, new CacheCleaner(cacheLocations, protection),
+                new CacheDetector(cacheLocations, protection, PendingFileRenames.ReadRegistry), cacheLocations,
+                new CacheCleaner(cacheLocations, protection),
                 actions, recycleBin, new ShellRecycleBinInfo(),
                 staleMonths: () => settingsStore.Load().StaleThresholdMonths,
                 isElevated: () => appHost.IsElevated,

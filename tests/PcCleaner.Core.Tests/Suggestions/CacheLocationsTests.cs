@@ -231,6 +231,39 @@ public class CacheLocationsTests
     }
 
     [Fact]
+    public void Locations_WindowsTemp_AllowListedOnlyWhenElevated()
+    {
+        // R23: the row is shown without elevation (Roots), but only an elevated process may clean it.
+        using var s = new CacheSandbox();
+        s.Dir(@"win\Temp");
+        s.Dir("temp");
+
+        var plain = s.Locations();
+        var winTemp = Root(plain.Roots(), ReasonCode.WindowsTemp)!;
+        Assert.False(plain.IsAllowListed(winTemp));
+        Assert.True(plain.IsAllowListed(Root(plain.Roots(), ReasonCode.TempOld)!));
+
+        var elevated = s.Locations(isElevated: true);
+        Assert.True(elevated.IsAllowListed(Root(elevated.Roots(), ReasonCode.WindowsTemp)!));
+    }
+
+    [Fact]
+    public void Locations_IsWindowsTempRoot_OnlyTheExactWindowsTempPath()
+    {
+        using var s = new CacheSandbox();
+        s.Dir(@"win\Temp\sub");
+        var loc = s.Locations(isElevated: true);
+        var exact = Path.Combine(s.WinDir, "Temp");
+
+        Assert.Equal(exact, loc.WindowsTempPath, ignoreCase: true);
+        Assert.True(loc.IsWindowsTempRoot(new CacheRoot(ReasonCode.WindowsTemp, exact.ToUpperInvariant() + @"\", true)));
+        Assert.False(loc.IsWindowsTempRoot(new CacheRoot(ReasonCode.WindowsTemp, Path.Combine(exact, "sub"), true)));
+        Assert.False(loc.IsWindowsTempRoot(new CacheRoot(ReasonCode.WindowsTemp, s.WinDir, true)));
+        Assert.False(loc.IsWindowsTempRoot(new CacheRoot(ReasonCode.TempOld, exact, true)));
+        Assert.False(loc.IsWindowsTempRoot(new CacheRoot(ReasonCode.WindowsTemp, "relative", true)));
+    }
+
+    [Fact]
     public void RunTool_UnknownCommand_ReturnsNull()
     {
         Assert.Null(CacheLocations.RunTool("cmd /c del x"));

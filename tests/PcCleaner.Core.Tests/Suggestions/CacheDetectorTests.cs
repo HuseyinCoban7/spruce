@@ -225,38 +225,6 @@ public class CacheDetectorTests
     }
 
     [Fact]
-    public void Detector_WindowsTemp_RequiresAdmin_WhenNotElevated()
-    {
-        using var s = new CacheSandbox();
-        var old = Now.AddDays(-10);
-        s.File(@"win\Temp\a.log", 300, old);
-        s.File(@"temp\b.tmp", 100, old.AddDays(-1));
-        s.File(@"temp\c.tmp", 50, old);
-        var detector = new CacheDetector(s.Locations(), s.Protection());
-
-        var notElevated = detector.Find(isElevated: false, Now);
-        var win = notElevated.Single(c => c.Reason == ReasonCode.WindowsTemp);
-        Assert.True(win.RequiresAdmin);
-        Assert.False(win.DefaultSelected);
-        Assert.Equal(300, win.SizeBytes);
-        Assert.Equal(SuggestionCategory.Caches, win.Category);
-        Assert.Equal(Path.Combine(s.WinDir, "Temp"), win.FullPath, ignoreCase: true);
-
-        var temp = notElevated.Single(c => c.Reason == ReasonCode.TempOld);
-        Assert.False(temp.RequiresAdmin);
-        Assert.True(temp.DefaultSelected);
-        Assert.Equal(150, temp.SizeBytes);
-        Assert.Equal("Temp", temp.Name);
-        Assert.Equal(Confidence.Certain, temp.Confidence);
-        Assert.False(temp.IsPersonal);
-        Assert.Equal(old, temp.LastUsedUtc!.Value, TimeSpan.FromSeconds(2));
-
-        var elevatedWin = detector.Find(isElevated: true, Now).Single(c => c.Reason == ReasonCode.WindowsTemp);
-        Assert.False(elevatedWin.RequiresAdmin);
-        Assert.True(elevatedWin.DefaultSelected);
-    }
-
-    [Fact]
     public void Detector_RootWithoutBytes_IsNotACandidate()
     {
         using var s = new CacheSandbox();
@@ -266,17 +234,185 @@ public class CacheDetectorTests
         Assert.Empty(new CacheDetector(s.Locations(), s.Protection()).Find(isElevated: true, Now));
     }
 
-    [Fact]
-    public void Detector_WindowsTempUnderProtectedWindowsDir_IsNotSuggested()
+    // ---- Windows\Temp (R23) ----
+    // These detectors use the protection rules of the sandbox machine itself, so the sandbox Windows directory is
+    // protected exactly like the real one and the carve-out is what lets Windows\Temp entries through.
+
+    private static readonly Func<IReadOnlyList<string>> NoPending = () => [];
+
+    private static ProtectionService SandboxRules(CacheSandbox s, params string[] userPaths)
     {
-        // With the real rules the Windows directory is protected as a whole subtree, so nothing under Windows\Temp
-        // can be an entry (fail closed). The protection here is built from the sandbox environment itself.
+        var p = new ProtectionService(s.Env, new SettingsStore(Path.Combine(s.Tree.Root, "settings-" + Guid.NewGuid().ToString("N") + ".json")));
+        foreach (var u in userPaths) p.AddUserPath(u);
+        return p;
+    }
+
+    private static string WinTemp(CacheSandbox s) => Path.Combine(s.WinDir, "Temp");
+
+    [Fact]
+    public void WindowsTemp_Elevated_OldEntriesOffered_FreshAndProjectsNot()
+    {
+        using var s = new CacheSandbox();
+        var old = Now.AddDays(-10);
+        s.File(@"win\Temp\old.log", 300, old);
+        s.File(@"win\Temp\fresh.log", 50, Now.AddDays(-2));
+        s.File(@"win\Temp\olddir\a.bin", 200, old);
+        s.Age(@"win\Temp\olddir", old);
+        s.File(@"win\Temp\proj\.git\HEAD", 10, old);
+        s.Age(@"win\Temp\proj\.git", old);
+        s.Age(@"win\Temp\proj", old);
+        var detector = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s), NoPending);
+
+        var root = RootOf(s, ReasonCode.WindowsTemp);
+        Assert.Equal(["old.log", "olddir"], Names(detector.Entries(root, Now), WinTemp(s)));
+
+        var c = detector.Find(isElevated: true, Now).Single(x => x.Reason == ReasonCode.WindowsTemp);
+        Assert.Equal(500, c.SizeBytes);
+        Assert.False(c.SizeUnknown);
+        Assert.False(c.RequiresAdmin);
+        Assert.True(c.DefaultSelected);
+        Assert.Equal(SuggestionCategory.Caches, c.Category);
+        Assert.Equal(WinTemp(s), c.FullPath, ignoreCase: true);
+    }
+
+    [Fact]
+    public void WindowsTemp_ProjectMarkerInTheRootItself_OffersNothing()
+    {
+        using var s = new CacheSandbox();
+        s.File(@"win\Temp\old.log", 300, Now.AddDays(-10));
+        s.File(@"win\Temp\package.json", 10, Now.AddDays(-10));
+
+        var detector = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s), NoPending);
+
+        Assert.Empty(detector.Entries(RootOf(s, ReasonCode.WindowsTemp), Now));
+    }
+
+    [Fact]
+    public void WindowsTemp_PendingRenameSourcesAndTargets_AreNotEntries()
+    {
+        using var s = new CacheSandbox();
+        var old = Now.AddDays(-10);
+        var pending = s.File(@"win\Temp\pending.tmp", 10, old);                 // a source
+        var inside = s.File(@"win\Temp\setup\payload.dll", 10, old);            // a target inside a folder
+        s.Age(@"win\Temp\setup", old);
+        s.File(@"win\Temp\free.tmp", 10, old);
+        s.File(@"win\Temp\Other\x.bin", 10, old);
+        s.Age(@"win\Temp\Other", old);
+        var elsewhere = Path.Combine(s.Tree.Root, "elsewhere", "target.dll");
+        var raw = new List<string>
+        {
+            @"\??\" + pending.ToUpperInvariant(), "",                               // case-insensitive; empty = delete
+            @"\??\" + elsewhere, @"!\??\" + inside,                                 // "!" = replace flag
+        };
+
+        var detector = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s), () => raw);
+
+        Assert.Equal(["free.tmp", "Other"], Names(detector.Entries(RootOf(s, ReasonCode.WindowsTemp), Now), WinTemp(s)));
+    }
+
+    [Fact]
+    public void WindowsTemp_PendingRenameReadError_OffersNothing()
+    {
+        using var s = new CacheSandbox();
+        s.File(@"win\Temp\old.log", 300, Now.AddDays(-10));
+        var root = RootOf(s, ReasonCode.WindowsTemp);
+
+        var throwing = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s), () => throw new UnauthorizedAccessException());
+        Assert.Empty(throwing.Entries(root, Now));
+        Assert.DoesNotContain(throwing.Find(isElevated: true, Now), c => c.Reason == ReasonCode.WindowsTemp);
+
+        var unplaceable = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s),
+            () => [@"\??\Volume{01234567-89ab-cdef-0123-456789abcdef}\Windows\Temp\old.log", ""]);
+        Assert.Empty(unplaceable.Entries(root, Now));
+
+        var noSource = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s));
+        Assert.Empty(noSource.Entries(root, Now));
+    }
+
+    [Fact]
+    public void WindowsTemp_UserRuleInside_StillProtects()
+    {
+        using var s = new CacheSandbox();
+        var old = Now.AddDays(-10);
+        s.File(@"win\Temp\keep.log", 10, old);
+        s.File(@"win\Temp\holder\inner\x.bin", 10, old);
+        s.Age(@"win\Temp\holder\inner", old);
+        s.Age(@"win\Temp\holder", old);
+        s.File(@"win\Temp\free.log", 10, old);
+        var rules = SandboxRules(s, Path.Combine(WinTemp(s), "keep.log"), Path.Combine(WinTemp(s), @"holder\inner"));
+
+        var detector = new CacheDetector(s.Locations(isElevated: true), rules, NoPending);
+
+        Assert.Equal(["free.log"], Names(detector.Entries(RootOf(s, ReasonCode.WindowsTemp), Now), WinTemp(s)));
+    }
+
+    [Fact]
+    public void WindowsTemp_CarveOutIsKeyedOnTheExactRoot_NotOnCallerStrings()
+    {
+        using var s = new CacheSandbox();
+        var old = Now.AddDays(-10);
+        s.File(@"win\Temp\old.log", 10, old);
+        s.File(@"win\Temp\sub\a.log", 10, old);
+        s.Age(@"win\Temp\sub", old);
+        s.File(@"win\other\b.log", 10, old);
+        var detector = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s), NoPending);
+
+        // Another reason on the Windows Temp path: the full rules apply (System "Windows").
+        Assert.Empty(detector.Entries(new CacheRoot(ReasonCode.TempOld, WinTemp(s), false), Now));
+        // The Windows Temp reason on any other path is refused outright.
+        Assert.Empty(detector.Entries(new CacheRoot(ReasonCode.WindowsTemp, Path.Combine(WinTemp(s), "sub"), true), Now));
+        Assert.Empty(detector.Entries(new CacheRoot(ReasonCode.WindowsTemp, Path.Combine(s.WinDir, "other"), true), Now));
+        Assert.Empty(detector.Entries(new CacheRoot(ReasonCode.WindowsTemp, s.TempDir, true), Now));
+    }
+
+    [Fact]
+    public void WindowsTemp_NotElevated_RowWithUnknownSize_NeedsAdmin_NotSelected()
+    {
         using var s = new CacheSandbox();
         s.File(@"win\Temp\a.log", 300, Now.AddDays(-10));
-        var protection = new ProtectionService(s.Env, new SettingsStore(Path.Combine(s.Tree.Root, "settings.json")));
+        s.File(@"temp\b.tmp", 100, Now.AddDays(-11));
+        var reads = 0;
+        var detector = new CacheDetector(s.Locations(), SandboxRules(s), () => { reads++; return []; });
 
-        var candidates = new CacheDetector(s.Locations(), protection).Find(isElevated: true, Now);
+        var found = detector.Find(isElevated: false, Now);
 
-        Assert.DoesNotContain(candidates, c => c.Reason == ReasonCode.WindowsTemp);
+        var win = found.Single(c => c.Reason == ReasonCode.WindowsTemp);
+        Assert.True(win.RequiresAdmin);
+        Assert.True(win.SizeUnknown);
+        Assert.Equal(0, win.SizeBytes);
+        Assert.Null(win.LastUsedUtc);
+        Assert.False(win.DefaultSelected);
+        Assert.Equal(SuggestionCategory.Caches, win.Category);
+        Assert.Equal(WinTemp(s), win.FullPath, ignoreCase: true);
+        Assert.Equal(0, reads); // nothing listed or read without elevation
+
+        var temp = found.Single(c => c.Reason == ReasonCode.TempOld);
+        Assert.False(temp.RequiresAdmin);
+        Assert.False(temp.SizeUnknown);
+        Assert.True(temp.DefaultSelected);
+        Assert.Equal(100, temp.SizeBytes);
+        Assert.Equal("Temp", temp.Name);
+        Assert.Equal(Confidence.Certain, temp.Confidence);
+        Assert.False(temp.IsPersonal);
+    }
+
+    [Fact]
+    public void WindowsTemp_NotElevated_EmptyOrMissingRoot()
+    {
+        using var s = new CacheSandbox();
+        s.File(@"temp\b.tmp", 100, Now.AddDays(-11));
+        var detector = new CacheDetector(s.Locations(), SandboxRules(s), NoPending);
+
+        Assert.DoesNotContain(detector.Find(isElevated: false, Now), c => c.Reason == ReasonCode.WindowsTemp); // no win\Temp
+    }
+
+    [Fact]
+    public void WindowsTemp_ElevatedWithNothingOldEnough_NoRow()
+    {
+        using var s = new CacheSandbox();
+        s.File(@"win\Temp\fresh.log", 300, Now.AddDays(-1));
+        var detector = new CacheDetector(s.Locations(isElevated: true), SandboxRules(s), NoPending);
+
+        Assert.DoesNotContain(detector.Find(isElevated: true, Now), c => c.Reason == ReasonCode.WindowsTemp);
     }
 }

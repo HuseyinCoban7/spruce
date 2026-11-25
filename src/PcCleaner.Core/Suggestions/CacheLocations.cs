@@ -29,6 +29,7 @@ public sealed class CacheLocations
     private readonly Lazy<string?> _pipTool;
     private readonly string[] _baseFolders;
     private readonly BroadMarkerRoots _broadRoots;
+    private readonly bool _elevated;
 
     /// <param name="isElevated">
     /// Defaults to <see cref="Environment.IsPrivilegedProcess"/>. An elevated process never runs npm / pip (a user-writable
@@ -39,7 +40,7 @@ public sealed class CacheLocations
         _env = env;
         _broadRoots = new BroadMarkerRoots(env);
         _tempPath = tempPath ?? Path.GetTempPath();
-        var elevated = isElevated ?? Environment.IsPrivilegedProcess;
+        var elevated = _elevated = isElevated ?? Environment.IsPrivilegedProcess;
         _npmTool = new Lazy<string?>(() => elevated ? null : SafeRun(runTool, NpmCommand));
         _pipTool = new Lazy<string?>(() => elevated ? null : SafeRun(runTool, PipCommand));
 
@@ -54,6 +55,26 @@ public sealed class CacheLocations
             .Select(Absolute).OfType<string>()
             .Select(b => LongForm(b) ?? b)
             .ToArray();
+
+        WindowsTempPath = string.IsNullOrWhiteSpace(env.WindowsDir) ? null
+            : LongForm(Absolute(System.IO.Path.Combine(env.WindowsDir, "Temp")));
+    }
+
+    /// <summary>Whether this process is elevated (as given at construction).</summary>
+    internal bool IsElevated => _elevated;
+
+    /// <summary><c>&lt;WindowsDir&gt;\Temp</c> in normalized long form (from the environment, never from a caller), or null.</summary>
+    public string? WindowsTempPath { get; }
+
+    /// <summary>
+    /// True only for a <see cref="ReasonCode.WindowsTemp"/> root whose path is exactly <see cref="WindowsTempPath"/>:
+    /// the one root the Windows Temp protection carve-out (<see cref="ProtectionService.CheckInWindowsTemp"/>) is for.
+    /// </summary>
+    public bool IsWindowsTempRoot(CacheRoot root)
+    {
+        if (root is null || root.Reason != ReasonCode.WindowsTemp || WindowsTempPath is null) return false;
+        var p = Absolute(root.Path);
+        return p is not null && p.Equals(WindowsTempPath, StringComparison.OrdinalIgnoreCase);
     }
 
     public IReadOnlyList<CacheRoot> Roots()
@@ -67,7 +88,7 @@ public sealed class CacheLocations
         string? Under(string? parent, string rel) => string.IsNullOrWhiteSpace(parent) ? null : System.IO.Path.Combine(parent, rel);
 
         Add(ReasonCode.TempOld, _tempPath);
-        Add(ReasonCode.WindowsTemp, Under(_env.WindowsDir, "Temp"), requiresAdmin: true);
+        Add(ReasonCode.WindowsTemp, WindowsTempPath, requiresAdmin: true);
         Add(ReasonCode.NpmCache, ToolRoot(_npmTool.Value) ?? Under(_env.LocalAppData, "npm-cache"));
         Add(ReasonCode.PipCache, ToolRoot(_pipTool.Value) ?? Under(_env.LocalAppData, @"pip\Cache"));
         Add(ReasonCode.GradleDistUnused, Under(_env.UserProfile, @".gradle\wrapper\dists"));
@@ -76,9 +97,14 @@ public sealed class CacheLocations
         return roots;
     }
 
-    /// <summary>True when <paramref name="root"/> is one of <see cref="Roots"/> (same reason and path).</summary>
+    /// <summary>
+    /// True when <paramref name="root"/> is one of <see cref="Roots"/> (same reason and path). The Windows Temp root is
+    /// allow-listed only in an elevated process (R23): without elevation it is shown, never cleaned.
+    /// </summary>
     public bool IsAllowListed(CacheRoot root)
     {
+        if (root is null) return false;
+        if (root.Reason == ReasonCode.WindowsTemp && (!_elevated || !IsWindowsTempRoot(root))) return false;
         var p = Absolute(root.Path);
         return p is not null && Roots().Any(r => r.Reason == root.Reason && r.Path.Equals(p, StringComparison.OrdinalIgnoreCase));
     }

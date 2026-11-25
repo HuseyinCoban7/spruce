@@ -9,14 +9,19 @@ public enum ReasonCode
     NotInstalled, TempOld, NpmCache, PipCache, GradleDistUnused, GradleCacheUnused, MavenUnused, WindowsTemp, StaleFile
 }
 
+/// <param name="SizeUnknown">
+/// The size could not be measured (Windows Temp without elevation, R23): <see cref="SizeBytes"/> is 0 and must not be
+/// shown or counted in any total.
+/// </param>
 public sealed record SuggestionItem(
     string Id, SuggestionCategory Category, string Name, string FullPath, long SizeBytes,
     DateTime? LastUsedUtc, ReasonCode Reason, Confidence Confidence, bool DefaultSelected, bool IsPersonal,
-    bool TooLargeForRecycleBin, bool RequiresAdmin);
+    bool TooLargeForRecycleBin, bool RequiresAdmin, bool SizeUnknown = false);
 
 /// <summary>A detector finding, not yet given an id (the engine assigns it).</summary>
+/// <param name="SizeUnknown">See <see cref="SuggestionItem.SizeUnknown"/>.</param>
 public sealed record Candidate(SuggestionCategory Category, string Name, string FullPath, long SizeBytes, DateTime? LastUsedUtc,
-    ReasonCode Reason, Confidence Confidence, bool DefaultSelected, bool IsPersonal, bool RequiresAdmin);
+    ReasonCode Reason, Confidence Confidence, bool DefaultSelected, bool IsPersonal, bool RequiresAdmin, bool SizeUnknown = false);
 
 /// <param name="RecycleBudgetBytes">
 /// Room left in the Recycle Bin (capacity − current contents, never negative), or null when either is unknown (R19).
