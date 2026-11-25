@@ -17,6 +17,7 @@ function setup(extra: Record<string, (p: unknown) => unknown> = {}) {
     'app.info': () => INFO,
     'scan.start': () => (++starts === 1 ? { started: true } : new BridgeError('scan_busy', 'busy')),
     'disk.children': () => new BridgeError('no_scan', 'no scan'),
+    'suggestions.get': () => new BridgeError('no_scan', 'no scan'),
     'app.restartElevated': () => ({ accepted: true }),
     ...extra,
   })
@@ -57,19 +58,24 @@ test('switching to disk map while scanning does not start another scan', async (
   expect(fake.callsTo('scan.start')).toBe(1)
 })
 
-test('suggestions placeholder shows scanner name and coming-soon note after done', async () => {
-  const fake = setup()
+test('after the scan the home screen shows the suggestions with the scan summary', async () => {
+  const fake = setup({
+    'suggestions.get': () => ({ computing: false, generation: 1, recycleBin: { bytes: 0, count: 0 }, items: [] }),
+  })
   await screen.findByText('C: 711,2 GB / 952,5 GB')
-  act(() => fake.emit('scan.done', { ...DONE, skippedCount: 1234, fallbackReason: 'MFT okunamadı' }))
+  act(() => {
+    fake.emit('suggestions.ready', { generation: 1 })
+    fake.emit('scan.done', { ...DONE, skippedCount: 1234, fallbackReason: 'MFT okunamadı' })
+  })
 
+  expect(await screen.findByText(tr.suggestions.safeLabel)).toBeInTheDocument()
   const hero = screen.getByRole('region', { name: tr.suggestions.heroLabel })
-  expect(within(hero).getByText(tr.suggestions.doneLabel)).toBeInTheDocument()
-  expect(within(hero).getByText('690,3 GB')).toBeInTheDocument()
-  expect(within(hero).getByText(tr.suggestions.doneMeta(78.9, tr.scan.scanner('MFT')))).toBeInTheDocument()
-  expect(within(hero).getByText(/Hızlı tarama \(MFT\)/)).toBeInTheDocument()
+  expect(within(hero).getByText('0 B')).toBeInTheDocument()
+  expect(within(hero).getByText(tr.suggestions.scanMeta(78.9, tr.scan.scanner('MFT')))).toBeInTheDocument()
+  expect(within(hero).getByRole('button', { name: tr.suggestions.cleanSelected })).toBeDisabled()
   expect(screen.getByText(tr.scan.skipped(1234))).toBeInTheDocument()
   expect(screen.getByText(tr.scan.fallbackReason('MFT okunamadı'))).toBeInTheDocument()
-  expect(screen.getByText(tr.suggestions.comingSoon)).toBeInTheDocument()
+  expect(fake.callsTo('suggestions.get')).toBeGreaterThanOrEqual(2)
 })
 
 test('a failed scan shows the message and Tekrar dene restarts it', async () => {

@@ -43,7 +43,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
             </button>
           </div>
         )}
-        {screen === 'suggestions' && <Suggestions scan={scan.state} onRetry={scan.start} />}
+        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} onRescan={scan.start} />}
         {screen === 'diskmap' && <DiskMap bridge={bridge} scan={scan.state} />}
         {screen === 'settings' && <Settings bridge={bridge} />}
       </div>

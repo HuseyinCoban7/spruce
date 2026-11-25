@@ -32,14 +32,123 @@ export const tr = {
   },
   suggestions: {
     heading: 'Öneriler',
-    heroLabel: 'Tarama durumu',
+    heroLabel: 'Temizlik özeti',
     doneLabel: 'Tarama tamamlandı',
     doneMeta: (sec: number, scanner: string) => `${seconds(sec)} sn · ${scanner}`,
+    scanMeta: (sec: number, scanner: string) => `Tarama: ${seconds(sec)} sn · ${scanner}`,
     failedLabel: 'Tarama durdu',
     retry: 'Tekrar dene',
-    comingSoonTitle: 'Yakında',
-    comingSoon: 'Temizlik önerileri bir sonraki sürümde geliyor.',
-    preview: ['Kaldırılmış uygulama kalıntıları', 'Geçici dosyalar ve önbellekler', 'Uzun süredir açılmamış büyük dosyalar'],
+    computing: 'Öneriler hazırlanıyor…',
+    readyLabel: 'Öneriler hazır',
+    safeLabel: 'Güvenle temizlenebilir',
+    safeHint: 'Projelerin ve son 30 günde kullandığın klasörler hariç',
+    selectedCount: (n: number) => `${n.toLocaleString('tr-TR')} öğe seçili`,
+    cleanSelected: 'Seçilenleri temizle',
+    noneLabel: 'Şu an öneri yok',
+    noneHint: 'Yeni öneriler için diski yeniden tara.',
+    rescan: 'Yeniden tara',
+    categoriesLabel: 'Öneri kategorileri',
+    review: 'İncele',
+    reviewFor: (title: string) => `İncele: ${title}`,
+    selectAll: (title: string) => `${title}: tümünü seç`,
+    itemCount: (n: number) => `${n.toLocaleString('tr-TR')} öğe`,
+    selectedOf: (n: number) => `${n.toLocaleString('tr-TR')} seçili`,
+    emptyCategory: 'Temizlenecek bir şey bulunamadı',
+    stale: 'Öneriler bu arada değişti; liste yenilendi. Seçimini kontrol edip yeniden dene.',
+    categories: {
+      Leftovers: {
+        title: 'Kaldırılmış uygulama kalıntıları',
+        desc: "Artık kurulu olmayan programlardan kalan klasörler · Geri Dönüşüm Kutusu'na gider",
+      },
+      Caches: {
+        title: 'Geçici dosyalar ve önbellekler',
+        desc: 'Temp, npm, pip, Gradle ve Maven · yeniden indirilebilir, kalıcı silinir',
+      },
+      StaleFiles: {
+        title: 'Uzun süredir açılmamış büyük dosyalar',
+        desc: "100 MB üstü dosyalar · tek tek seçilir, Geri Dönüşüm Kutusu'na gider",
+      },
+    },
+  },
+  // Reason line of each suggestion in the review panel.
+  reason: {
+    notInstalled: (name: string, months: number) => `${name} artık kurulu değil · ${months} aydır değişmedi`,
+    notInstalledNoDate: (name: string) => `${name} artık kurulu değil`,
+    tempOld: (days: number) => `Geçici dosya · ${days} gün önce`,
+    tempOldNoDate: '7 günden eski geçici dosyalar',
+    staleFile: (span: string) => `En son ${span} önce açıldı`,
+    staleFileNoDate: 'Uzun süredir açılmadı',
+    redownloadable: 'Yeniden indirilebilir önbellek',
+    unusedVersion: (days: number) => `${days} gündür kullanılmayan sürüm`,
+    unusedVersionNoDate: 'Uzun süredir kullanılmayan sürüm',
+    windowsTemp: 'Windows geçici dosyaları',
+    // "1 yıl 3 ay", "8 ay", "2 yıl"; under a month: "12 gün".
+    span: (months: number, days: number) => {
+      if (months < 1) return `${days} gün`
+      const y = Math.floor(months / 12)
+      const m = months % 12
+      if (y === 0) return `${m} ay`
+      return m === 0 ? `${y} yıl` : `${y} yıl ${m} ay`
+    },
+  },
+  review: {
+    close: 'Kapat',
+    done: 'Tamam',
+    lastUsed: (date: string) => `Son kullanım: ${date}`,
+    lastUsedUnknown: 'Son kullanım bilinmiyor',
+    suspicious: 'Şüpheli',
+    suspiciousHint: 'Hangi programa ait olduğu kesin değil; bu yüzden seçili gelmez.',
+    personal: 'Kişisel',
+    personalHint: 'Kişisel bir klasörde; temizlerken ayrıca onay istenir.',
+    tooLarge: "Geri Dönüşüm Kutusu için çok büyük · Explorer'da açıp kendin silebilirsin",
+    admin: 'Yönetici gerekir',
+    selected: (n: number, bytes: number) => `${n.toLocaleString('tr-TR')} öğe seçili · ${formatBytes(bytes)}`,
+  },
+  clean: {
+    confirmTitle: 'Seçilenler temizlensin mi?',
+    summary: (n: number, bytes: number) =>
+      `${n.toLocaleString('tr-TR')} öğe, ${formatBytes(bytes)}. Kalıntılar ve eski dosyalar Geri Dönüşüm Kutusu'na gider; önbellekler kalıcı silinir.`,
+    personalConfirm: "Kişisel klasörlerdeki dosyaları da Geri Dönüşüm Kutusu'na gönder",
+    confirm: 'Temizle',
+    running: 'Temizleniyor…',
+    progress: (done: number, total: number, name: string) => (name ? `${done}/${total} · ${name}` : `${done}/${total}`),
+    doneLabel: 'Temizlik tamamlandı',
+    // freedBytes mixes bytes moved to the Recycle Bin with bytes deleted: never claim the disk space is already free.
+    freedRecycled: (bytes: number) =>
+      `${formatBytes(bytes)} temizlendi — kalıntılar ve eski dosyalar Geri Dönüşüm Kutusu'nda, istersen kutuyu boşaltarak yeri tamamen açabilirsin.`,
+    freedDeleted: (bytes: number) => `${formatBytes(bytes)} temizlendi.`,
+    cleaned: (n: number) => `${n.toLocaleString('tr-TR')} öğe temizlendi`,
+    skippedTitle: (n: number) => `${n.toLocaleString('tr-TR')} öğe atlandı ya da tam temizlenemedi`,
+    skipLine: (name: string, reason: string) => `${name} — ${reason}`,
+    skipReasons: {
+      changed: 'kullanıldı ya da değişti',
+      in_use: 'kullanımda',
+      protected: 'korunuyor',
+      too_large: 'Geri Dönüşüm Kutusu için çok büyük',
+      not_found: 'artık yok',
+      failed: 'silinemedi',
+      admin: 'yönetici gerekir',
+      personal: 'kişisel veri onayı gerekiyor',
+    } as Record<string, string>,
+    skipUnknown: 'atlandı',
+    failedLabel: 'Temizlik yarıda kaldı',
+    failed: (message: string) => `Temizlik durdu: ${message}`,
+    failedHint: 'Bazı öğeler temizlenmiş olabilir. Güncel durumu görmek için yeniden tara.',
+    busy: 'Bir temizlik zaten sürüyor.',
+  },
+  recycleBin: {
+    title: 'Geri Dönüşüm Kutusu',
+    meta: (count: number, bytes: number) => `${count.toLocaleString('tr-TR')} öğe · ${formatBytes(bytes)}`,
+    isEmpty: 'Kutu boş',
+    desc: 'Boşaltınca içindekiler kalıcı silinir · üstteki toplama dahil değil',
+    action: 'Boşalt',
+    actionLong: "Geri Dönüşüm Kutusu'nu boşalt",
+    confirmTitle: 'Geri Dönüşüm Kutusu boşaltılsın mı?',
+    confirmBody: (count: number, bytes: number) =>
+      `${count.toLocaleString('tr-TR')} öğe (${formatBytes(bytes)}) kalıcı silinir. Bu işlem geri alınamaz.`,
+    confirmBodyAll: "Geri Dönüşüm Kutusu'ndaki her şey kalıcı silinir. Bu işlem geri alınamaz.",
+    emptied: 'Geri Dönüşüm Kutusu boşaltıldı.',
+    failed: 'Geri Dönüşüm Kutusu boşaltılamadı.',
   },
   settings: {
     heading: 'Ayarlar',
@@ -104,10 +213,6 @@ export const tr = {
     unknown: 'Korumalı',
   } as Record<string, string>,
   confirm: {
-    title: 'Geri Dönüşüm Kutusu’na gönderilsin mi?',
-    body: (name: string, bytes: number) => `${name} (${formatBytes(bytes)}) Geri Dönüşüm Kutusu'na gönderilecek.`,
-    personal: "Bu klasör kişisel verilerinizin bulunduğu bir konumda. Geri Dönüşüm Kutusu'na göndermek istediğinize emin misiniz?",
-    ok: 'Gönder',
     cancel: 'Vazgeç',
   },
   toast: {
@@ -121,6 +226,8 @@ export const tr = {
     scan_busy: 'Tarama zaten sürüyor.',
     no_scan: 'Önce bir tarama yapmalısın.',
     not_found: 'Öğe bulunamadı.',
+    clean_busy: 'Bir temizlik ya da kutu boşaltma sürüyor.',
+    stale: 'Öneriler güncel değil.',
     internal: 'Beklenmeyen bir hata oluştu.',
   } as Record<string, string>,
 } as const

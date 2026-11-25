@@ -1,0 +1,68 @@
+// Wire shapes of the suggestions.* bridge methods and clean.* events (Plan 2, Task 5 protocol).
+
+export type Category = 'Leftovers' | 'Caches' | 'StaleFiles'
+
+export const CATEGORIES: readonly Category[] = ['Leftovers', 'Caches', 'StaleFiles']
+
+export type ReasonCode =
+  | 'NotInstalled'
+  | 'TempOld'
+  | 'NpmCache'
+  | 'PipCache'
+  | 'GradleDistUnused'
+  | 'GradleCacheUnused'
+  | 'MavenUnused'
+  | 'WindowsTemp'
+  | 'StaleFile'
+
+export interface SuggestionItem {
+  id: string
+  category: Category
+  name: string
+  fullPath: string
+  sizeBytes: number
+  /** ISO 8601 UTC, or null when unknown (e.g. the aggregated Temp entry). */
+  lastUsedUtc: string | null
+  reason: ReasonCode
+  confidence: 'Certain' | 'Suspicious'
+  defaultSelected: boolean
+  isPersonal: boolean
+  tooLargeForRecycleBin: boolean
+  requiresAdmin: boolean
+}
+
+export interface SuggestionSet {
+  computing: false
+  generation: number
+  recycleBin: { bytes: number; count: number }
+  items: SuggestionItem[]
+}
+
+/** Reply of `suggestions.get` (`no_scan` arrives as an error). */
+export type SuggestionsReply = { computing: true } | SuggestionSet
+
+export interface CleanProgress {
+  done: number
+  total: number
+  name: string
+}
+
+/** Reason: changed | in_use | protected | too_large | not_found | failed | admin | personal. */
+export interface CleanSkip {
+  name: string
+  reason: string
+}
+
+export interface CleanDone {
+  /** Bytes moved to the Recycle Bin (leftovers, stale files) plus bytes deleted (caches). */
+  freedBytes: number
+  cleaned: number
+  skipped: CleanSkip[]
+}
+
+/** Items the user may tick: the host refuses the rest (no room in the Recycle Bin, or admin needed). */
+export const isSelectable = (i: SuggestionItem) => !i.tooLargeForRecycleBin && !i.requiresAdmin
+
+/** Initial selection of a fresh generation. Stale files are always opt-in, whatever the host says. */
+export const isPreselected = (i: SuggestionItem) =>
+  i.defaultSelected && isSelectable(i) && i.category !== 'StaleFiles' && !i.isPersonal

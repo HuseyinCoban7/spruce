@@ -61,3 +61,39 @@ export const AlertIcon = () => (
     <path d="M8 6.5v3M8 11.6v.1" />
   </Icon>
 )
+
+// Suggestion categories: leftovers (an open box), caches (circular arrows), old files (clock), Recycle Bin.
+export const ResidueIcon = () => (
+  <Icon>
+    <path d="M2.5 5.5 8 3l5.5 2.5v5L8 13l-5.5-2.5Z" fill="currentColor" fillOpacity=".14" />
+    <path d="M2.5 5.5 8 8l5.5-2.5M8 8v5" />
+  </Icon>
+)
+
+export const CacheIcon = () => (
+  <Icon>
+    <path d="M12.8 6.2A5 5 0 0 0 3.6 5.1M3.2 9.8a5 5 0 0 0 9.2 1.1" />
+    <path d="M3.4 2.6v2.7h2.7M12.6 13.4v-2.7H9.9" />
+  </Icon>
+)
+
+export const ClockIcon = () => (
+  <Icon>
+    <circle cx="8" cy="8" r="5.8" fill="currentColor" fillOpacity=".12" />
+    <path d="M8 4.8V8l2.2 1.4" />
+  </Icon>
+)
+
+export const TrashIcon = () => (
+  <Icon>
+    <path d="M2.8 4.3h10.4M6.3 4.3V2.8h3.4v1.5" />
+    <path d="M4 4.3l.7 9h6.6l.7-9" fill="currentColor" fillOpacity=".12" />
+    <path d="M6.6 6.8v4.2M9.4 6.8v4.2" />
+  </Icon>
+)
+
+export const FolderIcon = () => (
+  <Icon>
+    <path d="M2 4.2c0-.6.4-1 1-1h3l1.3 1.4H13c.6 0 1 .4 1 1v6.2c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1Z" />
+  </Icon>
+)

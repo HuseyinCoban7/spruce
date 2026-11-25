@@ -1,0 +1,257 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, test, vi } from 'vitest'
+import { BridgeError } from '../../bridge'
+import type { ScanState } from '../../shell/useScan'
+import { tr } from '../../strings/tr'
+import { fakeBridge } from '../../testing/fakeBridge'
+import { HUGE, item, MB, POSTMAN, SET } from './fixtures'
+import { Suggestions } from './Suggestions'
+
+const DONE: ScanState = {
+  phase: 'done',
+  filesSeen: 0,
+  bytesSeen: 0,
+  done: { rootPath: 'C:\\', totalBytes: 1600, elapsedMs: 1234, scannerName: 'MFT', skippedCount: 0 },
+}
+const LEFT = tr.suggestions.categories.Leftovers.title
+const CACHE = tr.suggestions.categories.Caches.title
+const STALE = tr.suggestions.categories.StaleFiles.title
+
+function setup(responses: Record<string, (p: any) => unknown> = {}, scan: ScanState = DONE) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const onRescan = vi.fn()
+  const fake = fakeBridge({
+    'suggestions.get': () => SET,
+    'suggestions.clean': () => ({ started: true }),
+    'suggestions.emptyRecycleBin': () => ({ emptied: true }),
+    'disk.openInExplorer': () => ({ opened: true }),
+    ...responses,
+  })
+  const view = render(<Suggestions bridge={fake.bridge} scan={scan} onRescan={onRescan} />)
+  return { fake, onRescan, user: userEvent.setup(), ...view }
+}
+
+const hero = () => screen.getByRole('region', { name: tr.suggestions.heroLabel })
+const heroTotal = (text: string) => expect(within(hero()).getByText(text)).toBeInTheDocument()
+const categoryBox = (title: string) => screen.getByRole('checkbox', { name: tr.suggestions.selectAll(title) })
+const cleanButton = () => within(hero()).getByRole('button', { name: tr.suggestions.cleanSelected })
+
+async function ready(responses?: Record<string, (p: any) => unknown>) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const s = setup(responses)
+  await screen.findByText(tr.suggestions.safeLabel)
+  return s
+}
+
+async function review(user: ReturnType<typeof userEvent.setup>, title: string) {
+  await user.click(screen.getByRole('button', { name: tr.suggestions.reviewFor(title) }))
+  return screen.getByRole('dialog', { name: title })
+}
+
+test('hero total sums only selected and selectable items', async () => {
+  const { user } = await ready()
+  // Postman 50 + Temp 200 + npm 100; the too-large and admin items are excluded although the host preselects them.
+  heroTotal('350,0 MB')
+  expect(within(hero()).getByText(tr.suggestions.selectedCount(3), { exact: false })).toBeInTheDocument()
+
+  const panel = await review(user, LEFT)
+  await user.click(within(panel).getByRole('checkbox', { name: 'Zoom' }))
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  heroTotal('380,0 MB')
+
+  const caches = await review(user, CACHE)
+  await user.click(within(caches).getByRole('checkbox', { name: 'npm' }))
+  await user.click(within(caches).getByRole('button', { name: tr.review.done }))
+  heroTotal('280,0 MB')
+})
+
+test('category checkbox toggles all selectable items in that category', async () => {
+  const { user } = await ready()
+  const box = categoryBox(LEFT)
+  expect(box).not.toBeChecked()
+  expect(box).toHaveProperty('indeterminate', true)
+  expect(categoryBox(CACHE)).toBeChecked()
+
+  await user.click(box)
+  expect(box).toBeChecked()
+  expect(box).toHaveProperty('indeterminate', false)
+  heroTotal('380,0 MB')
+
+  await user.click(box)
+  expect(box).not.toBeChecked()
+  heroTotal('300,0 MB')
+
+  await user.click(categoryBox(CACHE))
+  heroTotal('0 B')
+  expect(cleanButton()).toBeDisabled()
+})
+
+test('too-large and admin-required items are not selectable and not counted', async () => {
+  const { user, fake } = await ready()
+  await user.click(categoryBox(LEFT))
+  heroTotal('380,0 MB')
+
+  const panel = await review(user, LEFT)
+  const huge = within(panel).getByRole('listitem', { name: 'HugeTool' })
+  const admin = within(panel).getByRole('listitem', { name: 'OldVendor' })
+  expect(within(huge).getByRole('checkbox', { name: 'HugeTool' })).toBeDisabled()
+  expect(within(huge).getByRole('checkbox', { name: 'HugeTool' })).not.toBeChecked()
+  expect(within(huge).getByText(tr.review.tooLarge)).toBeInTheDocument()
+  expect(within(admin).getByRole('checkbox', { name: 'OldVendor' })).toBeDisabled()
+  expect(within(admin).getByText(tr.review.admin)).toBeInTheDocument()
+
+  await user.click(within(huge).getByRole('button', { name: tr.actions.forItem(tr.actions.explorer, 'HugeTool') }))
+  await waitFor(() => expect(fake.calls).toContainEqual(['disk.openInExplorer', { path: HUGE.fullPath }]))
+  await user.keyboard('{Escape}')
+  heroTotal('380,0 MB')
+})
+
+test('clean confirm with a personal item requires the extra checkbox and sends personalConfirmed true', async () => {
+  const { user, fake } = await ready()
+  const stale = await review(user, STALE)
+  await user.click(within(stale).getByRole('checkbox', { name: 'old.iso' }))
+  await user.keyboard('{Escape}')
+
+  await user.click(cleanButton())
+  const dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
+  expect(within(dialog).getByText(tr.clean.summary(4, 350 * MB + 4096 * MB))).toBeInTheDocument()
+  const ok = within(dialog).getByRole('button', { name: tr.clean.confirm })
+  expect(ok).toBeDisabled()
+
+  await user.click(within(dialog).getByRole('checkbox', { name: tr.clean.personalConfirm }))
+  expect(ok).toBeEnabled()
+  await user.click(ok)
+  await waitFor(() =>
+    expect(fake.calls).toContainEqual(['suggestions.clean', { ids: ['p', 't', 'n', 'i'], personalConfirmed: true }]),
+  )
+})
+
+test('clean flow shows progress then result with mapped skip reasons', async () => {
+  const { user, fake, onRescan } = await ready()
+  await user.click(cleanButton())
+  const dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
+  expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+  await user.click(within(dialog).getByRole('button', { name: tr.clean.confirm }))
+  await waitFor(() =>
+    expect(fake.calls).toContainEqual(['suggestions.clean', { ids: ['p', 't', 'n'], personalConfirmed: false }]),
+  )
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(within(hero()).getByText(tr.clean.running)).toBeInTheDocument()
+
+  act(() => fake.emit('clean.progress', { done: 1, total: 3, name: 'Temp' }))
+  expect(within(hero()).getByText('1/3 · Temp')).toBeInTheDocument()
+  expect(within(hero()).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1')
+
+  act(() =>
+    fake.emit('clean.done', {
+      freedBytes: 250 * MB,
+      cleaned: 2,
+      skipped: [
+        { name: 'Postman', reason: 'changed' },
+        { name: 'Temp', reason: 'in_use' },
+      ],
+    }),
+  )
+  expect(within(hero()).getByText(tr.clean.doneLabel)).toBeInTheDocument()
+  expect(screen.getByText(tr.clean.freedRecycled(250 * MB))).toBeInTheDocument()
+  expect(screen.getByText(tr.clean.cleaned(2))).toBeInTheDocument()
+  expect(screen.getByText(tr.clean.skippedTitle(2))).toBeInTheDocument()
+  expect(screen.getByText('Postman — kullanıldı ya da değişti')).toBeInTheDocument()
+  expect(screen.getByText('Temp — kullanımda')).toBeInTheDocument()
+  // The suggestions are gone on the host: no stale list under the result.
+  expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: tr.suggestions.rescan }))
+  expect(onRescan).toHaveBeenCalledTimes(1)
+})
+
+test('stale error reloads suggestions and shows a notice', async () => {
+  let gets = 0
+  const { user, fake } = await ready({
+    'suggestions.get': () => (gets++ === 0 ? SET : { ...SET, generation: 2 }),
+    'suggestions.clean': () => new BridgeError('stale', 'out of date'),
+  })
+  await user.click(categoryBox(LEFT))
+  heroTotal('380,0 MB')
+  await user.click(cleanButton())
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.clean.confirm }))
+
+  expect(await screen.findByText(tr.suggestions.stale)).toBeInTheDocument()
+  expect(fake.callsTo('suggestions.get')).toBe(2)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  // New generation: the selection starts again from the defaults.
+  await waitFor(() => heroTotal('350,0 MB'))
+  expect(cleanButton()).toBeEnabled()
+})
+
+test('recycle bin empties only after its own confirm; focus starts on Vazgeç', async () => {
+  let gets = 0
+  const { user, fake } = await ready({
+    'suggestions.get': () => (gets++ === 0 ? SET : { ...SET, recycleBin: { bytes: 0, count: 0 } }),
+  })
+  const bin = screen.getByRole('region', { name: tr.recycleBin.title })
+  expect(within(bin).getByText(tr.recycleBin.meta(3, 300 * MB))).toBeInTheDocument()
+  heroTotal('350,0 MB') // never part of the hero total
+
+  await user.click(within(bin).getByRole('button', { name: tr.recycleBin.action }))
+  let dialog = screen.getByRole('dialog', { name: tr.recycleBin.confirmTitle })
+  expect(within(dialog).getByText(tr.recycleBin.confirmBody(3, 300 * MB))).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: tr.confirm.cancel })).toHaveFocus()
+  await user.click(within(dialog).getByRole('button', { name: tr.confirm.cancel }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(fake.callsTo('suggestions.emptyRecycleBin')).toBe(0)
+
+  await user.click(within(bin).getByRole('button', { name: tr.recycleBin.action }))
+  dialog = screen.getByRole('dialog', { name: tr.recycleBin.confirmTitle })
+  await user.click(within(dialog).getByRole('button', { name: tr.recycleBin.action }))
+  expect(await screen.findByText(tr.recycleBin.emptied)).toBeInTheDocument()
+  expect(fake.callsTo('suggestions.emptyRecycleBin')).toBe(1)
+  await waitFor(() => expect(within(bin).getByText(tr.recycleBin.isEmpty)).toBeInTheDocument())
+  expect(within(bin).getByRole('button', { name: tr.recycleBin.action })).toBeDisabled()
+})
+
+test('stale-file items are never pre-selected', async () => {
+  const eager = item({
+    id: 's',
+    category: 'StaleFiles',
+    name: 'movie.mkv',
+    reason: 'StaleFile',
+    defaultSelected: true,
+    sizeBytes: 500 * MB,
+  })
+  const { user } = await ready({ 'suggestions.get': () => ({ ...SET, items: [POSTMAN, eager] }) })
+  heroTotal('50,0 MB')
+  expect(categoryBox(STALE)).not.toBeChecked()
+  const panel = await review(user, STALE)
+  expect(within(panel).getByRole('checkbox', { name: 'movie.mkv' })).not.toBeChecked()
+})
+
+test('selection resets when a new generation arrives with suggestions.ready', async () => {
+  let generation = 1
+  const { user, fake } = await ready({ 'suggestions.get': () => ({ ...SET, generation }) })
+  await user.click(categoryBox(LEFT))
+  heroTotal('380,0 MB')
+
+  generation = 2
+  act(() => fake.emit('suggestions.ready', { generation: 2 }))
+  await waitFor(() => heroTotal('350,0 MB'))
+  expect(fake.callsTo('suggestions.get')).toBe(2)
+})
+
+test('while suggestions are computing the hero says so; suggestions.ready loads them', async () => {
+  let computing = true
+  const { fake } = setup({ 'suggestions.get': () => (computing ? { computing: true } : SET) })
+  await waitFor(() => expect(within(hero()).getByText(tr.suggestions.computing)).toBeInTheDocument())
+
+  computing = false
+  act(() => fake.emit('suggestions.ready', { generation: 1 }))
+  expect(await screen.findByText(tr.suggestions.safeLabel)).toBeInTheDocument()
+  heroTotal('350,0 MB')
+})
+
+test('with no suggestions on the host the home screen offers a rescan', async () => {
+  const { user, onRescan } = setup({ 'suggestions.get': () => new BridgeError('no_scan', 'none') })
+  await waitFor(() => expect(within(hero()).getByText(tr.suggestions.noneLabel)).toBeInTheDocument())
+  await user.click(within(hero()).getByRole('button', { name: tr.suggestions.rescan }))
+  expect(onRescan).toHaveBeenCalledTimes(1)
+})
