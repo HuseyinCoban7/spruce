@@ -13,9 +13,11 @@ export default function Breadcrumb({ crumbs, onNavigate }: Props) {
         {crumbs.map((c, i) => (
           <li key={c.path}>
             {i === crumbs.length - 1 ? (
-              <span aria-current="page">{c.name}</span>
+              <span className="crumb-current" aria-current="page" title={c.path}>
+                {c.name}
+              </span>
             ) : (
-              <button type="button" className="link" onClick={() => onNavigate(i)}>
+              <button type="button" className="crumb-link" title={c.path} onClick={() => onNavigate(i)}>
                 {c.name}
               </button>
             )}

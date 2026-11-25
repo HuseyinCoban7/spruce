@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import type { AppInfo } from '../screens/DiskMap/types'
+import type { AppInfo } from '../types'
 import { tr } from '../strings/tr'
 import { BoltIcon, DonutIcon, GearIcon, SparkleIcon } from './icons'
 

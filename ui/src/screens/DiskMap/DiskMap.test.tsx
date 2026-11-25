@@ -1,308 +1,182 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, expect, test, vi } from 'vitest'
-import { BridgeError, type Bridge } from '../../bridge'
+import { expect, test } from 'vitest'
+import { BridgeError } from '../../bridge'
+import { formatBytes } from '../../format'
+import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
+import { fakeBridge } from '../../testing/fakeBridge'
 import DiskMap from './DiskMap'
-import { ROOT_LISTING } from './fixtures'
+import { EMPTY_LISTING, item, ROOT_LISTING, USERS_LISTING } from './fixtures'
 import type { Listing } from './types'
 
-const INFO = { isElevated: true, volume: 'C:\\', freeBytes: 1024 ** 3, totalBytes: 5 * 1024 ** 3 }
-const SUB: Listing = {
-  path: 'C:\\Users', sizeBytes: 300, smallFilesBytes: 0, smallFilesCount: 0,
-  items: [{ name: 'docs', fullPath: 'C:\\Users\\docs', sizeBytes: 300, isDirectory: true, fileCount: 1, protection: null, isPersonal: false }],
-}
-const PERSONAL: Listing = {
-  ...ROOT_LISTING,
-  items: [
-    { name: 'Belgelerim', fullPath: 'C:\\Belgelerim', sizeBytes: 900, isDirectory: true, fileCount: 3, protection: null, isPersonal: true },
-    ROOT_LISTING.items[0],
-  ],
+const SCANNING: ScanState = { phase: 'scanning', filesSeen: 12345, bytesSeen: 2048, currentPath: 'C:\\Windows\\System32' }
+const DONE: ScanState = {
+  phase: 'done',
+  filesSeen: 0,
+  bytesSeen: 0,
+  done: { rootPath: 'C:\\', totalBytes: 1600, elapsedMs: 1234, scannerName: 'MFT', skippedCount: 0 },
 }
 
-let handlers: Record<string, (d: unknown) => void>
-let calls: Array<[string, unknown]>
-let responses: Record<string, (p: any) => unknown>
-
-function makeBridge(): Bridge {
-  return {
-    call: vi.fn(async (method: string, params?: object) => {
-      calls.push([method, params])
-      const r = responses[method]
-      if (!r) throw new Error('unexpected ' + method)
-      const v = r(params)
-      if (v instanceof Error) throw v
-      return v
-    }) as Bridge['call'],
-    onEvent: (name, h) => {
-      handlers[name] = h
-      return () => {}
-    },
-  }
+const LISTINGS: Record<string, Listing> = {
+  'C:\\': ROOT_LISTING,
+  'C:\\Users': USERS_LISTING,
+  'C:\\Empty': EMPTY_LISTING,
 }
 
-const emit = (name: string, data: unknown) => act(() => handlers[name](data))
-const DONE = { rootPath: 'C:\\', totalBytes: 1600, elapsedMs: 1234, scannerName: 'fake', skippedCount: 0 }
-
-beforeEach(() => {
-  handlers = {}
-  calls = []
-  responses = {
-    'app.info': () => INFO,
-    'scan.start': () => ({ started: true }),
-    'disk.children': (p) => (p.path === 'C:\\Users' ? SUB : ROOT_LISTING),
-    'disk.recycle': () => ({ outcome: 'Recycled', detail: null }),
+function setup(scan: ScanState = DONE, listings: Record<string, Listing> = LISTINGS) {
+  const fake = fakeBridge({
+    'disk.children': (p: { path: string }) => listings[p.path] ?? new BridgeError('not_found', p.path),
     'disk.openInExplorer': () => ({ opened: true }),
     'protection.add': () => ({}),
-    'app.restartElevated': () => ({}),
-  }
-})
-
-async function renderLoaded(listing: Listing = ROOT_LISTING) {
-  responses['disk.children'] = (p) => (p.path === 'C:\\Users' ? SUB : listing)
-  render(<DiskMap bridge={makeBridge()} />)
-  await screen.findByText(tr.diskMap.usage('C:\\', 4 * 1024 ** 3, 5 * 1024 ** 3))
-  await emit('scan.done', DONE)
-  await screen.findByRole('list', { name: tr.diskMap.listHeading })
+  })
+  const view = render(<DiskMap bridge={fake.bridge} scan={scan} />)
+  return { fake, ...view }
 }
 
-test('shows disk usage on open and an elevation banner only when not elevated', async () => {
-  responses['app.info'] = () => ({ ...INFO, isElevated: false })
-  const user = userEvent.setup()
-  render(<DiskMap bridge={makeBridge()} />)
-  expect(await screen.findByText('C: 4,0 GB / 5,0 GB')).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: tr.elevation.button }))
-  expect(calls).toContainEqual(['app.restartElevated', undefined])
+const bars = () => screen.getByRole('list', { name: tr.diskMap.barsHeading })
+const crumbs = () => screen.getByRole('navigation', { name: tr.breadcrumb.label })
+
+async function loaded(scan: ScanState = DONE, listings?: Record<string, Listing>) {
+  const s = setup(scan, listings)
+  await screen.findByRole('list', { name: tr.diskMap.barsHeading })
+  return s
+}
+
+test('while the scan runs the map shows the scanning state and loads nothing', async () => {
+  const { fake } = setup(SCANNING)
+  expect(screen.getByRole('heading', { name: tr.diskMap.heading })).toBeInTheDocument()
+  expect(screen.getByText(tr.diskMap.scanning)).toBeInTheDocument()
+  expect(screen.getByText(tr.scan.progress(12345, 2048))).toBeInTheDocument()
+  expect(screen.getByText('C:\\Windows\\System32')).toBeInTheDocument()
+  await act(async () => {})
+  expect(fake.callsTo('disk.children')).toBe(0)
 })
 
-test('no elevation banner when already elevated', async () => {
-  render(<DiskMap bridge={makeBridge()} />)
-  await screen.findByText(/C: 4,0 GB/)
-  expect(screen.queryByText(tr.elevation.banner)).toBeNull()
+test('when the scan finishes the map loads C:\\ by itself, without starting a scan or reading app.info', async () => {
+  const fake = fakeBridge({ 'disk.children': () => ROOT_LISTING })
+  const { rerender } = render(<DiskMap bridge={fake.bridge} scan={SCANNING} />)
+  rerender(<DiskMap bridge={fake.bridge} scan={DONE} />)
+
+  expect(await screen.findByRole('button', { name: 'Users' })).toBeInTheDocument()
+  expect(fake.calls).toEqual([['disk.children', { path: 'C:\\' }]])
+  expect(within(crumbs()).getByText('C:\\')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByText(formatBytes(1600), { selector: '.location-size' })).toBeInTheDocument()
+  expect(screen.getByRole('list', { name: tr.diskMap.typesHeading })).toBeInTheDocument()
+  expect(screen.getByRole('list', { name: tr.diskMap.agesHeading })).toBeInTheDocument()
 })
 
-test('scan shows progress, then loads root children on scan.done', async () => {
-  const user = userEvent.setup()
-  render(<DiskMap bridge={makeBridge()} />)
-  await user.click(await screen.findByRole('button', { name: tr.scan.start }))
-  expect(calls).toContainEqual(['scan.start', undefined])
-  await emit('scan.progress', { filesSeen: 10, bytesSeen: 2048, currentPath: 'C:\\x' })
-  expect(screen.getByText(tr.scan.progress(10, 2048))).toBeInTheDocument()
-  expect(screen.getByText('C:\\x')).toBeInTheDocument()
-  await emit('scan.done', DONE)
-  expect(await screen.findByRole('button', { name: 'Windows' })).toBeInTheDocument()
-  expect(calls).toContainEqual(['disk.children', { path: 'C:\\' }])
+test('no_scan from the host shows the gentle waiting state, not an error', async () => {
+  const fake = fakeBridge({ 'disk.children': () => new BridgeError('no_scan', 'no scan') })
+  render(<DiskMap bridge={fake.bridge} scan={DONE} />)
+  expect(await screen.findByText(tr.diskMap.waiting)).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText(tr.error.no_scan)).toBeNull()
 })
 
-test('clicking a directory loads its children and updates breadcrumb', async () => {
+test('clicking a folder bar drills into it and updates breadcrumb and charts', async () => {
   const user = userEvent.setup()
-  await renderLoaded()
+  const { fake } = await loaded()
+
   await user.click(screen.getByRole('button', { name: 'Users' }))
   expect(await screen.findByRole('button', { name: 'docs' })).toBeInTheDocument()
-  expect(calls).toContainEqual(['disk.children', { path: 'C:\\Users' }])
-  const nav = screen.getByRole('navigation', { name: tr.breadcrumb.label })
-  expect(within(nav).getByText('Users')).toHaveAttribute('aria-current', 'page')
-  await user.click(within(nav).getByRole('button', { name: 'C:\\' }))
+  expect(fake.calls).toContainEqual(['disk.children', { path: 'C:\\Users' }])
+  expect(within(crumbs()).getByText('Users')).toHaveAttribute('aria-current', 'page')
+  const legend = screen.getByRole('list', { name: tr.diskMap.typesHeading })
+  expect(within(legend).getAllByRole('listitem')).toHaveLength(1)
+  expect(within(legend).getByText(tr.diskMap.categories[3])).toBeInTheDocument()
+})
+
+test('breadcrumb navigates up and charts reload', async () => {
+  const user = userEvent.setup()
+  const { fake } = await loaded()
+  await user.click(screen.getByRole('button', { name: 'Users' }))
+  await screen.findByRole('button', { name: 'docs' })
+
+  await user.click(within(crumbs()).getByRole('button', { name: 'C:\\' }))
   expect(await screen.findByRole('button', { name: 'Windows' })).toBeInTheDocument()
-  expect(within(nav).queryByText('Users')).toBeNull()
+  expect(fake.calls.filter(([m]) => m === 'disk.children').map(([, p]) => p)).toEqual([
+    { path: 'C:\\' },
+    { path: 'C:\\Users' },
+    { path: 'C:\\' },
+  ])
+  expect(within(crumbs()).queryByText('Users')).toBeNull()
+  const legend = screen.getByRole('list', { name: tr.diskMap.typesHeading })
+  expect(within(legend).getAllByRole('listitem')).toHaveLength(5)
 })
 
-test('non-personal item recycle sends personalConfirmed=false after confirm', async () => {
+test('disk map has no recycle/delete control anywhere', async () => {
   const user = userEvent.setup()
-  await renderLoaded()
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
-  const dialog = screen.getByRole('dialog')
-  expect(dialog).toHaveAttribute('aria-modal', 'true')
-  expect(within(dialog).queryByText(tr.confirm.personal)).toBeNull()
-  expect(within(dialog).getByText(tr.confirm.body('big.iso', 800))).toBeInTheDocument()
-  expect(within(dialog).getByRole('button', { name: tr.confirm.cancel })).toHaveFocus()
-  await user.click(within(dialog).getByRole('button', { name: tr.confirm.ok }))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(calls).toContainEqual(['disk.recycle', { path: 'C:\\big.iso', sizeBytes: 800, personalConfirmed: false }])
-  expect(await screen.findByText(tr.outcome.Recycled)).toBeInTheDocument()
-  // Recycled -> current folder reloaded
-  expect(calls.filter(([m]) => m === 'disk.children').length).toBe(2)
+  const { fake, container } = await loaded()
+  const check = () => {
+    for (const b of screen.queryAllByRole('button')) expect(b).not.toHaveAccessibleName(/Geri Dönüşüm|Sil|Gönder/)
+    expect(container).not.toHaveTextContent(/Geri Dönüşüm|Çöp|Kalıcı/)
+  }
+  check()
+  await user.click(screen.getByRole('button', { name: 'Users' }))
+  await screen.findByRole('button', { name: 'docs' })
+  check()
+  expect(fake.calls.some(([m]) => /recycle|delete/i.test(m))).toBe(false)
 })
 
-test('personal item recycle shows personal warning and sends personalConfirmed=true', async () => {
+test('empty folder shows Bu klasör boş', async () => {
   const user = userEvent.setup()
-  await renderLoaded(PERSONAL)
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': Belgelerim') }))
-  const dialog = screen.getByRole('dialog')
-  expect(within(dialog).getByText(tr.confirm.personal)).toBeInTheDocument()
-  await user.click(within(dialog).getByRole('button', { name: tr.confirm.ok }))
-  await waitFor(() =>
-    expect(calls).toContainEqual(['disk.recycle', { path: 'C:\\Belgelerim', sizeBytes: 900, personalConfirmed: true }]),
-  )
-})
+  const emptyDir = item('Empty', 'C:\\', 0, { fileCount: 0, lastUsedUtc: null })
+  const listings = { ...LISTINGS, 'C:\\': { ...ROOT_LISTING, items: [...ROOT_LISTING.items, emptyDir] } }
+  const { container } = await loaded(DONE, listings)
 
-test('Esc and cancel close the dialog without calling disk.recycle', async () => {
-  const user = userEvent.setup()
-  await renderLoaded()
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
-  await user.keyboard('{Escape}')
-  expect(screen.queryByRole('dialog')).toBeNull()
-  expect(calls.find(([m]) => m === 'disk.recycle')).toBeUndefined()
-})
-
-test('failed outcome shows its Turkish message and does not reload', async () => {
-  responses['disk.recycle'] = () => ({ outcome: 'Failed', detail: 'x' })
-  const user = userEvent.setup()
-  await renderLoaded()
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
-  expect(await screen.findByText(tr.outcome.Failed)).toBeInTheDocument()
-  expect(calls.filter(([m]) => m === 'disk.children').length).toBe(1)
-})
-
-test('bridge error is mapped to Turkish text', async () => {
-  responses['scan.start'] = () => new BridgeError('scan_busy', 'busy')
-  const user = userEvent.setup()
-  render(<DiskMap bridge={makeBridge()} />)
-  await user.click(await screen.findByRole('button', { name: tr.scan.start }))
-  expect(await screen.findByText(tr.error.scan_busy)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Empty' }))
+  expect(await screen.findByText(tr.diskMap.emptyFolder)).toBeInTheDocument()
+  expect(within(crumbs()).getByText('Empty')).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByRole('list', { name: tr.diskMap.barsHeading })).toBeNull()
+  expect(screen.queryByRole('list', { name: tr.diskMap.typesHeading })).toBeNull()
+  expect(screen.queryByRole('list', { name: tr.diskMap.agesHeading })).toBeNull()
+  expect(container.innerHTML).not.toMatch(/NaN/)
 })
 
 test('explorer returning opened=false shows an error', async () => {
-  responses['disk.openInExplorer'] = () => ({ opened: false })
   const user = userEvent.setup()
-  await renderLoaded()
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.explorer + ': big.iso') }))
-  expect(await screen.findByText(tr.toast.explorerFailed)).toBeInTheDocument()
+  const { fake } = await loaded()
+  fake.responses['disk.openInExplorer'] = () => ({ opened: false })
+  await user.click(screen.getByRole('button', { name: tr.actions.forItem(tr.actions.explorer, 'big.iso') }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(tr.toast.explorerFailed)
+  expect(fake.calls).toContainEqual(['disk.openInExplorer', { path: 'C:\\big.iso' }])
 })
 
-test('add to protection list calls protection.add and reloads', async () => {
+test('add to protection list calls protection.add, confirms and reloads the current folder', async () => {
   const user = userEvent.setup()
-  await renderLoaded()
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.protect + ': big.iso') }))
-  await waitFor(() => expect(calls).toContainEqual(['protection.add', { path: 'C:\\big.iso' }]))
-  await waitFor(() => expect(calls.filter(([m]) => m === 'disk.children').length).toBe(2))
+  const { fake } = await loaded()
+  await user.click(within(bars()).getByRole('button', { name: tr.actions.forItem(tr.actions.protect, 'Users') }))
+  await waitFor(() => expect(fake.calls).toContainEqual(['protection.add', { path: 'C:\\Users' }]))
+  expect(await screen.findByRole('status')).toHaveTextContent(tr.toast.protectAdded('Users'))
+  await waitFor(() => expect(fake.callsTo('disk.children')).toBe(2))
 })
 
-test('failed disk.children on openDir leaves crumbs and list on the previous folder', async () => {
+test('failed disk.children on drill-down leaves crumbs and charts on the previous folder', async () => {
   const user = userEvent.setup()
-  await renderLoaded()
-  responses['disk.children'] = () => new BridgeError('not_found', 'gone')
+  const { fake } = await loaded()
+  fake.responses['disk.children'] = () => new BridgeError('not_found', 'gone')
   await user.click(screen.getByRole('button', { name: 'Users' }))
-  expect(await screen.findByText(tr.error.not_found)).toBeInTheDocument()
-  const nav = screen.getByRole('navigation', { name: tr.breadcrumb.label })
-  expect(within(nav).queryByText('Users')).toBeNull()
+  expect(await screen.findByRole('alert')).toHaveTextContent(tr.error.not_found)
+  expect(within(crumbs()).queryByText('Users')).toBeNull()
   expect(screen.getByRole('button', { name: 'Windows' })).toBeInTheDocument()
 })
 
-test('navigating while a recycle is pending: the late reload shows the folder the user is in', async () => {
+test('a slow earlier load cannot overwrite the folder the user moved to', async () => {
   const user = userEvent.setup()
-  await renderLoaded()
-  let finish!: (v: unknown) => void
-  const gate = new Promise((res) => (finish = res))
-  responses['disk.recycle'] = () => gate
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
+  const { fake } = await loaded()
+  let finishUsers!: (l: Listing) => void
+  const windows: Listing = { ...USERS_LISTING, path: 'C:\\Windows', items: [item('System32', 'C:\\Windows', 300)] }
+  fake.responses['disk.children'] = (p: { path: string }) =>
+    p.path === 'C:\\Users' ?new Promise<Listing>((res) => (finishUsers = res)) : windows
+
   await user.click(screen.getByRole('button', { name: 'Users' }))
-  expect(await screen.findByRole('button', { name: 'docs' })).toBeInTheDocument()
-  await act(async () => finish({ outcome: 'Recycled', detail: null }))
-  await screen.findByText(tr.outcome.Recycled)
-  expect(screen.getByRole('button', { name: 'docs' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Windows' })).toBeNull()
-  const nav = screen.getByRole('navigation', { name: tr.breadcrumb.label })
-  expect(within(nav).getByText('Users')).toHaveAttribute('aria-current', 'page')
-})
+  await user.click(screen.getByRole('button', { name: 'Windows' }))
+  expect(await screen.findByRole('button', { name: 'System32' })).toBeInTheDocument()
 
-test.each([
-  ['MFT', 'Hızlı tarama (MFT)'],
-  ['FolderWalk', 'Klasör taraması'],
-  ['FolderWalk (MFT unavailable)', 'Klasör taraması (hızlı tarama kullanılamadı)'],
-])('scan summary names the scanner %s in Turkish', async (scannerName, label) => {
-  render(<DiskMap bridge={makeBridge()} />)
-  await screen.findByText(/C: 4,0 GB/)
-  await emit('scan.done', { ...DONE, scannerName })
-  expect(await screen.findByText((text) => text.includes(label))).toBeInTheDocument()
-  expect(tr.scan.scanner(scannerName)).toBe(label)
-})
-
-test('scan summary shows skipped folder count only when > 0', async () => {
-  render(<DiskMap bridge={makeBridge()} />)
-  await screen.findByText(/C: 4,0 GB/)
-  await emit('scan.done', { ...DONE, scannerName: 'MFT', skippedCount: 0 })
-  await screen.findByText(/Hızlı tarama \(MFT\)/)
-  expect(screen.queryByText(/klasöre erişilemedi/)).toBeNull()
-  await emit('scan.done', { ...DONE, scannerName: 'FolderWalk', skippedCount: 3 })
-  expect(await screen.findByText(new RegExp(tr.scan.skipped(3)))).toBeInTheDocument()
-  expect(tr.scan.skipped(3)).toBe('3 klasöre erişilemedi')
-})
-
-test('scan.fallback shows the switching notice; fallbackReason is shown under the summary', async () => {
-  const user = userEvent.setup()
-  render(<DiskMap bridge={makeBridge()} />)
-  await user.click(await screen.findByRole('button', { name: tr.scan.start }))
-  await emit('scan.progress', { filesSeen: 10, bytesSeen: 2048, currentPath: 'C:\\x' })
-  await emit('scan.fallback', { reason: 'volume busy' })
-  expect(screen.getByText('Hızlı tarama başarısız oldu, klasör taramasına geçiliyor…')).toBeInTheDocument()
-  expect(screen.queryByText(tr.scan.progress(10, 2048))).toBeNull()
-  await emit('scan.done', { ...DONE, scannerName: 'FolderWalk (MFT unavailable)', fallbackReason: 'volume busy' })
-  const reason = await screen.findByText(tr.scan.fallbackReason('volume busy'))
-  expect(reason).toHaveClass('muted')
-  expect(screen.queryByText(tr.scan.fallbackStarted)).toBeNull()
-})
-
-test('while a recycle is pending the row shows Gönderiliyor…, its actions are disabled and a second recycle is not sent', async () => {
-  const user = userEvent.setup()
-  await renderLoaded(PERSONAL)
-  let finish!: (v: unknown) => void
-  responses['disk.recycle'] = () => new Promise((res) => (finish = res))
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
-  const row = screen.getByRole('listitem', { name: 'big.iso' })
-  expect(within(row).getByText('Gönderiliyor…')).toBeInTheDocument()
-  expect(tr.actions.sending).toBe('Gönderiliyor…')
-  for (const b of within(row).getAllByRole('button')) expect(b).toBeDisabled()
-  // second recycle attempts: same item and another item
-  await user.click(within(row).getByRole('button', { name: new RegExp(tr.actions.recycle) }))
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': Belgelerim') }))
-  const dialog = screen.queryByRole('dialog')
-  if (dialog) await user.click(within(dialog).getByRole('button', { name: tr.confirm.ok }))
-  expect(calls.filter(([m]) => m === 'disk.recycle').length).toBe(1)
-  await act(async () => finish({ outcome: 'Recycled', detail: null }))
-  await screen.findByText(tr.outcome.Recycled)
-  expect(screen.queryByText('Gönderiliyor…')).toBeNull()
-})
-
-test('treemap tile of the item being recycled is not clickable while pending', async () => {
-  const user = userEvent.setup()
-  await renderLoaded(PERSONAL)
-  let finish!: (v: unknown) => void
-  responses['disk.recycle'] = () => new Promise((res) => (finish = res))
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': Belgelerim') }))
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
-  const before = calls.filter(([m]) => m === 'disk.children').length
-  const tile = screen.getByRole('img', { name: /^Belgelerim – / })
-  await user.click(tile)
-  expect(calls.filter(([m]) => m === 'disk.children').length).toBe(before)
-  await act(async () => finish({ outcome: 'Failed', detail: null }))
-  await screen.findByText(tr.outcome.Failed)
-})
-
-test.each([
-  ['TooLargeForRecycleBin', 'capacity unknown', 'Geri Dönüşüm Kutusu kapasitesi okunamadı; güvenlik için silme yapılmadı.'],
-  ['Failed', 'access denied', 'Erişim reddedildi. Yönetici olarak yeniden başlatmayı deneyin.'],
-  ['TooLargeForRecycleBin', null, tr.outcome.TooLargeForRecycleBin],
-  ['Failed', 'SHFileOperation 0x20', tr.outcome.Failed],
-])('outcome %s with detail %s shows the matching Turkish message', async (outcome, detail, text) => {
-  responses['disk.recycle'] = () => ({ outcome, detail })
-  const user = userEvent.setup()
-  await renderLoaded()
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.ok }))
-  expect(await screen.findByText(text)).toBeInTheDocument()
-})
-
-test('confirm dialog focuses Vazgeç first and Enter cancels instead of confirming', async () => {
-  const user = userEvent.setup()
-  await renderLoaded()
-  await user.click(screen.getByRole('button', { name: new RegExp(tr.actions.recycle + ': big.iso') }))
-  const dialog = screen.getByRole('dialog')
-  expect(within(dialog).getByRole('button', { name: tr.confirm.cancel })).toHaveFocus()
-  await user.keyboard('{Enter}')
-  expect(screen.queryByRole('dialog')).toBeNull()
-  expect(calls.find(([m]) => m === 'disk.recycle')).toBeUndefined()
+  await act(async () => finishUsers(USERS_LISTING))
+  expect(screen.queryByRole('button', { name: 'docs' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'System32' })).toBeInTheDocument()
+  expect(within(crumbs()).getByText('Windows')).toHaveAttribute('aria-current', 'page')
+  expect(within(crumbs()).queryByText('Users')).toBeNull()
 })

@@ -1,55 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
 import { formatBytes, shortenPath } from '../../format'
+import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
+import { AgeHistogram } from './AgeHistogram'
 import Breadcrumb from './Breadcrumb'
-import ConfirmDialog from './ConfirmDialog'
-import ItemList from './ItemList'
-import Treemap from './Treemap'
-import type { AppInfo, Crumb, DiskItem, Listing } from './types'
+import { CategoryDonut } from './CategoryDonut'
+import { TopBars } from './TopBars'
+import type { ChildItem, Crumb, Listing } from './types'
 
-const ROOT_PATH = 'C:\\'
-const ROOT_CRUMB: Crumb = { name: ROOT_PATH, path: ROOT_PATH }
+const DEFAULT_ROOT = 'C:\\'
 
 type Toast = { kind: 'info' | 'error'; text: string }
 interface View {
   crumbs: Crumb[]
   listing: Listing
 }
-type Phase = 'idle' | 'scanning' | 'done'
-interface Progress {
-  filesSeen: number
-  bytesSeen: number
-  currentPath: string
-}
-interface ScanDone {
-  totalBytes: number
-  elapsedMs: number
-  scannerName: string
-  skippedCount: number
-  fallbackReason?: string | null
-}
 
 function errorText(e: unknown): string {
   return (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 }
 
-export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge }) {
-  const [info, setInfo] = useState<AppInfo | null>(null)
-  const [phase, setPhase] = useState<Phase>('idle')
-  const [progress, setProgress] = useState<Progress | null>(null)
-  const [summary, setSummary] = useState<string | null>(null)
-  const [fallbackReason, setFallbackReason] = useState<string | null>(null)
-  const [fallingBack, setFallingBack] = useState(false)
+/**
+ * Read-only disk dashboard for the scanned drive or any folder in it: file-type ring, largest children
+ * as bars (folders drill down) and a last-used age histogram. Nothing here deletes or moves anything.
+ * The app owns the scan; this screen only follows `scan` and loads the root once it is done.
+ */
+export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bridge; scan: ScanState }) {
   // Crumbs and listing are committed together, only after a successful load.
   const [view, setView] = useState<View | null>(null)
   const viewRef = useRef<View | null>(null)
   const [loading, setLoading] = useState(false)
+  // The host has no scan result yet (no_scan): a waiting state, not an error.
+  const [waiting, setWaiting] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
-  const [confirming, setConfirming] = useState<DiskItem | null>(null)
-  // fullPath of the item whose disk.recycle is in flight (state for rendering, ref for synchronous guarding).
-  const [pending, setPending] = useState<string | null>(null)
-  const pendingRef = useRef<string | null>(null)
+  // Load ticket: only the newest request may commit its result.
   const latest = useRef(0)
 
   const fail = useCallback((e: unknown) => setToast({ kind: 'error', text: errorText(e) }), [])
@@ -59,13 +44,16 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
       const ticket = ++latest.current
       setLoading(true)
       try {
-        const l = await bridge.call<Listing>('disk.children', { path: crumbs[crumbs.length - 1].path })
+        const listing = await bridge.call<Listing>('disk.children', { path: crumbs[crumbs.length - 1].path })
         if (ticket !== latest.current) return
-        const next = { crumbs, listing: { ...l, items: [...l.items].sort((a, b) => b.sizeBytes - a.sizeBytes) } }
+        const next = { crumbs, listing }
         viewRef.current = next
         setView(next)
+        setWaiting(false)
       } catch (e) {
-        if (ticket === latest.current) fail(e)
+        if (ticket !== latest.current) return
+        if (e instanceof BridgeError && e.code === 'no_scan') setWaiting(true)
+        else fail(e)
       } finally {
         if (ticket === latest.current) setLoading(false)
       }
@@ -73,64 +61,27 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
     [bridge, fail],
   )
 
+  // Each finished scan (a new `done` object) shows its root from the top.
+  const done = scan.phase === 'done' ? scan.done : undefined
+  const rootPath = done?.rootPath || DEFAULT_ROOT
   useEffect(() => {
-    bridge.call<AppInfo>('app.info').then(setInfo, fail)
-    const offs = [
-      bridge.onEvent('scan.progress', (d: Progress) => setProgress(d)),
-      bridge.onEvent('scan.fallback', () => {
-        // The fallback scan restarts the counters: say why instead of showing a silent reset.
-        setProgress(null)
-        setFallingBack(true)
-      }),
-      bridge.onEvent('scan.done', (d: ScanDone) => {
-        setPhase('done')
-        setFallingBack(false)
-        setSummary(
-          tr.scan.summary(
-            tr.scan.done(d.totalBytes, d.elapsedMs / 1000),
-            tr.scan.scanner(d.scannerName),
-            d.skippedCount > 0 ? tr.scan.skipped(d.skippedCount) : null,
-          ),
-        )
-        setFallbackReason(d.fallbackReason ?? null)
-        void load([ROOT_CRUMB])
-      }),
-      bridge.onEvent('scan.failed', (d: { message: string }) => {
-        setPhase('idle')
-        setFallingBack(false)
-        setToast({ kind: 'error', text: tr.scan.failed(d.message) })
-      }),
-    ]
-    return () => offs.forEach((off) => off())
-  }, [bridge, fail, load])
+    // Fetching from the host is the external sync; load() only flags `loading` before awaiting it.
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (done) void load([{ name: rootPath, path: rootPath }])
+  }, [done, rootPath, load])
 
   // Post-action reloads read the folder the user is in *now*, not at click time.
   const reload = () => (viewRef.current ? load(viewRef.current.crumbs) : Promise.resolve())
-  const crumbs = view?.crumbs ?? [ROOT_CRUMB]
-  const listing = view?.listing ?? null
 
-  async function startScan() {
-    setToast(null)
-    setProgress(null)
-    setFallingBack(false)
-    setPhase('scanning')
-    try {
-      await bridge.call('scan.start')
-    } catch (e) {
-      setPhase('idle')
-      fail(e)
-    }
-  }
-
-  function openDir(item: DiskItem) {
-    void load([...crumbs, { name: item.name, path: item.fullPath }])
+  function openDir(item: ChildItem) {
+    if (view) void load([...view.crumbs, { name: item.name, path: item.fullPath }])
   }
 
   function navigate(index: number) {
-    void load(crumbs.slice(0, index + 1))
+    if (view) void load(view.crumbs.slice(0, index + 1))
   }
 
-  async function openInExplorer(item: DiskItem) {
+  async function openInExplorer(item: ChildItem) {
     try {
       const r = await bridge.call<{ opened: boolean }>('disk.openInExplorer', { path: item.fullPath })
       if (!r.opened) setToast({ kind: 'error', text: tr.toast.explorerFailed })
@@ -139,7 +90,7 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
     }
   }
 
-  async function addProtection(item: DiskItem) {
+  async function addProtection(item: ChildItem) {
     try {
       await bridge.call('protection.add', { path: item.fullPath })
       setToast({ kind: 'info', text: tr.toast.protectAdded(item.name) })
@@ -149,70 +100,11 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
     }
   }
 
-  function askRecycle(item: DiskItem) {
-    if (pendingRef.current === null) setConfirming(item)
-  }
-
-  async function recycle(item: DiskItem) {
-    setConfirming(null)
-    // One recycle at a time: a second request while one is in flight is dropped.
-    if (pendingRef.current !== null) return
-    pendingRef.current = item.fullPath
-    setPending(item.fullPath)
-    try {
-      const r = await bridge.call<{ outcome: string; detail?: string | null }>('disk.recycle', {
-        path: item.fullPath,
-        sizeBytes: item.sizeBytes,
-        personalConfirmed: item.isPersonal,
-      })
-      const msg = (r.detail && tr.outcomeDetail[r.detail]) || tr.outcome[r.outcome]
-      const text = msg ?? tr.error.internal
-      const ok = r.outcome === 'Recycled'
-      setToast({ kind: ok ? 'info' : 'error', text })
-      if (ok || r.outcome === 'NotFound') await reload()
-    } catch (e) {
-      fail(e)
-    } finally {
-      pendingRef.current = null
-      setPending(null)
-    }
-  }
-
-  const scanning = phase === 'scanning'
-  const used = info ? info.totalBytes - info.freeBytes : 0
+  const scanning = scan.phase === 'scanning' || scan.phase === 'idle'
 
   return (
-    <main className="screen">
-      <header className="top">
-        <div>
-          <h1>{tr.diskMap.heading}</h1>
-          <p className="usage">{info ? tr.diskMap.usage(info.volume, used, info.totalBytes) : tr.diskMap.infoLoading}</p>
-          {info && (
-            <div
-              className="bar"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={info.totalBytes}
-              aria-valuenow={used}
-              aria-label={tr.diskMap.usage(info.volume, used, info.totalBytes)}
-            >
-              <div style={{ width: `${Math.min(100, (used / Math.max(1, info.totalBytes)) * 100)}%` }} />
-            </div>
-          )}
-        </div>
-        <button type="button" className="primary" disabled={scanning} onClick={startScan}>
-          {scanning ? tr.scan.scanning : phase === 'done' ? tr.scan.rescan : tr.scan.start}
-        </button>
-      </header>
-
-      {info && !info.isElevated && (
-        <div className="banner">
-          <span>{tr.elevation.banner}</span>
-          <button type="button" onClick={() => bridge.call('app.restartElevated').catch(fail)}>
-            {tr.elevation.button}
-          </button>
-        </div>
-      )}
+    <main className="screen diskmap">
+      <h1>{tr.diskMap.heading}</h1>
 
       {toast && (
         <div className={`toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'}>
@@ -223,60 +115,104 @@ export default function DiskMap({ bridge = defaultBridge }: { bridge?: Bridge })
         </div>
       )}
 
-      {scanning && (
-        <section className="progress" aria-live="polite">
-          {fallingBack && <p className="notice">{tr.scan.fallbackStarted}</p>}
-          {progress ? (
-            <>
-              <strong>{tr.scan.progress(progress.filesSeen, progress.bytesSeen)}</strong>
-              <span className="path" title={progress.currentPath}>
-                {shortenPath(progress.currentPath)}
-              </span>
-            </>
-          ) : (
-            <strong>{tr.scan.scanning}</strong>
+      {scanning ? (
+        <section className="map-state">
+          <p className="map-state-title">
+            <span className="pulse" aria-hidden="true" />
+            {tr.diskMap.scanning}
+          </p>
+          <p className="map-state-meta">{tr.scan.progress(scan.filesSeen, scan.bytesSeen)}</p>
+          {scan.currentPath && (
+            <p className="map-state-path" title={scan.currentPath}>
+              {shortenPath(scan.currentPath, 80)}
+            </p>
           )}
+          {scan.fallback && <p className="note warn">{tr.scan.fallbackStarted}</p>}
+        </section>
+      ) : view ? (
+        <Dashboard
+          view={view}
+          loading={loading}
+          onNavigate={navigate}
+          onOpen={openDir}
+          onExplorer={openInExplorer}
+          onProtect={addProtection}
+        />
+      ) : scan.phase === 'failed' ? (
+        <section className="map-state">
+          <p className="map-state-title">{tr.scan.failed(scan.error ?? tr.error.internal)}</p>
+        </section>
+      ) : waiting ? (
+        <section className="map-state">
+          <p className="map-state-title">{tr.diskMap.waiting}</p>
+          <p className="map-state-meta">{tr.diskMap.waitingHint}</p>
+        </section>
+      ) : (
+        <section className="map-state">
+          <p className="map-state-meta">{tr.diskMap.loading}</p>
         </section>
       )}
-
-      {!scanning && !listing && <p className="hint">{tr.diskMap.emptyHint}</p>}
-
-      {listing && (
-        <>
-          <div className="location">
-            <Breadcrumb crumbs={crumbs} onNavigate={navigate} />
-            <span className="muted">{loading ? tr.diskMap.loading : summary ?? formatBytes(listing.sizeBytes)}</span>
-          </div>
-          {fallbackReason && <p className="muted fallback-reason">{tr.scan.fallbackReason(fallbackReason)}</p>}
-          <Treemap items={listing.items} onOpen={openDir} pendingPath={pending} />
-          {listing.items.length === 0 ? (
-            <p className="hint">{tr.diskMap.emptyFolder}</p>
-          ) : (
-            <ItemList
-              items={listing.items}
-              parentBytes={listing.sizeBytes}
-              onOpen={openDir}
-              onExplorer={openInExplorer}
-              onProtect={addProtection}
-              onRecycle={askRecycle}
-              pendingPath={pending}
-            />
-          )}
-          {listing.smallFilesCount > 0 && (
-            <p className="muted">{tr.diskMap.smallFiles(listing.smallFilesCount, listing.smallFilesBytes)}</p>
-          )}
-        </>
-      )}
-
-      {confirming && (
-        <ConfirmDialog
-          name={confirming.name}
-          sizeBytes={confirming.sizeBytes}
-          personal={confirming.isPersonal}
-          onConfirm={() => void recycle(confirming)}
-          onCancel={() => setConfirming(null)}
-        />
-      )}
     </main>
+  )
+}
+
+function Dashboard(props: {
+  view: View
+  loading: boolean
+  onNavigate(index: number): void
+  onOpen(item: ChildItem): void
+  onExplorer(item: ChildItem): void
+  onProtect(item: ChildItem): void
+}) {
+  const { view, loading, onNavigate, onOpen, onExplorer, onProtect } = props
+  const { listing, crumbs } = view
+
+  return (
+    <>
+      <div className="location">
+        <Breadcrumb crumbs={crumbs} onNavigate={onNavigate} />
+        <span className="location-size">{formatBytes(listing.sizeBytes)}</span>
+        {loading && <span className="location-loading">{tr.diskMap.loading}</span>}
+      </div>
+
+      {listing.sizeBytes > 0 ? (
+        <>
+          <div className="dash-row">
+            <section className="panel types-panel" aria-labelledby="dm-types">
+              <h2 id="dm-types" className="panel-title">
+                {tr.diskMap.typesHeading}
+              </h2>
+              <CategoryDonut categories={listing.breakdown.categories} total={listing.sizeBytes} />
+            </section>
+            <section className="panel bars-panel" aria-labelledby="dm-bars">
+              <h2 id="dm-bars" className="panel-title">
+                {tr.diskMap.barsHeading}
+              </h2>
+              <TopBars
+                items={listing.items}
+                rest={listing.rest}
+                parentBytes={listing.sizeBytes}
+                onOpen={onOpen}
+                onExplorer={onExplorer}
+                onProtect={onProtect}
+              />
+              {listing.smallFilesCount > 0 && (
+                <p className="panel-foot">{tr.diskMap.smallFiles(listing.smallFilesCount, listing.smallFilesBytes)}</p>
+              )}
+            </section>
+          </div>
+          <section className="panel ages-panel" aria-labelledby="dm-ages">
+            <h2 id="dm-ages" className="panel-title">
+              {tr.diskMap.agesHeading}
+            </h2>
+            <AgeHistogram ages={listing.breakdown.ages} />
+          </section>
+        </>
+      ) : (
+        <section className="panel map-empty">
+          <p>{tr.diskMap.emptyFolder}</p>
+        </section>
+      )}
+    </>
   )
 }
