@@ -110,6 +110,9 @@ export const tr = {
     summary: (n: number, bytes: number) =>
       `${n.toLocaleString('tr-TR')} öğe, ${formatBytes(bytes)}. Kalıntılar ve eski dosyalar Geri Dönüşüm Kutusu'na gider; önbellekler kalıcı silinir.`,
     personalConfirm: "Kişisel klasörlerdeki dosyaları da Geri Dönüşüm Kutusu'na gönder",
+    // R19: the host skips (bin_full) whatever no longer fits, so the shell never purges the user's older bin items.
+    binFullWarning: (recycleBytes: number, budgetBytes: number) =>
+      `Geri Dönüşüm Kutusu'na gidecek ${formatBytes(recycleBytes)} var ama Geri Dönüşüm Kutusu'nda yer yalnızca ${formatBytes(budgetBytes)}. Sığmayan öğeler atlanır; önce kutuyu boşaltın ya da daha az öğe seçin.`,
     confirm: 'Temizle',
     running: 'Temizleniyor…',
     progress: (done: number, total: number, name: string) => (name ? `${done}/${total} · ${name}` : `${done}/${total}`),
@@ -126,6 +129,7 @@ export const tr = {
       in_use: 'kullanımda',
       protected: 'korunuyor',
       too_large: 'Geri Dönüşüm Kutusu için çok büyük',
+      bin_full: 'Geri Dönüşüm Kutusu dolu — önce kutuyu boşaltın ya da daha az öğe seçin',
       not_found: 'artık yok',
       failed: 'silinemedi',
       admin: 'yönetici gerekir',

@@ -6,21 +6,31 @@ import type { CleanOutcome } from '../../shell/useClean'
 import { tr } from '../../strings/tr'
 import type { CleanProgress } from './types'
 
-/** Step 1: summary of what happens to the selection; personal files need an extra, explicit tick. */
+/**
+ * Step 1: summary of what happens to the selection; personal files need an extra, explicit tick. Warns when what goes
+ * to the Recycle Bin exceeds the room left in it (the host then skips what does not fit as bin_full).
+ */
 export function CleanConfirm({
   count,
   bytes,
+  recycleBytes,
+  recycleBudgetBytes,
   hasPersonal,
   onConfirm,
   onCancel,
 }: {
   count: number
   bytes: number
+  /** Selected bytes that go to the Recycle Bin (leftovers and stale files; caches are deleted). */
+  recycleBytes: number
+  /** Room left in the bin; null / undefined when unknown (no warning). */
+  recycleBudgetBytes?: number | null
   hasPersonal: boolean
   onConfirm(personalConfirmed: boolean): void
   onCancel(): void
 }) {
   const [personalOk, setPersonalOk] = useState(false)
+  const overBudget = recycleBudgetBytes != null && recycleBytes > recycleBudgetBytes
   return (
     <ConfirmDialog
       title={tr.clean.confirmTitle}
@@ -30,6 +40,12 @@ export function CleanConfirm({
       onCancel={onCancel}
     >
       <p>{tr.clean.summary(count, bytes)}</p>
+      {overBudget && (
+        <p className="note warn" role="alert">
+          <AlertIcon />
+          {tr.clean.binFullWarning(recycleBytes, recycleBudgetBytes)}
+        </p>
+      )}
       {hasPersonal && (
         <label className="consent">
           <input type="checkbox" className="check" checked={personalOk} onChange={(e) => setPersonalOk(e.target.checked)} />

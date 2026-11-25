@@ -174,6 +174,43 @@ test('clean flow shows progress then result with mapped skip reasons', async () 
   expect(onRescan).toHaveBeenCalledTimes(1)
 })
 
+test('confirm warns when the selected recycle total exceeds the room left in the bin', async () => {
+  // Preselected: Postman 50 MB (recycled) + Temp and npm (caches, deleted: they do not count against the bin).
+  const { user } = await ready({ 'suggestions.get': () => ({ ...SET, recycleBudgetBytes: 30 * MB }) })
+  await user.click(cleanButton())
+  const dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
+
+  expect(within(dialog).getByText(tr.clean.binFullWarning(50 * MB, 30 * MB))).toBeInTheDocument()
+  // A warning, not a block: the host skips what does not fit as bin_full.
+  expect(within(dialog).getByRole('button', { name: tr.clean.confirm })).toBeEnabled()
+})
+
+test('confirm shows no bin warning when the selection fits or the room is unknown', async () => {
+  const fits = await ready({ 'suggestions.get': () => ({ ...SET, recycleBudgetBytes: 50 * MB }) })
+  await fits.user.click(cleanButton())
+  expect(screen.getByRole('dialog', { name: tr.clean.confirmTitle })).toBeInTheDocument()
+  expect(screen.queryByText(/Geri Dönüşüm Kutusu'nda yer/)).not.toBeInTheDocument()
+  fits.unmount()
+
+  const unknown = await ready({ 'suggestions.get': () => ({ ...SET, recycleBudgetBytes: null }) })
+  await unknown.user.click(cleanButton())
+  expect(screen.getByRole('dialog', { name: tr.clean.confirmTitle })).toBeInTheDocument()
+  expect(screen.queryByText(/Geri Dönüşüm Kutusu'nda yer/)).not.toBeInTheDocument()
+})
+
+test('a bin_full skip is explained in Turkish', async () => {
+  const { user, fake } = await ready()
+  await user.click(cleanButton())
+  await user.click(within(screen.getByRole('dialog', { name: tr.clean.confirmTitle })).getByRole('button', { name: tr.clean.confirm }))
+  await waitFor(() => expect(within(hero()).getByText(tr.clean.running)).toBeInTheDocument())
+
+  act(() => fake.emit('clean.done', { freedBytes: 0, cleaned: 0, skipped: [{ name: 'Postman', reason: 'bin_full' }] }))
+
+  expect(
+    screen.getByText('Postman — Geri Dönüşüm Kutusu dolu — önce kutuyu boşaltın ya da daha az öğe seçin'),
+  ).toBeInTheDocument()
+})
+
 test('stale error reloads suggestions and shows a notice', async () => {
   let gets = 0
   const { user, fake } = await ready({

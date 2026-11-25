@@ -35,6 +35,8 @@ export interface SuggestionSet {
   computing: false
   generation: number
   recycleBin: { bytes: number; count: number }
+  /** Room left in the Recycle Bin (capacity − contents), or null when unknown; absent from older hosts. */
+  recycleBudgetBytes?: number | null
   items: SuggestionItem[]
 }
 
@@ -47,7 +49,7 @@ export interface CleanProgress {
   name: string
 }
 
-/** Reason: changed | in_use | protected | too_large | not_found | failed | admin | personal. */
+/** Reason: changed | in_use | protected | too_large | bin_full | not_found | failed | admin | personal. */
 export interface CleanSkip {
   name: string
   reason: string

@@ -423,6 +423,8 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
         <CleanConfirm
           count={chosen.length}
           bytes={chosenBytes}
+          recycleBytes={sum(chosen.filter((i) => i.category !== 'Caches'))}
+          recycleBudgetBytes={set?.recycleBudgetBytes}
           hasPersonal={chosen.some((i) => i.isPersonal)}
           onConfirm={(personal) => void startClean(personal)}
           onCancel={() => setConfirming(false)}
