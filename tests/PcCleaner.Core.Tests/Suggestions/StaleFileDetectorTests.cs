@@ -13,12 +13,77 @@ public class StaleFileDetectorTests
     private static readonly DateTime Now = new(2026, 11, 25, 12, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Old = Now.AddDays(-400);
 
-    private static StaleFileDetector Detector(FakeEnvironmentInfo? env = null)
+    private static StaleFileDetector Detector(FakeEnvironmentInfo? env = null, IEnumerable<string>? excludedRoots = null)
     {
         env ??= new FakeEnvironmentInfo();
         // Missing settings file: Load returns defaults and nothing is written.
         var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "pcc-test-" + Guid.NewGuid().ToString("N") + ".json"));
-        return new StaleFileDetector(env, new ProtectionService(env, store), new PersonalDataClassifier(env));
+        return new StaleFileDetector(env, new ProtectionService(env, store), new PersonalDataClassifier(env), excludedRoots);
+    }
+
+    [Fact]
+    public void Stale_ProfileDotFoldersAndToolchainRoots_AreNotSuggested()
+    {
+        // Real shapes from E2E data (C1 / R18): environments, package caches and wrapper dists are dev internals.
+        var t = new TreeBuilder();
+        foreach (var p in new[]
+                 {
+                     @"C:\Users\u\miniconda3\envs\dl\Lib\site-packages\torch\lib\dnnl.lib",
+                     @"C:\Users\u\miniconda3\pkgs\pytorch-2.1.0-py3.11_cuda12.1_0\Lib\site-packages\torch\lib\torch_cuda.dll",
+                     @"C:\Users\u\.gradle\caches\modules-2\files-2.1\com.android.tools\r8\abc\r8.jar",
+                     @"C:\Users\u\.gradle\wrapper\dists\gradle-8.12-all\ejgaeai\gradle-8.12-all.zip",
+                     @"C:\Users\u\.expo\versions\big.tgz",
+                     @"C:\Users\u\.vscode\extensions\ms-toolsai\big.vsix",
+                     @"C:\Users\u\anaconda3\pkgs\mkl\big.dll",
+                     @"C:\Users\u\MINIFORGE3\envs\x\big.dll",
+                     @"C:\Users\u\mambaforge\pkgs\big.conda",
+                     @"C:\Users\u\scoop\apps\nodejs\current\node.exe",
+                     @"C:\Users\u\go\pkg\mod\cache\download\big.zip",
+                     @"C:\Users\u\.conda\pkgs\big.tar.bz2",
+                 })
+            t.File(p, 2 * GB, Old);
+        t.File(@"C:\Users\u\Downloads\old.iso", 2 * GB, Old);       // personal folder: still suggested
+        t.File(@"C:\Users\u\golang-notes\talk.mp4", 2 * GB, Old);   // "go" matches a whole folder name only
+
+        var found = Detector().Find(t.Scan(), 3, Now).Select(c => c.FullPath).Order().ToArray();
+
+        Assert.Equal([@"C:\Users\u\Downloads\old.iso", @"C:\Users\u\golang-notes\talk.mp4"], found);
+    }
+
+    [Fact]
+    public void Stale_FileDirectlyInProfile_DotNameIsNotAFolderRule()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Users\u\.bigdump", 2 * GB, Old); // a file, not a dot-folder: the folder rule does not apply
+
+        Assert.Equal(@"C:\Users\u\.bigdump", Assert.Single(Detector().Find(t.Scan(), 3, Now)).FullPath);
+    }
+
+    [Fact]
+    public void Stale_CacheLocationRoots_AreNotSuggested()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\DevCache\pip\http\big.whl", 2 * GB, Old);
+        t.File(@"C:\Users\u\Downloads\npm-cache\_cacache\big", 2 * GB, Old);
+        t.File(@"C:\Data\old.iso", 2 * GB, Old);
+
+        var found = Detector(excludedRoots: [@"C:\DevCache\pip", @"C:\Users\u\Downloads\npm-cache", @"relative\ignored", ""])
+            .Find(t.Scan(), 3, Now);
+
+        Assert.Equal(@"C:\Data\old.iso", Assert.Single(found).FullPath);
+    }
+
+    [Fact]
+    public void Stale_BelowPythonEnvironment_IsNotSuggested()
+    {
+        // conda-meta (folder) and pyvenv.cfg (file) are environment markers: the scanner flags the folder holding them.
+        Assert.True(ProjectMarkers.IsMarker("conda-meta", isDirectory: true));
+        Assert.True(ProjectMarkers.IsMarker("pyvenv.cfg", isDirectory: false));
+        var t = new TreeBuilder();
+        t.Dir(@"C:\Tools\envs\ml", projectMarker: true);
+        t.File(@"C:\Tools\envs\ml\Lib\site-packages\torch\lib\dnnl.lib", 2 * GB, Old);
+
+        Assert.Empty(Detector().Find(t.Scan(), 3, Now));
     }
 
     [Fact]

@@ -5,7 +5,9 @@ namespace PcCleaner.Core.Suggestions;
 
 /// <summary>
 /// Big files not used for a long time. Never selected by default: the user decides each one. Program, system,
-/// AppData and OneDrive locations, disk images / mailboxes and game libraries are never suggested.
+/// AppData and OneDrive locations, disk images / mailboxes and game libraries are never suggested. Neither are
+/// developer internals (R18): dot-folders and toolchain roots directly in the profile, developer cache roots, and
+/// anything inside a project or Python environment.
 /// </summary>
 public sealed class StaleFileDetector
 {
@@ -21,12 +23,21 @@ public sealed class StaleFileDetector
         "steamapps", "Epic Games", "XboxGames",
     };
 
+    /// <summary>Toolchain folders that live directly in the profile (R18); a dot-folder there is excluded too.</summary>
+    private static readonly HashSet<string> ProfileToolchainRoots = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "miniconda3", "anaconda3", "miniforge3", "mambaforge", "scoop", "go", ".conda",
+    };
+
     private readonly ProtectionService _protection;
     private readonly PersonalDataClassifier _personal;
     private readonly string[] _excludedLocations;
     private readonly BroadMarkerRoots _broadRoots;
+    private readonly string? _profile;
 
-    public StaleFileDetector(IEnvironmentInfo env, ProtectionService protection, PersonalDataClassifier personal)
+    /// <param name="excludedRoots">Folders (developer cache roots) whose files are never suggested; relative paths are ignored.</param>
+    public StaleFileDetector(IEnvironmentInfo env, ProtectionService protection, PersonalDataClassifier personal,
+        IEnumerable<string>? excludedRoots = null)
     {
         _protection = protection;
         _personal = personal;
@@ -37,9 +48,13 @@ public sealed class StaleFileDetector
                 env.ProgramFiles, env.ProgramFilesX86, env.WindowsDir, env.ProgramData, env.RoamingAppData,
                 env.LocalAppData, appData, env.OneDriveDir,
             }
+            .Concat(excludedRoots ?? [])
             .Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p))
             .Select(p => PathUtil.Normalize(p!))
             .ToArray();
+        _profile = string.IsNullOrWhiteSpace(env.UserProfile) || !Path.IsPathFullyQualified(env.UserProfile)
+            ? null
+            : PathUtil.Normalize(env.UserProfile);
     }
 
     public IReadOnlyList<Candidate> Find(ScanResult scan, int staleThresholdMonths, DateTime nowUtc)
@@ -85,6 +100,23 @@ public sealed class StaleFileDetector
             if (ExcludedSegments.Contains(seg)) return true;
         foreach (var loc in _excludedLocations)
             if (PathUtil.IsSameOrUnder(fullPath, loc)) return true;
-        return false;
+        return InExcludedProfileFolder(fullPath);
+    }
+
+    /// <summary>
+    /// True when the file lies (at any depth) in a folder directly below the profile that belongs to developer tooling:
+    /// any dot-folder (<c>.gradle</c>, <c>.expo</c>, ...) or a toolchain root (<c>miniconda3</c>, <c>scoop</c>, ...).
+    /// </summary>
+    private bool InExcludedProfileFolder(string fullPath)
+    {
+        if (_profile is null) return false;
+        var p = PathUtil.Normalize(fullPath);
+        var prefix = _profile.EndsWith('\\') ? _profile : _profile + "\\";
+        if (!p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        var rest = p[prefix.Length..];
+        var sep = rest.IndexOf('\\');
+        if (sep <= 0) return false; // a file directly in the profile: no folder to judge
+        var top = rest[..sep];
+        return top.StartsWith('.') || ProfileToolchainRoots.Contains(top);
     }
 }

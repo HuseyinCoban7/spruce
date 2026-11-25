@@ -9,6 +9,9 @@ public class ProjectMarkersTests
     [InlineData("x.csproj", false, true)] [InlineData(".idea", true, true)] [InlineData(".idea", false, false)]
     [InlineData("package-lock.json", false, false)] [InlineData("BUILD.GRADLE.KTS", false, true)]
     [InlineData("package.json", false, true)] [InlineData("Cargo.toml", false, true)] [InlineData("notes.txt", false, false)]
+    // Python environment markers (R18): a conda env folder holds conda-meta\, a venv holds pyvenv.cfg.
+    [InlineData("conda-meta", true, true)] [InlineData("conda-meta", false, false)] [InlineData("pyvenv.cfg", false, true)]
+    [InlineData("PYVENV.CFG", false, true)] [InlineData("pyvenv.cfg", true, false)]
     public void Markers(string n, bool dir, bool expected) => Assert.Equal(expected, ProjectMarkers.IsMarker(n, dir));
 }
 

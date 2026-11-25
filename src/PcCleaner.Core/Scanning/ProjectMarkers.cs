@@ -14,7 +14,10 @@ public static class ProjectMarkers
     {
         if (name.Equals(".git", StringComparison.OrdinalIgnoreCase)) return true;
         if (name.Equals(".idea", StringComparison.OrdinalIgnoreCase)) return isDirectory;
+        // Python environments (R18): a conda env holds a conda-meta folder, a venv a pyvenv.cfg file.
+        if (name.Equals("conda-meta", StringComparison.OrdinalIgnoreCase)) return isDirectory;
         if (isDirectory) return false;
+        if (name.Equals("pyvenv.cfg", StringComparison.OrdinalIgnoreCase)) return true;
         return Names.Contains(name)
             || name.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)
             || name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase);

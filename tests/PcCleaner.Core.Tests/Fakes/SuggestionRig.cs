@@ -146,8 +146,9 @@ public sealed class SuggestionRig : IDisposable
     {
         var locations = new CacheLocations(Env, _ => null, TempDir, isElevated: false);
         var personal = new PersonalDataClassifier(Env);
-        var leftovers = new LeftoverDetector(leftoverEnv ?? Env, Protection, Programs, locations.Roots().Select(r => r.Path));
-        var stale = new StaleFileDetector(Env, Protection, personal);
+        var cacheRoots = locations.Roots().Select(r => r.Path).ToList();
+        var leftovers = new LeftoverDetector(leftoverEnv ?? Env, Protection, Programs, cacheRoots);
+        var stale = new StaleFileDetector(Env, Protection, personal, cacheRoots);
         var caches = new CacheDetector(locations, Protection);
         var cleaner = new CacheCleaner(locations, Protection);
         var actions = new DiskActions(Protection, personal, Bin);
