@@ -107,10 +107,10 @@ const SET = {
   items: [
     { id: 'g1-1', category: 'Leftovers', name: 'Postman', fullPath: 'C:\\Users\\u\\AppData\\Roaming\\Postman', sizeBytes: 5 * GB,
       lastUsedUtc: null, reason: 'NotInstalled', confidence: 'Certain', defaultSelected: true, isPersonal: false,
-      tooLargeForRecycleBin: false, requiresAdmin: false },
+      tooLargeForRecycleBin: false, requiresAdmin: false, sizeUnknown: false },
     { id: 'g1-2', category: 'Caches', name: 'Temp', fullPath: 'C:\\Users\\u\\AppData\\Local\\Temp', sizeBytes: 1 * GB,
       lastUsedUtc: null, reason: 'TempOld', confidence: 'Certain', defaultSelected: true, isPersonal: false,
-      tooLargeForRecycleBin: false, requiresAdmin: false },
+      tooLargeForRecycleBin: false, requiresAdmin: false, sizeUnknown: false },
   ],
 }
 

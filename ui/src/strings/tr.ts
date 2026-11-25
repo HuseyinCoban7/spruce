@@ -63,7 +63,7 @@ export const tr = {
       },
       Caches: {
         title: 'Geçici dosyalar ve önbellekler',
-        desc: 'Temp, npm, pip, Gradle ve Maven · yeniden indirilebilir, kalıcı silinir',
+        desc: 'Temp ve Windows Temp geçici dosyaları; npm, pip, Gradle ve Maven önbellekleri (yeniden indirilebilir) · kalıcı silinir',
       },
       StaleFiles: {
         title: 'Uzun süredir açılmamış büyük dosyalar',
@@ -82,7 +82,7 @@ export const tr = {
     redownloadable: 'Yeniden indirilebilir önbellek',
     unusedVersion: (days: number) => `${days} gündür kullanılmayan sürüm`,
     unusedVersionNoDate: 'Uzun süredir kullanılmayan sürüm',
-    windowsTemp: 'Windows geçici dosyaları',
+    windowsTemp: 'Windows geçici dosyaları · 7 günden eski, kalıcı silinir',
     // "1 yıl 3 ay", "8 ay", "2 yıl"; under a month: "12 gün".
     span: (months: number, days: number) => {
       if (months < 1) return `${days} gün`
@@ -103,12 +103,15 @@ export const tr = {
     personalHint: 'Kişisel bir klasörde; temizlerken ayrıca onay istenir.',
     tooLarge: "Geri Dönüşüm Kutusu için çok büyük · Explorer'da açıp kendin silebilirsin",
     admin: 'Yönetici gerekir',
+    adminHint: 'Temizlemek için uygulamayı yönetici olarak yeniden başlatın.',
+    restartElevated: 'Yönetici olarak yeniden başlat',
+    sizeUnknown: 'Boyutu bilinmiyor',
     selected: (n: number, bytes: number) => `${n.toLocaleString('tr-TR')} öğe seçili · ${formatBytes(bytes)}`,
   },
   clean: {
     confirmTitle: 'Seçilenler temizlensin mi?',
     summary: (n: number, bytes: number) =>
-      `${n.toLocaleString('tr-TR')} öğe, ${formatBytes(bytes)}. Kalıntılar ve eski dosyalar Geri Dönüşüm Kutusu'na gider; önbellekler kalıcı silinir.`,
+      `${n.toLocaleString('tr-TR')} öğe, ${formatBytes(bytes)}. Kalıntılar ve eski dosyalar Geri Dönüşüm Kutusu'na gider; geçici dosyalar ve önbellekler kalıcı silinir.`,
     personalConfirm: "Kişisel klasörlerdeki dosyaları da Geri Dönüşüm Kutusu'na gönder",
     // R19: the host skips (bin_full) whatever no longer fits, so the shell never purges the user's older bin items.
     binFullWarning: (recycleBytes: number, budgetBytes: number) =>

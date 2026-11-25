@@ -15,10 +15,12 @@ interface Props {
   onToggle(id: string): void
   onClose(): void
   onOpenInExplorer(item: SuggestionItem): void
+  /** Restarts the app elevated (the shell's "Hızlı tarama" flow); without it the admin hint has no button. */
+  onElevate?(): void
 }
 
 /** Right-hand sheet listing one category's items with their reasons; ticks feed the shared selection. */
-export function ReviewPanel({ category, items, selected, onToggle, onClose, onOpenInExplorer }: Props) {
+export function ReviewPanel({ category, items, selected, onToggle, onClose, onOpenInExplorer, onElevate }: Props) {
   const id = useId()
   const sheetRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -115,6 +117,16 @@ export function ReviewPanel({ category, items, selected, onToggle, onClose, onOp
                       {i.requiresAdmin && <span className="tag tag-lock">{tr.review.admin}</span>}
                     </p>
                   )}
+                  {i.requiresAdmin && (
+                    <div className="sg-note">
+                      <span>{tr.review.adminHint}</span>
+                      {onElevate && (
+                        <button type="button" className="ghost small" onClick={onElevate}>
+                          {tr.review.restartElevated}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {i.tooLargeForRecycleBin && (
                     <div className="sg-note">
                       <span>{tr.review.tooLarge}</span>
@@ -130,7 +142,7 @@ export function ReviewPanel({ category, items, selected, onToggle, onClose, onOp
                   )}
                 </div>
                 <div className="sg-side">
-                  <span className="sg-size">{formatBytes(i.sizeBytes)}</span>
+                  <span className="sg-size">{i.sizeUnknown ? tr.review.sizeUnknown : formatBytes(i.sizeBytes)}</span>
                   <span className="sg-date">
                     {i.lastUsedUtc ? tr.review.lastUsed(longDate(i.lastUsedUtc)) : tr.review.lastUsedUnknown}
                   </span>

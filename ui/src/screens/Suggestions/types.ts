@@ -29,6 +29,8 @@ export interface SuggestionItem {
   isPersonal: boolean
   tooLargeForRecycleBin: boolean
   requiresAdmin: boolean
+  /** Size could not be measured (Windows Temp without elevation): sizeBytes is 0 and is never shown or counted. */
+  sizeUnknown: boolean
 }
 
 export interface SuggestionSet {
@@ -62,8 +64,11 @@ export interface CleanDone {
   skipped: CleanSkip[]
 }
 
-/** Items the user may tick: the host refuses the rest (no room in the Recycle Bin, or admin needed). */
-export const isSelectable = (i: SuggestionItem) => !i.tooLargeForRecycleBin && !i.requiresAdmin
+/**
+ * Items the user may tick: the host refuses the rest (no room in the Recycle Bin, or admin needed). An item of unknown
+ * size is never tickable either, so it can never reach a total.
+ */
+export const isSelectable = (i: SuggestionItem) => !i.tooLargeForRecycleBin && !i.requiresAdmin && !i.sizeUnknown
 
 /** Initial selection of a fresh generation. Stale files are always opt-in, whatever the host says. */
 export const isPreselected = (i: SuggestionItem) =>

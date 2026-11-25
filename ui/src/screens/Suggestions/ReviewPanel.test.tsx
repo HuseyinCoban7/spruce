@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 import { tr } from '../../strings/tr'
-import { daysAgo, item, MB } from './fixtures'
+import { daysAgo, item, MB, WINTEMP } from './fixtures'
 import { ReviewPanel } from './ReviewPanel'
 import type { Category, SuggestionItem } from './types'
 
@@ -33,7 +33,43 @@ test('review panel shows the Turkish reason line for each reason code', () => {
   expect(within(row('gradle-8.2')).getByText('120 gündür kullanılmayan sürüm')).toBeInTheDocument()
   expect(within(row('modules-2')).getByText('95 gündür kullanılmayan sürüm')).toBeInTheDocument()
   expect(within(row('spring-core')).getByText('200 gündür kullanılmayan sürüm')).toBeInTheDocument()
-  expect(within(row('Windows Temp')).getByText('Windows geçici dosyaları')).toBeInTheDocument()
+  expect(within(row('Windows Temp')).getByText('Windows geçici dosyaları · 7 günden eski, kalıcı silinir')).toBeInTheDocument()
+  expect(within(row('Windows Temp')).queryByText(/indirilebilir/)).not.toBeInTheDocument()
+})
+
+test('Windows Temp without elevation: admin tag, unknown size, restart hint; never ticked or counted', async () => {
+  const user = userEvent.setup()
+  const onElevate = vi.fn()
+  const temp = item({ id: 't', name: 'Temp', category: 'Caches', reason: 'TempOld', sizeBytes: 200 * MB })
+  render(
+    <ReviewPanel
+      category="Caches"
+      items={[WINTEMP, temp]}
+      selected={new Set(['w', 't'])}
+      onToggle={vi.fn()}
+      onClose={vi.fn()}
+      onOpenInExplorer={vi.fn()}
+      onElevate={onElevate}
+    />,
+  )
+  const r = row('Windows Temp')
+  expect(within(r).getByText(tr.review.admin)).toBeInTheDocument()
+  expect(within(r).getByText(tr.review.sizeUnknown)).toBeInTheDocument()
+  expect(within(r).queryByText('0 B')).not.toBeInTheDocument()
+  const box = within(r).getByRole('checkbox', { name: 'Windows Temp' })
+  expect(box).toBeDisabled()
+  expect(box).not.toBeChecked()
+  expect(within(r).getByText(tr.review.adminHint)).toBeInTheDocument()
+  expect(screen.getByText(tr.review.selected(1, 200 * MB))).toBeInTheDocument()
+
+  await user.click(within(r).getByRole('button', { name: tr.review.restartElevated }))
+  expect(onElevate).toHaveBeenCalledTimes(1)
+})
+
+test('without an elevate handler the admin hint still shows, with no button', () => {
+  show('Caches', [WINTEMP])
+  expect(within(row('Windows Temp')).getByText(tr.review.adminHint)).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: tr.review.restartElevated })).not.toBeInTheDocument()
 })
 
 test('leftover and stale-file reason lines use months and years', () => {

@@ -22,6 +22,7 @@ export function item(over: Partial<SuggestionItem>): SuggestionItem {
     isPersonal: false,
     tooLargeForRecycleBin: false,
     requiresAdmin: false,
+    sizeUnknown: false,
     ...over,
   }
 }
@@ -53,6 +54,19 @@ export const NPM = item({
   sizeBytes: 100 * MB,
   lastUsedUtc: null,
   reason: 'NpmCache',
+})
+/** Windows Temp seen without elevation: size unknown, admin needed (the host never preselects it; the UI must not either). */
+export const WINTEMP = item({
+  id: 'w',
+  category: 'Caches',
+  name: 'Windows Temp',
+  fullPath: 'C:\\Windows\\Temp',
+  sizeBytes: 0,
+  lastUsedUtc: null,
+  reason: 'WindowsTemp',
+  defaultSelected: true,
+  requiresAdmin: true,
+  sizeUnknown: true,
 })
 export const ISO = item({
   id: 'i',

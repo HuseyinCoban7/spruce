@@ -6,7 +6,7 @@ import { useClean } from '../../shell/useClean'
 import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
 import { fakeBridge } from '../../testing/fakeBridge'
-import { HUGE, item, MB, POSTMAN, SET } from './fixtures'
+import { HUGE, item, MB, POSTMAN, SET, WINTEMP } from './fixtures'
 import { Suggestions } from './Suggestions'
 
 // The clean state lives in the shell (useClean), as in App.
@@ -112,6 +112,38 @@ test('too-large and admin-required items are not selectable and not counted', as
   await waitFor(() => expect(fake.calls).toContainEqual(['disk.openInExplorer', { path: HUGE.fullPath }]))
   await user.keyboard('{Escape}')
   heroTotal('380,0 MB')
+})
+
+test('Windows Temp with unknown size is never selected or counted; its hint restarts elevated', async () => {
+  const { user, fake } = await ready({
+    'suggestions.get': () => ({ ...SET, items: [...SET.items, WINTEMP] }),
+    'app.restartElevated': () => ({ accepted: true }),
+  })
+  // Same totals as without it: Postman 50 + Temp 200 + npm 100.
+  heroTotal('350,0 MB')
+  expect(within(hero()).getByText(tr.suggestions.selectedCount(3), { exact: false })).toBeInTheDocument()
+  const cacheRow = screen.getByRole('listitem', { name: CACHE })
+  expect(within(cacheRow).getByText('300,0 MB')).toBeInTheDocument()
+
+  await user.click(categoryBox(CACHE)) // all → none
+  await user.click(categoryBox(CACHE)) // none → all selectable
+  heroTotal('350,0 MB')
+
+  const panel = await review(user, CACHE)
+  const win = within(panel).getByRole('listitem', { name: 'Windows Temp' })
+  expect(within(win).getByText(tr.review.sizeUnknown)).toBeInTheDocument()
+  expect(within(win).getByRole('checkbox', { name: 'Windows Temp' })).not.toBeChecked()
+  await user.click(within(win).getByRole('button', { name: tr.review.restartElevated }))
+  await waitFor(() => expect(fake.callsTo('app.restartElevated')).toBe(1))
+
+  await user.keyboard('{Escape}')
+  await user.click(cleanButton())
+  const dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
+  expect(within(dialog).getByText(/geçici dosyalar ve önbellekler kalıcı silinir/)).toBeInTheDocument()
+  await user.click(within(dialog).getByRole('button', { name: tr.clean.confirm }))
+  await waitFor(() => expect(fake.callsTo('suggestions.clean')).toBe(1))
+  const sent = fake.calls.find(([m]) => m === 'suggestions.clean')![1] as { ids: string[] }
+  expect(sent.ids).not.toContain('w')
 })
 
 test('clean confirm with a personal item requires the extra checkbox and sends personalConfirmed true', async () => {

@@ -182,6 +182,11 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
 
   const closeReview = useCallback(() => setReviewing(null), [])
 
+  // Same host call as the sidebar's elevate button: the app restarts elevated (UAC), so admin rows become cleanable.
+  function elevate() {
+    bridge.call('app.restartElevated').catch((e) => setNotice({ kind: 'error', text: errorText(e) }))
+  }
+
   const { phase, done } = scan
   const cleaning = clean.state
   const busy = clean.emptying
@@ -416,6 +421,7 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
           onToggle={toggle}
           onClose={closeReview}
           onOpenInExplorer={openInExplorer}
+          onElevate={elevate}
         />
       )}
 
