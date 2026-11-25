@@ -67,7 +67,8 @@ public partial class App : Application
         SuggestionEngine CreateSuggestions()
         {
             var cacheLocations = new CacheLocations(env, CacheLocations.RunTool, isElevated: appHost.IsElevated);
-            var leftovers = new LeftoverDetector(env, protection, new RegistryInstalledPrograms(),
+            var leftovers = new LeftoverDetector(env, protection,
+                new CompositeInstalledPrograms(new RegistryInstalledPrograms(), new StartMenuPrograms()),
                 excludedRoots: cacheLocations.Roots().Select(r => r.Path));
             return new SuggestionEngine(leftovers, new StaleFileDetector(env, protection, personal),
                 new CacheDetector(cacheLocations, protection), cacheLocations, new CacheCleaner(cacheLocations, protection),
