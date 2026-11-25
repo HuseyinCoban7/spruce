@@ -31,10 +31,39 @@ Yalnızca `http://localhost:<port>` ve `http://127.0.0.1:<port>` kabul edilir.
 
 ## Ekranlar
 
-- **Öneriler:** açılışta otomatik tarama başlar; ilerleme ve sonuç özeti gösterilir. Temizlik önerileri henüz yok (yer tutucu).
+- **Öneriler:** açılışta otomatik tarama başlar; tarama bitince temizlik önerileri üç kategoride listelenir (ayrıntılar aşağıda).
 - **Disk haritası:** salt okunur panel. Dosya türü halkası, en büyük klasörler/dosyalar ve son açılma yaşı grafiği;
   klasörlere girilebilir, öğeler Explorer'da açılabilir veya koruma listesine eklenebilir. Silme düğmesi yoktur.
 - **Ayarlar:** eski dosya eşiği (3/6/12/24 ay) ve koruma listesi (girdileri listeden çıkarma).
+
+## Öneriler ekranı
+
+Tarama bitince uygulama temizlenebilecek öğeleri üç kategoride sunar. Her kategoriyi "İncele" ile tek tek gözden geçirebilir,
+seçimi değiştirebilir ve "Seçilenleri temizle" ile onay penceresinden sonra temizleyebilirsin.
+
+| Kategori | Ne içerir | Temizlenince ne olur |
+| --- | --- | --- |
+| Kaldırılmış uygulama kalıntıları | AppData ve ProgramData altında, artık kurulu olmayan programlardan kalan klasörler | Geri Dönüşüm Kutusu'na gider |
+| Geçici dosyalar ve önbellekler | Kullanıcı Temp klasörü, npm, pip, Gradle, Maven önbellekleri | Kalıcı silinir (yeniden indirilebilir oldukları için) |
+| Uzun süredir açılmamış büyük dosyalar | 100 MB üstü, uzun süredir açılmamış dosyalar; hiçbiri önceden seçili gelmez | Geri Dönüşüm Kutusu'na gider |
+
+- Kesin olmayan eşleşmeler "Şüpheli" etiketiyle gelir ve önceden seçili olmaz. Kişisel klasörlerdeki öğeler ayrıca onay ister.
+- Geri Dönüşüm Kutusu'na sığmayacak kadar büyük öğeler temizlenmez; Explorer'da açıp kendin silebilirsin.
+- Temizlik sırasında her öğe yeniden denetlenir; arada kullanılmış ya da değişmiş öğeler atlanır ve sonuç kartında listelenir.
+- Geri Dönüşüm Kutusu satırı kutudaki toplamı gösterir (öneri toplamına dahil değildir) ve "Boşalt" ile kutuyu kalıcı olarak boşaltır.
+  Kalıntılar ve eski dosyaların yeri ancak kutu boşaltılınca tamamen açılır.
+
+**Asla önerilmeyenler:** korunan ve sistem klasörleri (koruma listen dahil), projeler (`.git`, `package.json`, `*.sln` gibi
+işaretçisi olan klasörler), son 30 günde kullanılan öğeler; ayrıca OneDrive klasörleri, sanal makine diskleri,
+e-posta arşivleri ve oyun kütüphaneleri.
+
+Notlar:
+
+- Kullanıcı profil klasörünün kendisinde (`C:\Users\<ad>`) bir `.git` bulunsa bile bu, profil altındaki önerileri engellemez;
+  proje işaretçisi yalnızca daha derindeki klasörlerde sayılır (karar R14).
+- Bu sürüm `C:\Windows\Temp` klasörünü sunmaz; yalnızca kullanıcının kendi Temp klasörü ele alınır.
+- Uçtan uca doğrulama gerçek uygulamada, yalnızca bu iş için oluşturulmuş bir test klasörüyle yapıldı: kalıntı olarak bulundu,
+  temizlenince diskten kalktı ve Geri Dönüşüm Kutusu'nda göründü.
 
 ## Uygulama ikonu
 
