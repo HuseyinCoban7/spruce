@@ -69,6 +69,39 @@ public class ProtectionServiceTests : IDisposable
         Assert.Equal([@"C:\Keep"], new SettingsStore(file).Load().UserProtectedPaths);
     }
 
+    // A transient lock at startup (AV, indexer) makes the lenient Load() return an empty list. A later save must
+    // merge with what is on disk instead of overwriting the user's whole protection list.
+    private (string File, ProtectionService Service) StartedWhileSettingsLocked(params string[] onDisk)
+    {
+        var file = TempFile();
+        var first = new ProtectionService(new FakeEnvironmentInfo(), new SettingsStore(file));
+        foreach (var p in onDisk) first.AddUserPath(p);
+        using var _ = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None);
+        var s = new ProtectionService(new FakeEnvironmentInfo(), new SettingsStore(file));
+        Assert.Empty(s.UserPaths);
+        return (file, s);
+    }
+
+    [Fact]
+    public void StartupReadFailure_LaterAdd_KeepsOnDiskPaths()
+    {
+        var (file, s) = StartedWhileSettingsLocked(@"C:\Keep\A", @"C:\Keep\B");
+        s.AddUserPath(@"C:\New");
+        Assert.Equal([@"C:\Keep\A", @"C:\Keep\B", @"C:\New"], new SettingsStore(file).Load().UserProtectedPaths);
+        Assert.Equal([@"C:\Keep\A", @"C:\Keep\B", @"C:\New"], s.UserPaths);
+        Assert.Equal(ProtectionReason.User, s.Check(@"C:\Keep\A\x")!.Reason);
+    }
+
+    [Fact]
+    public void StartupReadFailure_LaterRemove_KeepsOtherOnDiskPaths()
+    {
+        var (file, s) = StartedWhileSettingsLocked(@"C:\Keep\A", @"C:\Keep\B");
+        s.RemoveUserPath(@"C:\Keep\A");
+        Assert.Equal([@"C:\Keep\B"], new SettingsStore(file).Load().UserProtectedPaths);
+        Assert.Equal([@"C:\Keep\B"], s.UserPaths);
+        Assert.Null(s.Check(@"C:\Keep\A\x"));
+    }
+
     [Fact]
     public void UserPaths_AddIsNormalizedAndDeduplicated_RemoveWorks()
     {

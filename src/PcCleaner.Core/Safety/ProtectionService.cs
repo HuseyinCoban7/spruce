@@ -96,8 +96,15 @@ public sealed class ProtectionService
         lock (_gate)
         {
             if (_userPaths.Any(p => p.Equals(n, StringComparison.OrdinalIgnoreCase))) return;
-            var next = _userPaths.Append(n).ToList();
-            _settings.Update(cur => cur with { UserProtectedPaths = next.ToList() }); // persist first: a failed save changes nothing
+            List<string> next = null!;
+            // Persist first (a failed save changes nothing) and merge with the on-disk list: if the startup read
+            // failed, _userPaths is empty and writing it alone would wipe the user's protection list.
+            _settings.Update(cur =>
+            {
+                next = MergeWithDisk(cur);
+                if (!next.Any(p => p.Equals(n, StringComparison.OrdinalIgnoreCase))) next.Add(n);
+                return cur with { UserProtectedPaths = next.ToList() };
+            });
             _userPaths = next;
             RebuildUserRules();
         }
@@ -108,12 +115,27 @@ public sealed class ProtectionService
         var n = PathUtil.Normalize(path);
         lock (_gate)
         {
-            var next = _userPaths.Where(p => !p.Equals(n, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (next.Count == _userPaths.Count) return;
-            _settings.Update(cur => cur with { UserProtectedPaths = next.ToList() }); // persist first: a failed save changes nothing
+            List<string> next = null!;
+            // Same as AddUserPath: persist first, and start from the on-disk list so a failed startup read
+            // cannot turn a removal into a wipe.
+            _settings.Update(cur =>
+            {
+                next = MergeWithDisk(cur).Where(p => !p.Equals(n, StringComparison.OrdinalIgnoreCase)).ToList();
+                return cur with { UserProtectedPaths = next.ToList() };
+            });
             _userPaths = next;
             RebuildUserRules();
         }
+    }
+
+    /// <summary>On-disk user paths first, then any in-memory ones the file lacks (case-insensitive, normalized).</summary>
+    private List<string> MergeWithDisk(AppSettings onDisk)
+    {
+        var merged = onDisk.UserProtectedPaths.Select(Absolute).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var p in _userPaths)
+            if (!merged.Any(m => m.Equals(p, StringComparison.OrdinalIgnoreCase))) merged.Add(p);
+        return merged;
     }
 
     /// <summary>
