@@ -141,12 +141,34 @@ public sealed class CacheDetector
 
             if (children.Any(c => c is FileInfo && !IsReparse(c) && c.Extension.Equals(".pom", StringComparison.OrdinalIgnoreCase)))
             {
-                found.Add(dir);
+                // Locally installed (`mvn install`): not re-downloadable, never offered (R22). The marker file sits in
+                // the version folder (snapshots) or in the artifact folder above it.
+                if (!children.Any(IsLocalInstallMarker) && !ArtifactFolderInstalledLocally(dir)) found.Add(dir);
                 continue;
             }
             foreach (var d in children.OfType<DirectoryInfo>()) if (!IsReparse(d)) stack.Push(d);
         }
         return found;
+    }
+
+    private const string MavenLocalMetadata = "maven-metadata-local.xml";
+
+    private static bool IsLocalInstallMarker(FileSystemInfo c) =>
+        c.Name.Equals(MavenLocalMetadata, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the version folder's parent holds the local-install metadata, or cannot be checked.</summary>
+    private static bool ArtifactFolderInstalledLocally(DirectoryInfo versionDir)
+    {
+        try
+        {
+            var parent = versionDir.Parent;
+            return parent is null || File.Exists(Path.Combine(parent.FullName, MavenLocalMetadata))
+                   || Directory.Exists(Path.Combine(parent.FullName, MavenLocalMetadata));
+        }
+        catch (Exception)
+        {
+            return true;
+        }
     }
 
     /// <summary>

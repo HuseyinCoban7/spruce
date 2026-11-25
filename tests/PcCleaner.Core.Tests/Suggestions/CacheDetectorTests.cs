@@ -203,6 +203,28 @@ public class CacheDetectorTests
     }
 
     [Fact]
+    public void Maven_LocallyInstalledVersions_AreNotEntries()
+    {
+        // `mvn install` output (maven-metadata-local.xml) is not re-downloadable: never offered (R22).
+        using var s = new CacheSandbox();
+        var old = Now.AddDays(-200);
+        const string Repo = @"profile\.m2\repository\org\acme";
+        s.File(Repo + @"\mine\1.0-SNAPSHOT\mine-1.0-SNAPSHOT.pom", 10, old);
+        s.File(Repo + @"\mine\1.0-SNAPSHOT\maven-metadata-local.xml", 1, old);   // in the version folder
+        s.Age(Repo + @"\mine\1.0-SNAPSHOT", old);
+        s.File(Repo + @"\lib\2.0\lib-2.0.pom", 10, old);
+        s.File(Repo + @"\lib\maven-metadata-local.xml", 1, old);                 // in the artifact folder above
+        s.Age(Repo + @"\lib\2.0", old);
+        s.File(Repo + @"\widget\1.0\widget-1.0.pom", 10, old);                   // downloaded: still an entry
+        s.Age(Repo + @"\widget\1.0", old);
+
+        var root = RootOf(s, ReasonCode.MavenUnused);
+        var entries = new CacheDetector(s.Locations(), s.Protection()).Entries(root, Now);
+
+        Assert.Equal([@"org\acme\widget\1.0"], Names(entries, root.Path));
+    }
+
+    [Fact]
     public void Detector_WindowsTemp_RequiresAdmin_WhenNotElevated()
     {
         using var s = new CacheSandbox();
