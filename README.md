@@ -44,7 +44,7 @@ seçimi değiştirebilir ve "Seçilenleri temizle" ile onay penceresinden sonra 
 | Kategori | Ne içerir | Temizlenince ne olur |
 | --- | --- | --- |
 | Kaldırılmış uygulama kalıntıları | AppData ve ProgramData altında, artık kurulu olmayan programlardan kalan klasörler | Geri Dönüşüm Kutusu'na gider |
-| Geçici dosyalar ve önbellekler | Kullanıcı Temp klasörü, npm, pip, Gradle, Maven önbellekleri | Kalıcı silinir (yeniden indirilebilir oldukları için) |
+| Geçici dosyalar ve önbellekler | Kullanıcı Temp klasörü ve `C:\Windows\Temp` (7 günden eski öğeler); npm, pip, Gradle, Maven önbellekleri | Kalıcı silinir (geçici dosyalar ve yeniden indirilebilir önbellekler) |
 | Uzun süredir açılmamış büyük dosyalar | 100 MB üstü, uzun süredir açılmamış dosyalar; hiçbiri önceden seçili gelmez | Geri Dönüşüm Kutusu'na gider |
 
 - Kesin olmayan eşleşmeler "Şüpheli" etiketiyle gelir ve önceden seçili olmaz. Kişisel klasörlerdeki öğeler ayrıca onay ister.
@@ -61,7 +61,14 @@ Notlar:
 
 - Kullanıcı profil klasörünün kendisinde (`C:\Users\<ad>`) bir `.git` bulunsa bile bu, profil altındaki önerileri engellemez;
   proje işaretçisi yalnızca daha derindeki klasörlerde sayılır (karar R14).
-- Bu sürüm `C:\Windows\Temp` klasörünü sunmaz; yalnızca kullanıcının kendi Temp klasörü ele alınır.
+- `C:\Windows\Temp` yalnızca yönetici olarak çalışırken listelenir ve temizlenir (karar R23). Yönetici olmadan satır
+  "Yönetici gerekir" etiketiyle, boyutu bilinmeden görünür; seçilemez ve hiçbir toplama girmez. Temizlemek için uygulamayı
+  yönetici olarak yeniden başlatın ("Hızlı tarama" ya da İncele panelindeki "Yönetici olarak yeniden başlat").
+  Yalnızca 7 günden eski öğeler önerilir; proje işaretçisi taşıyanlar, kullanımdaki dosyalar ve Windows'un bir sonraki
+  açılışta taşıyacağı / değiştireceği dosyalar (`PendingFileRenameOperations`) atlanır; bu liste okunamazsa hiçbir şey
+  önerilmez. Silme, bağlantıları izlemeyen tutamaç tabanlı yoldan yapılır (R11); yöneticinin de silemediği dosyalar
+  (ör. TrustedInstaller'a ait) atlanır. Bu öğeler Geri Dönüşüm Kutusu'na gitmez ve kutu bütçesinden düşmez. Disk haritası
+  ve diğer kategoriler `C:\Windows\Temp` klasörünü korumalı saymaya devam eder.
 - Uçtan uca doğrulama gerçek uygulamada, yalnızca bu iş için oluşturulmuş bir test klasörüyle yapıldı: kalıntı olarak bulundu,
   temizlenince diskten kalktı ve Geri Dönüşüm Kutusu'nda göründü.
 
