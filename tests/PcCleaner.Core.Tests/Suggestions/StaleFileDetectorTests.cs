@@ -163,6 +163,18 @@ public class StaleFileDetectorTests
     }
 
     [Fact]
+    public void Stale_UnderSavedGames_IsPersonal()
+    {
+        var t = new TreeBuilder();
+        t.File(@"C:\Users\u\Saved Games\Game\replay.bin", 2 * GB, Old);
+
+        var c = Assert.Single(Detector().Find(t.Scan(), 12, Now));
+
+        Assert.True(c.IsPersonal);
+        Assert.False(c.DefaultSelected);
+    }
+
+    [Fact]
     public void Stale_OutsidePersonalFolders_IsNotPersonal()
     {
         var t = new TreeBuilder();

@@ -77,6 +77,7 @@ public sealed class WindowsEnvironmentInfo : IEnvironmentInfo
         (KnownFolder.Videos, new Guid("18989B1D-99B5-455B-841C-AB7C74E4DDFC")),
         (KnownFolder.Music, new Guid("4BD8D571-6D19-48D3-BE97-422220080E43")),
         (KnownFolder.Downloads, new Guid("374DE290-123F-4565-9164-39C4925E467B")),
+        (KnownFolder.SavedGames, new Guid("4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4")),
     ];
 
     [DllImport("shell32.dll")]

@@ -15,6 +15,14 @@ public class PersonalDataClassifierTests
     }
 
     [Fact]
+    public void IsPersonal_SavedGamesIsAPersonalFolder()
+    {
+        var c = new PersonalDataClassifier(new FakeEnvironmentInfo());
+        Assert.True(c.IsPersonal(@"C:\Users\u\Saved Games\Game\slot1.sav"));
+        Assert.True(c.ContainsPersonal(@"C:\Users\u"));
+    }
+
+    [Fact]
     public void IsPersonal_FolderItselfAndCaseInsensitive_NotSiblingPrefix()
     {
         var c = new PersonalDataClassifier(new FakeEnvironmentInfo());

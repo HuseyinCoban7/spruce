@@ -1,6 +1,7 @@
 namespace PcCleaner.Core.Safety;
 
-public enum KnownFolder { Documents, Desktop, Pictures, Videos, Music, Downloads }
+/// <summary>Personal folders: items in them are personal data (extra confirmation). SavedGames holds game saves.</summary>
+public enum KnownFolder { Documents, Desktop, Pictures, Videos, Music, Downloads, SavedGames }
 
 public interface IEnvironmentInfo
 {

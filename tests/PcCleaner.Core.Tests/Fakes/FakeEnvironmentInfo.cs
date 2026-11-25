@@ -17,6 +17,9 @@ public sealed class FakeEnvironmentInfo : IEnvironmentInfo
     public IReadOnlyDictionary<string, string> EnvironmentVariables { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyDictionary<KnownFolder, string> KnownFolders { get; init; } =
-        Enum.GetValues<KnownFolder>().ToDictionary(k => k, k => $@"C:\Users\u\{k}");
+        Enum.GetValues<KnownFolder>().ToDictionary(k => k, k => $@"C:\Users\u\{FolderName(k)}");
+
+    /// <summary>The folder's usual name on disk (enum names have no spaces).</summary>
+    public static string FolderName(KnownFolder k) => k == KnownFolder.SavedGames ? "Saved Games" : k.ToString();
     public IReadOnlyList<string> DevToolInstallDirs { get; init; } = [];
 }
