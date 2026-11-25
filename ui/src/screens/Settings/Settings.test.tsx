@@ -45,6 +45,22 @@ test('reverts the choice and shows the error when saving fails', async () => {
   expect(screen.queryByText(tr.settings.saved)).not.toBeInTheDocument()
 })
 
+test('a stale failed save does not revert a newer successful choice', async () => {
+  const user = userEvent.setup()
+  let rejectFirst: (e: Error) => void = () => {}
+  let n = 0
+  const fake = setup({})
+  fake.responses['settings.set'] = () => (++n === 1 ? new Promise((_, rej) => (rejectFirst = rej)) : {})
+  const group = await screen.findByRole('radiogroup', { name: tr.settings.staleTitle })
+  await user.click(within(group).getByRole('radio', { name: tr.settings.months(3) }))
+  await user.click(within(group).getByRole('radio', { name: tr.settings.months(12) }))
+  expect(await screen.findByText(tr.settings.saved)).toBeInTheDocument()
+  rejectFirst(new BridgeError('bad_request', 'x'))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(within(group).getByRole('radio', { name: tr.settings.months(12) })).toBeChecked()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
 test('lists protected paths and removes one', async () => {
   const user = userEvent.setup()
   const fake = setup()

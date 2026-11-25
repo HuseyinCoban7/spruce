@@ -15,6 +15,9 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const savedTimer = useRef<number | undefined>(undefined)
+  // Last value the backend accepted, and a counter so only the newest save may touch state.
+  const confirmed = useRef<number | null>(null)
+  const requestId = useRef(0)
   const radios = useRef<Array<HTMLButtonElement | null>>([])
 
   const loadPaths = useCallback(() => {
@@ -27,7 +30,11 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
   useEffect(() => {
     let live = true
     bridge.call<{ staleThresholdMonths: number }>('settings.get').then(
-      (r) => live && setMonths(r.staleThresholdMonths),
+      (r) => {
+        if (!live) return
+        confirmed.current = r.staleThresholdMonths
+        setMonths(r.staleThresholdMonths)
+      },
       (e) => live && setError(errorText(e)),
     )
     bridge.call<{ paths: string[] }>('protection.list').then(
@@ -42,17 +49,20 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
 
   async function choose(value: number) {
     if (value === months) return
-    const previous = months
+    const mine = ++requestId.current
     setMonths(value)
     setError(null)
     setSaved(false)
     try {
       await bridge.call('settings.set', { staleThresholdMonths: value })
+      if (mine !== requestId.current) return
+      confirmed.current = value
       setSaved(true)
       window.clearTimeout(savedTimer.current)
       savedTimer.current = window.setTimeout(() => setSaved(false), 2000)
     } catch (e) {
-      setMonths(previous)
+      if (mine !== requestId.current) return // superseded by a newer choice: its result decides
+      setMonths(confirmed.current)
       setError(errorText(e))
     }
   }
