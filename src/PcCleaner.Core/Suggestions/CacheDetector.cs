@@ -61,11 +61,16 @@ public sealed class CacheDetector
 
             IEnumerable<FileSystemInfo> candidates;
             TimeSpan? maxAge;
+            var skipProjects = false;
             switch (root.Reason)
             {
                 case ReasonCode.TempOld:
                 case ReasonCode.WindowsTemp:
-                    candidates = Children(rootDir); maxAge = TempAge; break;
+                    var children = Children(rootDir);
+                    // Temp entries are deleted permanently: a Temp folder that itself holds a project / environment
+                    // marker offers nothing, and an entry holding one anywhere below is skipped (I3, R22).
+                    if (children.Any(c => ProjectMarkers.IsMarker(c.Name, c is DirectoryInfo))) return [];
+                    candidates = children; maxAge = TempAge; skipProjects = true; break;
                 case ReasonCode.NpmCache:
                 case ReasonCode.PipCache:
                     candidates = Children(rootDir); maxAge = null; break;
@@ -85,7 +90,8 @@ public sealed class CacheDetector
             var result = new List<CacheEntry>();
             foreach (var item in candidates)
             {
-                if (!TryMeasure(item, out var size, out var lastUsed)) continue;
+                if (!TryMeasure(item, out var size, out var lastUsed, out var holdsMarker)) continue;
+                if (skipProjects && holdsMarker) continue;
                 if (maxAge is { } age && (!AgeBuckets.IsValid(lastUsed) || lastUsed > nowUtc - age)) continue;
                 if (IsProtected(item)) continue;
                 result.Add(new CacheEntry(item.FullName, size, lastUsed));
@@ -147,12 +153,14 @@ public sealed class CacheDetector
     /// Total size and newest use of an entry. Files count max(LastWrite, LastAccess); folders count their LastWrite only
     /// (listing a folder updates its LastAccess, so any scan would make every folder look "used now"). Reparse points
     /// are neither entered nor counted. False when any part of the subtree cannot be read (the values would be a
-    /// lower bound).
+    /// lower bound). <paramref name="holdsMarker"/>: some folder of the subtree directly holds a project / environment
+    /// marker (<see cref="ProjectMarkers"/>; link names count, links are not entered).
     /// </summary>
-    internal static bool TryMeasure(FileSystemInfo entry, out long size, out DateTime lastUsed)
+    internal static bool TryMeasure(FileSystemInfo entry, out long size, out DateTime lastUsed, out bool holdsMarker)
     {
         size = 0;
         lastUsed = DateTime.MinValue;
+        holdsMarker = false;
         try
         {
             if (IsReparse(entry))
@@ -175,6 +183,7 @@ public sealed class CacheDetector
                 lastUsed = Newer(lastUsed, dir.LastWriteTimeUtc);
                 foreach (var c in dir.EnumerateFileSystemInfos("*", ListAll))
                 {
+                    if (ProjectMarkers.IsMarker(c.Name, c is DirectoryInfo)) holdsMarker = true;
                     if (IsReparse(c)) continue;
                     if (c is DirectoryInfo d) { stack.Push(d); continue; }
                     var file = (FileInfo)c;

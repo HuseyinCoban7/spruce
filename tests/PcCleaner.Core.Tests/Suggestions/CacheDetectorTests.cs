@@ -44,6 +44,42 @@ public class CacheDetectorTests
     }
 
     [Fact]
+    public void Temp_EntryHoldingProjectOrEnvironmentMarker_IsNotAnEntry()
+    {
+        // I3 / R22: Temp entries are deleted permanently, so a project kept in %TEMP% must never be one.
+        using var s = new CacheSandbox();
+        var old = Now.AddDays(-10);
+        s.File(@"temp\proto\.git\HEAD", 10, old);                 // %TEMP%\proto\.git, untouched for 10 days
+        s.File(@"temp\proto\src\main.c", 10, old);
+        s.Age(@"temp\proto\.git", old);
+        s.Age(@"temp\proto\src", old);
+        s.Age(@"temp\proto", old);
+        s.File(@"temp\web\deep\app\package.json", 10, old);       // marker three levels down
+        s.Age(@"temp\web\deep\app", old);
+        s.Age(@"temp\web\deep", old);
+        s.Age(@"temp\web", old);
+        s.File(@"temp\env\pyvenv.cfg", 10, old);                  // environment marker
+        s.Age(@"temp\env", old);
+        s.File(@"temp\fine\a.bin", 10, old);
+        s.Age(@"temp\fine", old);
+
+        var entries = new CacheDetector(s.Locations(), s.Protection()).Entries(RootOf(s, ReasonCode.TempOld), Now);
+
+        Assert.Equal(["fine"], Names(entries, s.TempDir));
+    }
+
+    [Fact]
+    public void Temp_MarkerDirectlyInTempRoot_NoEntriesAtAll()
+    {
+        using var s = new CacheSandbox();
+        var old = Now.AddDays(-10);
+        s.File(@"temp\old.tmp", 10, old);
+        s.File(@"temp\package.json", 10, old); // the Temp folder itself looks like a project: touch nothing
+
+        Assert.Empty(new CacheDetector(s.Locations(), s.Protection()).Entries(RootOf(s, ReasonCode.TempOld), Now));
+    }
+
+    [Fact]
     public void Temp_DoesNotDescendIntoJunction()
     {
         using var s = new CacheSandbox();
