@@ -14,8 +14,9 @@ namespace PcCleaner.Core.Suggestions;
 /// <remarks>
 /// Swap-safe (TOCTOU): the root and every folder between it and the item being worked on are held open without
 /// <c>FILE_SHARE_DELETE</c> (so none of them can be renamed or replaced by a link meanwhile), every object is opened
-/// with <c>FILE_FLAG_OPEN_REPARSE_POINT</c>, its final path is checked to lie strictly below the root's final path,
-/// and it is deleted through that same handle.
+/// with <c>FILE_FLAG_OPEN_REPARSE_POINT</c>, its final path is checked to be exactly the requested path and to lie
+/// strictly below the root's final path (R25: a pinned folder emptied and turned into a mount point in place cannot
+/// redirect a later open by path), and it is deleted through that same handle.
 /// </remarks>
 public sealed class CacheCleaner
 {
@@ -33,6 +34,9 @@ public sealed class CacheCleaner
         _protection = protection;
         _isAllowListed = isAllowListed;
     }
+
+    /// <summary>Test seam: called with each path right before it is opened (after its parent was listed).</summary>
+    internal Action<string>? BeforeVisit { get; init; }
 
     /// <summary>
     /// Skip reasons: <c>failed</c> (outside the root, root not allow-listed, or an error), <c>protected</c>,
@@ -133,6 +137,14 @@ public sealed class CacheCleaner
         public bool StrictlyUnder(SafeFileHandle h) =>
             NoFollowFs.FinalPath(h) is { } f && f.Length > FinalPrefix.Length && f.StartsWith(FinalPrefix, StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// True when a handle opened by <paramref name="path"/> is exactly that object: its final path equals the
+        /// requested path (R25) and lies strictly below the root. <c>FILE_FLAG_OPEN_REPARSE_POINT</c> only stops at the
+        /// last component, and a pinned folder (no <c>FILE_SHARE_DELETE</c>) can still be turned into a mount point in
+        /// place once it is empty, so an open by path may otherwise land in another folder below the same root.
+        /// </summary>
+        public bool OpenedExactly(SafeFileHandle h, string path) => NoFollowFs.IsFinalPath(h, path) && StrictlyUnder(h);
+
         public void Dispose() => Handle.Dispose();
     }
 
@@ -159,7 +171,7 @@ public sealed class CacheCleaner
                     if (!NoFollowFs.IsNotFound(err)) state.Record(err); // not found: the entry is gone
                     return;
                 }
-                if (NoFollowFs.Attributes(h) is not { } a || (a & FileAttributes.ReparsePoint) != 0 || !ctx.StrictlyUnder(h))
+                if (NoFollowFs.Attributes(h) is not { } a || (a & FileAttributes.ReparsePoint) != 0 || !ctx.OpenedExactly(h, current))
                 {
                     state.Failed = true;
                     return;
@@ -224,6 +236,7 @@ public sealed class CacheCleaner
     private Visit VisitNode(RootContext ctx, string path, EntryState state, bool checkProtectedWithin, out Frame? frame)
     {
         frame = null;
+        BeforeVisit?.Invoke(path);
         FileAttributes attrs;
         using (var probe = NoFollowFs.OpenProbe(path, out var err))
         {
@@ -233,7 +246,7 @@ public sealed class CacheCleaner
                 state.Record(err);
                 return Visit.Blocked;
             }
-            if (NoFollowFs.Attributes(probe) is not { } a) { state.Failed = true; return Visit.Blocked; }
+            if (NoFollowFs.Attributes(probe) is not { } a || !ctx.OpenedExactly(probe, path)) { state.Failed = true; return Visit.Blocked; }
             attrs = a;
         }
 
@@ -257,7 +270,7 @@ public sealed class CacheCleaner
         }
 
         var now = NoFollowFs.Attributes(h);
-        if (now is not { } n || !ctx.StrictlyUnder(h)) { h.Dispose(); state.Failed = true; return Visit.Blocked; }
+        if (now is not { } n || !ctx.OpenedExactly(h, path)) { h.Dispose(); state.Failed = true; return Visit.Blocked; }
         if ((n & FileAttributes.ReparsePoint) != 0)
         {
             // Became a link since the probe: unlink it, never enter it.
@@ -274,8 +287,8 @@ public sealed class CacheCleaner
     }
 
     /// <summary>
-    /// Deletes one object (file, link, or empty folder) through a no-follow handle whose final path is verified to lie
-    /// strictly below the root. True when it is gone afterwards.
+    /// Deletes one object (file, link, or empty folder) through a no-follow handle whose final path is verified to be
+    /// exactly <paramref name="path"/>, strictly below the root. True when it is gone afterwards.
     /// </summary>
     private static bool DeleteObject(RootContext ctx, string path, EntryState state, bool countBytes)
     {
@@ -286,7 +299,7 @@ public sealed class CacheCleaner
             state.Record(err);
             return false;
         }
-        if (NoFollowFs.Attributes(h) is not { } attrs || !ctx.StrictlyUnder(h)) { state.Failed = true; return false; }
+        if (NoFollowFs.Attributes(h) is not { } attrs || !ctx.OpenedExactly(h, path)) { state.Failed = true; return false; }
 
         long length = 0;
         if (countBytes && (attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0)

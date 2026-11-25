@@ -576,4 +576,63 @@ public class CacheCleanerTests
         Assert.False(File.Exists(gone));
         Assert.True(File.Exists(pending));
     }
+
+    // ---- R25: a pinned, just-emptied folder turned into a mount point in place ----
+
+    /// <summary>
+    /// Attacker scenario: after the cleaner pinned <c>D\x</c> and listed <c>[a, sub]</c>, the attacker deletes
+    /// <c>x\sub</c> and turns the (empty, pinned) <c>x</c> into a mount point to a sibling inside the same root. Opening
+    /// <c>x\sub</c> by path then lands in <c>victim\sub</c>, which is still "under the root".
+    /// </summary>
+    private static void SwapPinnedFolderForMountPoint(CacheSandbox s, string rootRel, Func<CacheSandbox, CacheLocations> locations,
+        ProtectionService rules, CacheRoot root)
+    {
+        var old = DateTime.UtcNow.AddDays(-10);
+        s.File(rootRel + @"\D\x\a.tmp", 10, old);
+        s.File(rootRel + @"\D\x\sub\f.tmp", 10, old);
+        var important = s.File(rootRel + @"\victim\sub\important.txt", 10, old);
+        var x = Path.Combine(s.Tree.Root, rootRel, "D", "x");
+        var victim = Path.Combine(s.Tree.Root, rootRel, "victim");
+        var swapped = false;
+        var cleaner = new CacheCleaner(locations(s), rules)
+        {
+            BeforeVisit = path =>
+            {
+                if (swapped || !path.EndsWith(@"\x\sub", StringComparison.OrdinalIgnoreCase)) return;
+                swapped = true;
+                Directory.Delete(Path.Combine(x, "sub"), recursive: true);
+                MountPoint.Set(x, victim);
+            },
+        };
+
+        try
+        {
+            var result = cleaner.Clean(root, [Entry(Path.Combine(s.Tree.Root, rootRel, "D"))], CancellationToken.None);
+
+            Assert.True(swapped);
+            Assert.True(File.Exists(important));
+            Assert.Equal("failed", Assert.Single(result.Skipped).Reason);
+            Assert.Equal(0, result.Cleaned);
+        }
+        finally
+        {
+            if (Directory.Exists(x) && new DirectoryInfo(x).Attributes.HasFlag(FileAttributes.ReparsePoint)) Directory.Delete(x);
+        }
+    }
+
+    [Fact]
+    public void Cleaner_PinnedFolderTurnedIntoMountPoint_SiblingSurvives_UserTemp()
+    {
+        using var s = new CacheSandbox();
+        s.Dir("temp");
+        SwapPinnedFolderForMountPoint(s, "temp", x => x.Locations(), s.Protection(), TempRoot(s));
+    }
+
+    [Fact]
+    public void Cleaner_PinnedFolderTurnedIntoMountPoint_SiblingSurvives_WindowsTemp()
+    {
+        using var s = new CacheSandbox();
+        s.Dir(@"win\Temp");
+        SwapPinnedFolderForMountPoint(s, @"win\Temp", x => x.Locations(isElevated: true), SandboxRules(s), WinTempRoot(s));
+    }
 }
