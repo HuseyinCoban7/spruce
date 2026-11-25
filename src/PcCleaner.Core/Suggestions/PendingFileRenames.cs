@@ -37,8 +37,8 @@ public static class PendingFileRenames
     }
 
     /// <summary>
-    /// Every non-empty source / target as a normalized drive-letter path in long form (8.3 segments of the existing part
-    /// expanded). The NT prefix <c>\??\</c> (or <c>\\?\</c>) and the replace-flag <c>!</c> are stripped. Null when any
+    /// Every non-empty source / target as a normalized drive-letter path, resolved (links followed and 8.3 segments
+    /// expanded in the existing part). The NT prefix <c>\??\</c> (or <c>\\?\</c>) and the replace-flag <c>!</c> are stripped. Null when any
     /// entry cannot be placed on a drive letter (volume GUID, device or UNC path, relative): it could name a Windows
     /// Temp entry the caller cannot compare against, so the caller offers nothing.
     /// </summary>
@@ -64,8 +64,9 @@ public static class PendingFileRenames
         p.Length >= 3 && char.IsAsciiLetter(p[0]) && p[1] == ':' && p[2] == '\\';
 
     /// <summary>
-    /// The path with the 8.3 segments of its deepest existing ancestor expanded; the rest (not on disk, so it cannot be
-    /// a short name of anything) is kept as written.
+    /// The path with its deepest existing ancestor replaced by where it really lands (junctions / symlinks followed and
+    /// 8.3 segments expanded, via the handle's final path; the long-name expansion alone when it cannot be opened); the
+    /// rest (not on disk, so it can be neither a link nor a short name) is kept as written.
     /// </summary>
     private static string LongForm(string path)
     {
@@ -73,7 +74,7 @@ public static class PendingFileRenames
         for (var current = path; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
         {
             string? resolved = null;
-            try { resolved = NoFollowFs.LongPath(current); }
+            try { resolved = NoFollowFs.ResolvedPath(current) ?? NoFollowFs.LongPath(current); }
             catch (Exception) { /* not resolvable */ }
             if (resolved is not null && Path.IsPathFullyQualified(resolved))
             {

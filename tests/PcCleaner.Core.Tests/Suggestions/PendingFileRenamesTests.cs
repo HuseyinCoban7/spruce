@@ -37,6 +37,27 @@ public class PendingFileRenamesTests
         Assert.Null(PendingFileRenames.ToPaths([raw]));
     }
 
+    [Fact]
+    public void ToPaths_JunctionsInTheExistingPart_AreResolved()
+    {
+        // A pending operation may name a Windows Temp file through a junction: compare by where it really lands.
+        using var t = new TempTree();
+        var real = Path.Combine(t.Root, "win", "Temp", "setup");
+        Directory.CreateDirectory(real);
+        t.File(@"win\Temp\setup\present.dll", 1);
+        t.Junction("link", @"win\Temp\setup");
+
+        var paths = PendingFileRenames.ToPaths([
+            @"\??\" + Path.Combine(t.Root, "link", "payload.dll"),     // target that does not exist yet
+            @"\??\" + Path.Combine(t.Root, "link", "present.dll"),     // existing file behind the junction
+            @"\??\" + Path.Combine(t.Root, "link"),                    // the junction itself
+        ])!;
+
+        Assert.Equal(Path.Combine(real, "payload.dll"), paths[0], ignoreCase: true);
+        Assert.Equal(Path.Combine(real, "present.dll"), paths[1], ignoreCase: true);
+        Assert.Equal(real, paths[2], ignoreCase: true);
+    }
+
     [ShortNamesFact]
     public void ToPaths_ShortNamesOfExistingFolders_AreExpanded()
     {

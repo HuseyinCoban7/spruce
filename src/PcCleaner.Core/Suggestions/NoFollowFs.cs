@@ -214,6 +214,25 @@ internal static class NoFollowFs
             ? 0 : Marshal.GetLastWin32Error();
     }
 
+    /// <summary>
+    /// Where an existing path really lands, following every link on the way (8.3 names expanded too): its final path as
+    /// a plain drive-letter path, or null when it cannot be opened or has no drive-letter form. Read-only (attributes
+    /// access); used only to compare paths, never to delete.
+    /// </summary>
+    public static string? ResolvedPath(string normalizedPath)
+    {
+        var h = CreateFileW(ToExtended(normalizedPath), FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        using (h)
+        {
+            if (h.IsInvalid) return null;
+            var f = FinalPath(h);
+            if (f is null || !f.StartsWith(@"\\?\", StringComparison.Ordinal)) return null;
+            var plain = f[4..];
+            return plain.Length >= 3 && char.IsAsciiLetter(plain[0]) && plain[1] == ':' && plain[2] == '\\' ? plain : null;
+        }
+    }
+
     /// <summary>Long form of an existing path (8.3 segments expanded), or null when it cannot be resolved.</summary>
     public static string? LongPath(string path)
     {
