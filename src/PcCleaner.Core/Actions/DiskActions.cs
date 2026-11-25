@@ -25,7 +25,12 @@ public sealed class DiskActions
         _exists = exists;
     }
 
-    public DeleteResult SendToRecycleBin(string path, long sizeBytes, bool personalConfirmed)
+    /// <param name="budgetBytes">
+    /// Room still free in the Recycle Bin for this batch (R19), or null when unknown. An item larger than it is refused
+    /// as <see cref="DeleteOutcome.BinFull"/>: the shell would otherwise purge the oldest bin items (the user's earlier
+    /// deletions) to make room. The per-item capacity check applies either way.
+    /// </param>
+    public DeleteResult SendToRecycleBin(string path, long sizeBytes, bool personalConfirmed, long? budgetBytes = null)
     {
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)
             || !Path.IsPathFullyQualified(path))
@@ -50,11 +55,13 @@ public sealed class DiskActions
         if (capacity is <= 0)
             return new(DeleteOutcome.TooLargeForRecycleBin, "recycling disabled");
         if (capacity is null || effective > capacity.Value)
-            return new(DeleteOutcome.TooLargeForRecycleBin, capacity is null ? "capacity unknown" : null);
+            return new(DeleteOutcome.TooLargeForRecycleBin, capacity is null ? "capacity unknown" : null, effective);
+        if (budgetBytes is { } budget && effective > budget)
+            return new(DeleteOutcome.BinFull, "recycle bin budget exhausted", effective);
 
         return _bin.TrySend(path, out var error)
-            ? new(DeleteOutcome.Recycled, null)
-            : new(DeleteOutcome.Failed, error);
+            ? new(DeleteOutcome.Recycled, null, effective)
+            : new(DeleteOutcome.Failed, error, effective);
     }
 
     internal static long MeasureOnDisk(string path)

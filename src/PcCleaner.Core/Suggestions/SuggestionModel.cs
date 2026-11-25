@@ -18,9 +18,13 @@ public sealed record SuggestionItem(
 public sealed record Candidate(SuggestionCategory Category, string Name, string FullPath, long SizeBytes, DateTime? LastUsedUtc,
     ReasonCode Reason, Confidence Confidence, bool DefaultSelected, bool IsPersonal, bool RequiresAdmin);
 
-public sealed record SuggestionSet(int Generation, IReadOnlyList<SuggestionItem> Items, long RecycleBinBytes, long RecycleBinCount);
+/// <param name="RecycleBudgetBytes">
+/// Room left in the Recycle Bin (capacity − current contents, never negative), or null when either is unknown (R19).
+/// </param>
+public sealed record SuggestionSet(int Generation, IReadOnlyList<SuggestionItem> Items, long RecycleBinBytes, long RecycleBinCount,
+    long? RecycleBudgetBytes = null);
 
-/// <summary>Reason: "changed" | "in_use" | "protected" | "too_large" | "not_found" | "failed" | "admin" | "personal".</summary>
+/// <summary>Reason: "changed" | "in_use" | "protected" | "too_large" | "bin_full" | "not_found" | "failed" | "admin" | "personal".</summary>
 public sealed record CleanSkip(string Name, string Reason);
 
 public sealed record CleanResult(long FreedBytes, int Cleaned, IReadOnlyList<CleanSkip> Skipped);

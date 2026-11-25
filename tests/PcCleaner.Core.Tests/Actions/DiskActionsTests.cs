@@ -41,6 +41,10 @@ public class DiskActionsTests : IDisposable
     [Fact] public void ZeroCapacity_EmptyItem_IsRefused_NeverDeleted() { var (a, bin) = Make(existing: @"C:\empty", capacity: 0); var r = a.SendToRecycleBin(@"C:\empty", 0, false); Assert.Equal(DeleteOutcome.TooLargeForRecycleBin, r.Outcome); Assert.Equal("recycling disabled", r.Detail); Assert.Empty(bin.Sent); }
     [Fact] public void MissingPath_IsNotFound()                     { var (a, _) = Make(); Assert.Equal(DeleteOutcome.NotFound, a.SendToRecycleBin(@"C:\yok", 1, false).Outcome); }
     [Fact] public void LockedFile_ReturnsFailedWithDetail()         { var (a, _) = Make(existing: @"C:\x", sendFails: "in use"); var r = a.SendToRecycleBin(@"C:\x", 1, false); Assert.Equal(DeleteOutcome.Failed, r.Outcome); Assert.Equal("in use", r.Detail); }
+    // R19: a batch keeps a budget (free room left in the bin); an item over it is refused, never recycled.
+    [Fact] public void OverRemainingBudget_IsBinFull_NeverSent()    { var (a, bin) = Make(existing: @"C:\x", measure: _ => 500); var r = a.SendToRecycleBin(@"C:\x", 100, false, budgetBytes: 499); Assert.Equal(DeleteOutcome.BinFull, r.Outcome); Assert.Empty(bin.Sent); }
+    [Fact] public void WithinBudget_IsRecycled_WithMeasuredBytes()  { var (a, bin) = Make(existing: @"C:\x", measure: _ => 500); var r = a.SendToRecycleBin(@"C:\x", 100, false, budgetBytes: 500); Assert.Equal(DeleteOutcome.Recycled, r.Outcome); Assert.Equal(500, r.MeasuredBytes); Assert.Single(bin.Sent); }
+    [Fact] public void NoBudget_KeepsPerItemCheckOnly()             { var (a, bin) = Make(existing: @"C:\x", capacity: 1000, measure: _ => 900); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\x", 1, false).Outcome); Assert.Single(bin.Sent); }
     [Fact] public void PlainFile_IsRecycled()                       { var (a, bin) = Make(existing: @"C:\Games\x.bin"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\Games\x.bin", 1, false).Outcome); Assert.Equal([@"C:\Games\x.bin"], bin.Sent); }
 
     [Fact]

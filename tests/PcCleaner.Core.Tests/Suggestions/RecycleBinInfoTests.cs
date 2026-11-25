@@ -26,6 +26,19 @@ public class RecycleBinInfoTests
     }
 
     [Fact]
+    public void TryQuery_TellsAFailedQueryFromAnEmptyBin()
+    {
+        var failed = new ShellRecycleBinInfo(_ => (false, 5, 6), _ => 0);
+        Assert.False(failed.TryQuery("C:\\", out var b1, out var c1));
+        Assert.Equal((0L, 0L), (b1, c1));
+        Assert.Equal((0L, 0L), failed.Query("C:\\"));
+
+        var ok = new ShellRecycleBinInfo(_ => (true, 5, 6), _ => 0);
+        Assert.True(ok.TryQuery("C:\\", out var b2, out var c2));
+        Assert.Equal((5L, 6L), (b2, c2));
+    }
+
+    [Fact]
     public void Empty_QueryOkAndZeroItems_SucceedsWithoutCallingApi()
     {
         var called = false;

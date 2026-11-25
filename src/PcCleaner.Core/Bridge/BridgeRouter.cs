@@ -201,7 +201,8 @@ public sealed class BridgeRouter
         return new
         {
             computing = false, generation = set.Generation,
-            recycleBin = new { bytes = set.RecycleBinBytes, count = set.RecycleBinCount }, items,
+            recycleBin = new { bytes = set.RecycleBinBytes, count = set.RecycleBinCount },
+            recycleBudgetBytes = set.RecycleBudgetBytes, items,
         };
     }
 

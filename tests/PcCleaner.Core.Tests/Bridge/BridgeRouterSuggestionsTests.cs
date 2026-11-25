@@ -89,6 +89,7 @@ public class BridgeRouterSuggestionsTests : IDisposable
         Assert.Equal(1, res.GetProperty("generation").GetInt32());
         Assert.Equal(7_000, res.GetProperty("recycleBin").GetProperty("bytes").GetInt64());
         Assert.Equal(3, res.GetProperty("recycleBin").GetProperty("count").GetInt64());
+        Assert.Equal(long.MaxValue - 7_000, res.GetProperty("recycleBudgetBytes").GetInt64()); // R19: capacity − contents
         var items = res.GetProperty("items").EnumerateArray().ToList();
         Assert.Equal(2, items.Count);
         var leftover = items.Single(i => i.GetProperty("name").GetString() == "Postman");

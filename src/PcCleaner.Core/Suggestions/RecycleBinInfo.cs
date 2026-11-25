@@ -7,6 +7,9 @@ public interface IRecycleBinInfo
     /// <summary>Current Recycle Bin size and item count for the drive; any failure yields (0, 0).</summary>
     (long Bytes, long Count) Query(string driveRoot);
 
+    /// <summary>Like <see cref="Query"/>, but says whether the query worked (a failed query is not an empty bin).</summary>
+    bool TryQuery(string driveRoot, out long bytes, out long count);
+
     /// <summary>Empties the drive's Recycle Bin without confirmation, progress UI or sound.</summary>
     bool Empty(string driveRoot, out string? error);
 }
@@ -70,8 +73,15 @@ public sealed class ShellRecycleBinInfo : IRecycleBinInfo
 
     public (long Bytes, long Count) Query(string driveRoot)
     {
-        var (ok, bytes, count) = _tryQuery(driveRoot);
-        return ok ? (bytes, count) : (0, 0);
+        TryQuery(driveRoot, out var bytes, out var count);
+        return (bytes, count);
+    }
+
+    public bool TryQuery(string driveRoot, out long bytes, out long count)
+    {
+        var (ok, b, c) = _tryQuery(driveRoot);
+        (bytes, count) = ok ? (b, c) : (0, 0);
+        return ok;
     }
 
     public bool Empty(string driveRoot, out string? error)

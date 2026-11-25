@@ -294,9 +294,115 @@ public class SuggestionEngineTests : IDisposable
     }
 
     [Fact]
+    public void Clean_BinBudget_SkipsWhatNoLongerFits_AsBinFull()
+    {
+        // R19: budget = capacity − bin contents − recycled so far. 200 − 60 = 140 MB.
+        _rig.Bin.Capacity = 200 * MB;
+        _rig.BinInfo.Bytes = 60 * MB;
+        var alpha = _rig.Leftover(_rig.Roaming, "AlphaTool", 60 * MB);   // 140 → 80
+        var beta = _rig.Leftover(_rig.Roaming, "BetaTool", 50 * MB);     // 80 → 30
+        _rig.Leftover(_rig.Roaming, "GammaTool", 40 * MB);               // 40 > 30: bin_full
+        var delta = _rig.Leftover(_rig.Roaming, "DeltaTool", 20 * MB);   // 30 → 10: still fits
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        Assert.All(set.Items, i => Assert.False(i.TooLargeForRecycleBin)); // each fits the bin on its own
+
+        var r = engine.Clean(set.Items.Select(i => i.Id).ToList(), false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("GammaTool", "bin_full")], r.Skipped);
+        Assert.Equal(3, r.Cleaned);
+        Assert.Equal(130 * MB, r.FreedBytes);
+        Assert.Equal(new[] { alpha, beta, delta }.Order(), _rig.Bin.Sent.Order());
+    }
+
+    [Fact]
+    public void Clean_BinBudget_CountsMeasuredSizeWhenLargerThanScanned()
+    {
+        // The re-measured size (larger than the scan said) is what lands in the bin, so it is what the budget pays.
+        _rig.Bin.Capacity = 100 * MB;
+        _rig.BinInfo.Bytes = 0;
+        var big = _rig.Leftover(_rig.Roaming, "AlphaTool", 50 * MB);    // scanned 50 MB, 90 MB on disk
+        _rig.Tree.File(Path.GetRelativePath(_rig.Tree.Root, Path.Combine(big, "grown.bin")), 90 * MB, _rig.Old, _rig.Old);
+        Directory.SetLastWriteTimeUtc(big, _rig.Old);
+        _rig.Leftover(_rig.Roaming, "BetaTool", 20 * MB);                // 100 − 90 = 10 left: bin_full (50 left if scanned size counted)
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+
+        var r = engine.Clean(set.Items.Select(i => i.Id).ToList(), false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("BetaTool", "bin_full")], r.Skipped);
+        Assert.Equal([big], _rig.Bin.Sent);
+    }
+
+    [Fact]
+    public void Clean_BinQueryFails_KeepsPerItemCheckOnly()
+    {
+        _rig.Bin.Capacity = 100 * MB;
+        _rig.BinInfo.Bytes = 95 * MB;
+        _rig.BinInfo.QueryFails = true; // current contents unknown: no budget, each item still has to fit the bin
+        _rig.Leftover(_rig.Roaming, "AlphaTool", 60 * MB);
+        _rig.Leftover(_rig.Roaming, "BetaTool", 50 * MB);
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+        Assert.Null(set.RecycleBudgetBytes);
+
+        var r = engine.Clean(set.Items.Select(i => i.Id).ToList(), false, null, CancellationToken.None);
+
+        Assert.Empty(r.Skipped);
+        Assert.Equal(2, _rig.Bin.Sent.Count);
+    }
+
+    [Fact]
+    public void Clean_CachesOnly_NeverSkippedAsBinFull()
+    {
+        _rig.Bin.Capacity = 100;
+        _rig.BinInfo.Bytes = 100; // bin "full", but caches are deleted, not recycled
+        _rig.TempFile("a.tmp", 1_000);
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+
+        var r = engine.Clean(set.Items.Select(i => i.Id).ToList(), false, null, CancellationToken.None);
+
+        Assert.Empty(r.Skipped);
+        Assert.Equal(1, r.Cleaned);
+    }
+
+    [Fact]
+    public void Build_RecycleBudget_IsCapacityMinusBinContents_OrNullWhenUnknown()
+    {
+        _rig.Bin.Capacity = 200 * MB;
+        _rig.BinInfo.Bytes = 60 * MB;
+        Assert.Equal(140 * MB, _rig.Engine().Build(_rig.Scan()).RecycleBudgetBytes);
+
+        _rig.BinInfo.Bytes = 300 * MB; // over capacity (policy changed meanwhile): nothing fits
+        Assert.Equal(0, _rig.Engine().Build(_rig.Scan()).RecycleBudgetBytes);
+
+        _rig.Bin.Capacity = null;
+        Assert.Null(_rig.Engine().Build(_rig.Scan()).RecycleBudgetBytes);
+
+        _rig.Bin.Capacity = 200 * MB;
+        _rig.BinInfo.QueryFails = true;
+        Assert.Null(_rig.Engine().Build(_rig.Scan()).RecycleBudgetBytes);
+    }
+
+    [Fact]
+    public void EmptyRecycleBin_RefreshesBudget()
+    {
+        _rig.Bin.Capacity = 200 * MB;
+        _rig.BinInfo.Bytes = 60 * MB;
+        var engine = _rig.Engine();
+        engine.Build(_rig.Scan());
+
+        Assert.True(engine.EmptyRecycleBin(out _));
+
+        Assert.Equal(200 * MB, engine.Current!.RecycleBudgetBytes);
+    }
+
+    [Fact]
     public void Clean_MapsOutcomes_AndSumsFreedBytes()
     {
         _rig.Bin.Capacity = 200 * MB;
+        _rig.BinInfo.Bytes = 0; // the whole capacity is free: this test is about outcomes, not the budget (R19)
         _rig.Bin.FailFor = "FailingApp";
         var postman = _rig.Leftover(_rig.Roaming, "Postman");
         var vanished = _rig.Leftover(_rig.Roaming, "VanishedApp");

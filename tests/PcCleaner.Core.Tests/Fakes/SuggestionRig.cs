@@ -38,7 +38,16 @@ public sealed class FakeRecycleBinInfo : IRecycleBinInfo
     public ManualResetEventSlim? EmptyGate { get; set; }
     public ManualResetEventSlim EmptyEntered { get; } = new();
 
-    public (long Bytes, long Count) Query(string driveRoot) => (Bytes, Count);
+    /// <summary>When true the bin cannot be queried: <see cref="TryQuery"/> fails and <see cref="Query"/> yields (0, 0).</summary>
+    public bool QueryFails { get; set; }
+
+    public (long Bytes, long Count) Query(string driveRoot) => QueryFails ? (0, 0) : (Bytes, Count);
+
+    public bool TryQuery(string driveRoot, out long bytes, out long count)
+    {
+        (bytes, count) = Query(driveRoot);
+        return !QueryFails;
+    }
 
     public bool Empty(string driveRoot, out string? error)
     {

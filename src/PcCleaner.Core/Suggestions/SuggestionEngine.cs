@@ -78,7 +78,7 @@ public sealed class SuggestionEngine
         var leftovers = Detect("leftovers", () => _leftovers.Find(scan, now));
         var caches = Detect("caches", () => _caches.Find(elevated, now));
         var stale = Detect("stale files", () => _stale.Find(scan, months, now));
-        var (binBytes, binCount) = Safe(() => _binInfo.Query(DriveRoot), (0L, 0L), "recycle bin query");
+        var (binBytes, binCount, budget) = QueryBin();
 
         var generation = Interlocked.Increment(ref _generation);
         var entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
@@ -96,7 +96,7 @@ public sealed class SuggestionEngine
             entries[item.Id] = new Entry(item, c.RequiresAdmin);
         }
 
-        var set = new SuggestionSet(generation, items, binBytes, binCount);
+        var set = new SuggestionSet(generation, items, binBytes, binCount, budget);
         lock (_gate)
         {
             // A slower, older build never replaces a newer one.
@@ -132,6 +132,15 @@ public sealed class SuggestionEngine
         var cleaned = 0;
         var skipped = new List<CleanSkip>();
         var markers = new MarkerCache(LiveMarkerFloor, _leftovers.MarkerRoots);
+
+        // R19: the bin is read once; every recycled item pays from what is left, so a batch never makes the shell purge
+        // the bin's oldest items (the user's earlier deletions). Unknown (query failed) = per-item capacity check only.
+        long? budget = null;
+        if (work.Any(e => e.Item.Category != SuggestionCategory.Caches))
+        {
+            budget = QueryBin().Budget;
+            if (budget is null) Debug.WriteLine("Recycle Bin budget unknown: only the per-item capacity check applies");
+        }
         try
         {
             for (var i = 0; i < work.Count; i++)
@@ -162,8 +171,10 @@ public sealed class SuggestionEngine
                                 : StaleFileChanged(item.FullPath, now, Math.Max(buildMonths, Safe(_staleMonths, 0, "staleMonths")), markers);
                             if (reason is null)
                             {
-                                var result = _actions.SendToRecycleBin(item.FullPath, item.SizeBytes, personalConfirmed);
+                                var result = _actions.SendToRecycleBin(item.FullPath, item.SizeBytes, personalConfirmed, budget);
                                 reason = SkipReason(result.Outcome);
+                                if (result.Outcome == DeleteOutcome.Recycled && budget is { } left)
+                                    budget = Math.Max(0, left - Math.Max(result.MeasuredBytes, item.SizeBytes));
                             }
                             if (reason is null) { cleaned++; freed += item.SizeBytes; }
                             else skipped.Add(new CleanSkip(item.Name, reason));
@@ -199,10 +210,27 @@ public sealed class SuggestionEngine
         try { ok = _binInfo.Empty(DriveRoot, out error); }
         catch (Exception e) { error = e.Message; ok = false; }
 
-        var (bytes, count) = Safe(() => _binInfo.Query(DriveRoot), (0L, 0L), "recycle bin query");
+        var (bytes, count, budget) = QueryBin();
         lock (_gate)
-            if (_current is not null) _current = _current with { RecycleBinBytes = bytes, RecycleBinCount = count };
+            if (_current is not null)
+                _current = _current with { RecycleBinBytes = bytes, RecycleBinCount = count, RecycleBudgetBytes = budget };
         return ok;
+    }
+
+    /// <summary>
+    /// Current bin contents (0, 0 when the query fails) and the room left: capacity − contents, never negative; null
+    /// when the query fails or the capacity is unknown / disabled.
+    /// </summary>
+    private (long Bytes, long Count, long? Budget) QueryBin()
+    {
+        var (ok, bytes, count) = Safe(() =>
+        {
+            var queried = _binInfo.TryQuery(DriveRoot, out var b, out var c);
+            return (queried, b, c);
+        }, (false, 0L, 0L), "recycle bin query");
+        var capacity = Safe<long?>(() => _bin.GetMaxCapacityBytes(DriveRoot), null, "bin capacity");
+        long? budget = ok && capacity is > 0 ? Math.Max(0, capacity.Value - bytes) : null;
+        return (ok ? bytes : 0, ok ? count : 0, budget);
     }
 
     // ---- clean helpers ----
@@ -225,6 +253,7 @@ public sealed class SuggestionEngine
         DeleteOutcome.Recycled => null,
         DeleteOutcome.RefusedProtected => "protected",
         DeleteOutcome.TooLargeForRecycleBin => "too_large",
+        DeleteOutcome.BinFull => "bin_full",
         DeleteOutcome.NotFound => "not_found",
         DeleteOutcome.NeedsPersonalConfirmation => "personal",
         _ => "failed",
