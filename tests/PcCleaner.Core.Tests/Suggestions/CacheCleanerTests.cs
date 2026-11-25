@@ -1,3 +1,7 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
+using PcCleaner.Core.Safety;
+using PcCleaner.Core.Settings;
 using PcCleaner.Core.Suggestions;
 using PcCleaner.Core.Tests.Fakes;
 
@@ -438,5 +442,138 @@ public class CacheCleanerTests
         Assert.Equal(1, result.Cleaned);
         Assert.Equal(100, result.FreedBytes);
         Assert.True(File.Exists(fresh));
+    }
+
+    // ---- Windows\Temp (R23) ----
+
+    /// <summary>Rules of the sandbox machine itself: its Windows directory is protected like the real one.</summary>
+    private static ProtectionService SandboxRules(CacheSandbox s, params string[] userPaths)
+    {
+        var p = new ProtectionService(s.Env, new SettingsStore(Path.Combine(s.Tree.Root, "settings-" + Guid.NewGuid().ToString("N") + ".json")));
+        foreach (var u in userPaths) p.AddUserPath(u);
+        return p;
+    }
+
+    private static CacheRoot WinTempRoot(CacheSandbox s) =>
+        s.Locations(isElevated: true).Roots().Single(r => r.Reason == ReasonCode.WindowsTemp);
+
+    [Fact]
+    public void WindowsTemp_Elevated_DeletesEntries_ThroughTheCarveOut_UserRulesStillHold()
+    {
+        using var s = new CacheSandbox();
+        var a = s.File(@"win\Temp\a.log", 100, Old);
+        var b = s.File(@"win\Temp\dir\b.log", 50, Old);
+        var keep = s.File(@"win\Temp\keep.log", 10, Old);
+        var root = WinTempRoot(s);
+        var rules = SandboxRules(s, keep);
+
+        var result = new CacheCleaner(s.Locations(isElevated: true), rules)
+            .Clean(root, [Entry(a), Entry(Path.GetDirectoryName(b)!), Entry(keep)], CancellationToken.None);
+
+        Assert.Equal(2, result.Cleaned);
+        Assert.Equal(150, result.FreedBytes);
+        Assert.False(File.Exists(a));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(b)));
+        Assert.True(File.Exists(keep));
+        Assert.Equal([new CleanSkip(keep, "protected")], result.Skipped);
+    }
+
+    [Fact]
+    public void WindowsTemp_NotElevated_DeletesNothing()
+    {
+        using var s = new CacheSandbox();
+        var a = s.File(@"win\Temp\a.log", 100, Old);
+        var root = WinTempRoot(s);
+
+        var plain = new CacheCleaner(s.Locations(), SandboxRules(s)).Clean(root, [Entry(a)], CancellationToken.None);
+        // Even with the allow-list check replaced, the cleaner itself refuses Windows Temp without elevation.
+        var seam = new CacheCleaner(s.Locations(), SandboxRules(s), isAllowListed: _ => true).Clean(root, [Entry(a)], CancellationToken.None);
+
+        Assert.Equal("failed", Assert.Single(plain.Skipped).Reason);
+        Assert.Equal("failed", Assert.Single(seam.Skipped).Reason);
+        Assert.True(File.Exists(a));
+    }
+
+    [Fact]
+    public void WindowsTemp_RootPathNotExactlyWindowsTemp_DeletesNothing()
+    {
+        using var s = new CacheSandbox();
+        var inTemp = s.File(@"temp\a.tmp", 10, Old);
+        var inSub = s.File(@"win\Temp\sub\b.tmp", 10, Old);
+        var inWin = s.File(@"win\c.tmp", 10, Old);
+        var cleaner = new CacheCleaner(s.Locations(isElevated: true), s.Protection(), isAllowListed: _ => true);
+
+        foreach (var (rootPath, file) in new[] { (s.TempDir, inTemp), (Path.Combine(s.WinDir, @"Temp\sub"), inSub), (s.WinDir, inWin) })
+        {
+            var r = cleaner.Clean(new CacheRoot(ReasonCode.WindowsTemp, rootPath, true), [Entry(file)], CancellationToken.None);
+            Assert.Equal("failed", Assert.Single(r.Skipped).Reason);
+            Assert.True(File.Exists(file));
+        }
+    }
+
+    [Fact]
+    public void WindowsTemp_CarveOutOnlyForTheWindowsTempReason()
+    {
+        // The same folder handed in under another reason keeps the full rules: the Windows directory is protected.
+        using var s = new CacheSandbox();
+        var a = s.File(@"win\Temp\a.log", 100, Old);
+        var cleaner = new CacheCleaner(s.Locations(isElevated: true), SandboxRules(s), isAllowListed: _ => true);
+
+        var r = cleaner.Clean(new CacheRoot(ReasonCode.TempOld, Path.Combine(s.WinDir, "Temp"), false), [Entry(a)], CancellationToken.None);
+
+        Assert.Equal("protected", Assert.Single(r.Skipped).Reason);
+        Assert.True(File.Exists(a));
+    }
+
+    [Fact]
+    public void WindowsTemp_UndeletableFile_IsSkipped_RestOfRunContinues()
+    {
+        // Files the administrator cannot delete (e.g. TrustedInstaller-owned) fail alone; the run goes on.
+        using var s = new CacheSandbox();
+        var locked = s.File(@"win\Temp\owned\x.bin", 10, Old);
+        var free = s.File(@"win\Temp\free.log", 20, Old);
+        var dir = Path.GetDirectoryName(locked)!;
+        var user = WindowsIdentity.GetCurrent().User!;
+        var fileRule = new FileSystemAccessRule(user, FileSystemRights.Delete, AccessControlType.Deny);
+        var dirRule = new FileSystemAccessRule(user, FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.Delete, AccessControlType.Deny);
+        var fi = new FileInfo(locked);
+        var di = new DirectoryInfo(dir);
+        var fsec = fi.GetAccessControl(); fsec.AddAccessRule(fileRule); fi.SetAccessControl(fsec);
+        var dsec = di.GetAccessControl(); dsec.AddAccessRule(dirRule); di.SetAccessControl(dsec);
+        try
+        {
+            var r = new CacheCleaner(s.Locations(isElevated: true), SandboxRules(s))
+                .Clean(WinTempRoot(s), [Entry(dir), Entry(free)], CancellationToken.None);
+
+            Assert.Equal(1, r.Cleaned);
+            Assert.Equal(20, r.FreedBytes);
+            Assert.Equal([new CleanSkip(dir, "failed")], r.Skipped);
+            Assert.True(File.Exists(locked));
+            Assert.False(File.Exists(free));
+        }
+        finally
+        {
+            dsec = di.GetAccessControl(); dsec.RemoveAccessRule(dirRule); di.SetAccessControl(dsec);
+            fsec = fi.GetAccessControl(); fsec.RemoveAccessRule(fileRule); fi.SetAccessControl(fsec);
+        }
+    }
+
+    [Fact]
+    public void WindowsTemp_DetectorEntries_RoundTrip_PendingRenameKept()
+    {
+        using var s = new CacheSandbox();
+        var old = DateTime.UtcNow.AddDays(-10);
+        var gone = s.File(@"win\Temp\old.log", 100, old);
+        var pending = s.File(@"win\Temp\pending.tmp", 100, old);
+        var locations = s.Locations(isElevated: true);
+        var rules = SandboxRules(s);
+        var root = WinTempRoot(s);
+        var entries = new CacheDetector(locations, rules, () => [@"\??\" + pending, ""]).Entries(root, DateTime.UtcNow);
+
+        var result = new CacheCleaner(locations, rules).Clean(root, entries, CancellationToken.None);
+
+        Assert.Equal(1, result.Cleaned);
+        Assert.False(File.Exists(gone));
+        Assert.True(File.Exists(pending));
     }
 }

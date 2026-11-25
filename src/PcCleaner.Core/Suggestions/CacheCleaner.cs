@@ -7,6 +7,9 @@ namespace PcCleaner.Core.Suggestions;
 /// The only permanent-delete path of the app. Deletes cache entries strictly below an allow-listed
 /// <see cref="CacheLocations"/> root, never the root itself and never anything a <see cref="ProtectionService"/> rule
 /// covers. Reparse points are removed as links and never entered. Locked files are skipped. Never throws.
+/// The Windows Temp root (R23) is cleaned only in an elevated process and only when it is exactly
+/// <see cref="CacheLocations.WindowsTempPath"/>; for it alone the rules are read through
+/// <see cref="ProtectionService.CheckInWindowsTemp"/> (the Windows-directory rule is dropped, every other rule holds).
 /// </summary>
 /// <remarks>
 /// Swap-safe (TOCTOU): the root and every folder between it and the item being worked on are held open without
@@ -16,6 +19,7 @@ namespace PcCleaner.Core.Suggestions;
 /// </remarks>
 public sealed class CacheCleaner
 {
+    private readonly CacheLocations _locations;
     private readonly ProtectionService _protection;
     private readonly Func<CacheRoot, bool> _isAllowListed;
 
@@ -25,6 +29,7 @@ public sealed class CacheCleaner
     /// <param name="isAllowListed">Test seam: replaces the allow-list check so the pinned-root guard can be tested alone.</param>
     internal CacheCleaner(CacheLocations locations, ProtectionService protection, Func<CacheRoot, bool> isAllowListed)
     {
+        _locations = locations;
         _protection = protection;
         _isAllowListed = isAllowListed;
     }
@@ -45,7 +50,7 @@ public sealed class CacheCleaner
         RootContext? ctx = null;
         try
         {
-            try { ctx = RootContext.Open(root, _isAllowListed); }
+            try { ctx = RootContext.Open(root, _isAllowListed, _locations); }
             catch (Exception) { ctx = null; }
 
             foreach (var entry in entries)
@@ -98,10 +103,16 @@ public sealed class CacheCleaner
         public required string Path { get; init; }
         public required string FinalPrefix { get; init; }
         public required SafeFileHandle Handle { get; init; }
+        /// <summary>The verified Windows Temp root: protection checks use the R23 carve-out.</summary>
+        public bool WindowsTemp { get; init; }
 
-        public static RootContext? Open(CacheRoot? root, Func<CacheRoot, bool> isAllowListed)
+        public static RootContext? Open(CacheRoot? root, Func<CacheRoot, bool> isAllowListed, CacheLocations locations)
         {
             if (root?.Path is null || !isAllowListed(root)) return null;
+            // Windows Temp (R23): only the exact <WindowsDir>\Temp of the environment, and only in an elevated process,
+            // whatever the allow-list said. Any other root keeps the full protection rules.
+            var windowsTemp = root.Reason == ReasonCode.WindowsTemp;
+            if (windowsTemp && (!locations.IsElevated || !locations.IsWindowsTempRoot(root))) return null;
             var path = PathUtil.Normalize(root.Path);
             var h = NoFollowFs.OpenPinnedDirectory(path, out _);
             if (h.IsInvalid) { h.Dispose(); return null; }
@@ -115,7 +126,7 @@ public sealed class CacheCleaner
                 h.Dispose();
                 return null;
             }
-            return new RootContext { Path = path, FinalPrefix = final.TrimEnd('\\') + "\\", Handle = h };
+            return new RootContext { Path = path, FinalPrefix = final.TrimEnd('\\') + "\\", Handle = h, WindowsTemp = windowsTemp };
         }
 
         /// <summary>True when the handle's object lies strictly below the root (by final path, so links and 8.3 names cannot fool it).</summary>
@@ -130,7 +141,8 @@ public sealed class CacheCleaner
         if (string.IsNullOrWhiteSpace(entryPath) || !Path.IsPathFullyQualified(entryPath)) { state.Failed = true; return; }
         var path = PathUtil.Normalize(entryPath);
         if (path.Equals(ctx.Path, StringComparison.OrdinalIgnoreCase) || !PathUtil.IsSameOrUnder(path, ctx.Path)) { state.Failed = true; return; }
-        if (_protection.Check(path) is not null) { state.Protected = true; return; }
+        var rule = ctx.WindowsTemp ? _protection.CheckInWindowsTemp(path) : _protection.Check(path);
+        if (rule is not null) { state.Protected = true; return; }
 
         // Pin every folder between the root and the entry.
         var pins = new List<SafeFileHandle>();
