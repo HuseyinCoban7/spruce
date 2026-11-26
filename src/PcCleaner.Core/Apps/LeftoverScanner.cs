@@ -37,6 +37,7 @@ public sealed class LeftoverScanner
     private const int UserDataDepth = 3;
     private const string RunningNote = "running";
     private const string UserDataNote = "user_data";
+    private const string InventoryUnavailableNote = "inventory_unavailable";
     private const string StartMenuPrograms = @"Microsoft\Windows\Start Menu\Programs";
 
     private readonly ProtectionService _protection;
@@ -106,9 +107,13 @@ public sealed class LeftoverScanner
             .Where(r => r.Path is not null && seen.Add(r.Path)).Select(r => (r.Path!, r.Item2, r.Item3)).ToArray();
     }
 
-    public IReadOnlyList<LeftoverItem> Scan(UninstallSnapshot snap, IReadOnlyList<InstalledProgram> remaining, bool elevated)
+    /// <param name="inventoryComplete">
+    /// False when the registry inventory could not be read (R53): every row found by a name match is capped at Suspicious.
+    /// </param>
+    public IReadOnlyList<LeftoverItem> Scan(UninstallSnapshot snap, IReadOnlyList<InstalledProgram> remaining, bool elevated,
+        bool inventoryComplete = true)
     {
-        var pass = new Pass(this, snap, remaining);
+        var pass = new Pass(this, snap, remaining, inventoryComplete);
         pass.Run();
         return pass.Rows
             .OrderBy(r => r.Group)
@@ -138,6 +143,8 @@ public sealed class LeftoverScanner
         private readonly UninstallSnapshot _snap;
         private readonly OwnershipIdentity _id;
         private readonly InstalledProgram[] _others;
+        /// <summary>False when the registry inventory was unreadable: <see cref="_others"/> may miss a program sharing a name.</summary>
+        private readonly bool _inventoryComplete;
         /// <summary>Null when the developer cache roots could not be read: then no file or folder is listed.</summary>
         private readonly string[]? _excluded;
         private readonly HashSet<string> _seenPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -146,10 +153,11 @@ public sealed class LeftoverScanner
 
         public List<Row> Rows { get; } = [];
 
-        public Pass(LeftoverScanner s, UninstallSnapshot snap, IReadOnlyList<InstalledProgram>? remaining)
+        public Pass(LeftoverScanner s, UninstallSnapshot snap, IReadOnlyList<InstalledProgram>? remaining, bool inventoryComplete)
         {
             _s = s;
             _snap = snap;
+            _inventoryComplete = inventoryComplete;
             var product = string.IsNullOrWhiteSpace(snap.ProductName) ? OwnershipMatcher.ProductName(snap.DisplayName ?? "") : snap.ProductName;
             var bare = new OwnershipIdentity(product, snap.Publisher, []);
             // An exe name identifies the program only when it is related to the product or publisher name: "Update.exe",
@@ -305,7 +313,11 @@ public sealed class LeftoverScanner
 
                 string? note = null;
                 var other = owner is null ? null : OtherOwner(owner, path);
+                // R53: with the inventory unreadable, any row found by its name may be another program's. The snapshot's own
+                // install folder and Start Menu entries are not name matches.
+                var unknownOwners = owner is not null && !_inventoryComplete && reason != LeftoverReason.InstallFolder && !startMenu;
                 if (other is not null) (label, note) = (LeftoverLabel.Suspicious, other);
+                else if (unknownOwners) (label, note) = (LeftoverLabel.Suspicious, InventoryUnavailableNote);
                 var inPersonalFolder = _s._personal.IsPersonal(path) || (isDir && _s._personal.ContainsPersonal(path));
                 if (isDir && inPersonalFolder && label is LeftoverLabel.Certain or LeftoverLabel.Cache) label = LeftoverLabel.Personal;
                 // R44: settings are personal. A folder that may hold saves, profiles or browser data is never preselected.
@@ -318,7 +330,8 @@ public sealed class LeftoverScanner
                 {
                     if (startMenu && StartMenuWaivable(path, isDir)) waiver = ProtectionWaiver.StartMenuEntry;
                     else if (ideWaiver && _s._protection.IsIdeConfigOnly(path))
-                        (waiver, label) = (ProtectionWaiver.IdeConfig, other is null ? LeftoverLabel.Personal : LeftoverLabel.Suspicious);
+                        (waiver, label) = (ProtectionWaiver.IdeConfig,
+                            other is null && !unknownOwners ? LeftoverLabel.Personal : LeftoverLabel.Suspicious);
                     else (label, note) = (LeftoverLabel.Protected, hit.MatchedRule);
                 }
 
@@ -375,20 +388,7 @@ public sealed class LeftoverScanner
         }
 
         /// <summary>True when a folder above the path is a link (or cannot be read): the path is not what it seems.</summary>
-        private bool ReparseAbove(string path)
-        {
-            for (var d = Path.GetDirectoryName(path); !string.IsNullOrEmpty(d); d = Path.GetDirectoryName(d))
-            {
-                if (!_reparseAbove.TryGetValue(d, out var link))
-                {
-                    try { link = (File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0; }
-                    catch (Exception) { link = true; }
-                    _reparseAbove[d] = link;
-                }
-                if (link) return true;
-            }
-            return false;
-        }
+        private bool ReparseAbove(string path) => ReparsePoints.AnyAbove(path, _reparseAbove);
 
         private static long? Measure(string path)
         {
@@ -435,11 +435,12 @@ public sealed class LeftoverScanner
         private void AddKey(RegistryHive hive, string path, string name, LeftoverLabel label, LeftoverReason reason)
         {
             if (!_seenKeys.Add(hive + "\\" + path)) return;
-            var other = OtherOwner(name, null);
-            if (other is not null) label = LeftoverLabel.Suspicious;
+            var note = OtherOwner(name, null);
+            if (note is not null) label = LeftoverLabel.Suspicious;
+            else if (!_inventoryComplete) (label, note) = (LeftoverLabel.Suspicious, InventoryUnavailableNote);
             var machine = hive == RegistryHive.LocalMachine;
             Rows.Add(new Row(LeftoverGroup.Registry, LeftoverKind.RegKey, name, HiveName(hive) + "\\" + path, null, label, reason,
-                RequiresAdmin: machine, IsPersonalFolder: false, ProtectionWaiver.None, other, Blocked: false,
+                RequiresAdmin: machine, IsPersonalFolder: false, ProtectionWaiver.None, note, Blocked: false,
                 new RegKeyTarget(hive, RegistryView.Registry64, path)));
         }
 

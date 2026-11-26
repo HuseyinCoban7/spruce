@@ -240,6 +240,30 @@ public class LeftoverScannerTests : IDisposable
     }
 
     [Fact]
+    public void Scan_InventoryUnavailable_NameMatchesCappedSuspicious_InstallFolderKept()
+    {
+        // R53: the registry inventory could not be read, so another program claiming these names cannot be ruled out.
+        var install = Dir(Path.Combine(Local, "Programs", "Discord"));
+        var named = Dir(Path.Combine(Local, "Discord"));
+        var roaming = Dir(Path.Combine(Roaming, "discord"));
+        var cache = Dir(Path.Combine(roaming, "Cache"));
+        _reg.AddKey(RegistryHive.LocalMachine, @"SOFTWARE\Discord");
+
+        var items = Scanner().Scan(Snap(install), [], elevated: true, inventoryComplete: false);
+
+        foreach (var item in new[] { At(items, named), At(items, roaming), At(items, cache), Assert.Single(items, i => i.Kind == LeftoverKind.RegKey) })
+        {
+            Assert.Equal(LeftoverLabel.Suspicious, item.Label);
+            Assert.False(item.DefaultSelected);
+            Assert.Equal("inventory_unavailable", item.Note);
+        }
+        // The snapshot's own install folder is not a name match: it keeps its label.
+        var own = At(items, install);
+        Assert.Equal(LeftoverLabel.Certain, own.Label);
+        Assert.True(own.DefaultSelected);
+    }
+
+    [Fact]
     public void Scan_LocalLowAndDocuments_Personal()
     {
         var low = Dir(Path.Combine(LocalLow, "Discord"));
@@ -487,6 +511,24 @@ public class LeftoverScannerTests : IDisposable
 
         foreach (var p in new[] { gitconfig, ssh, codeUser })
             Assert.DoesNotContain(items, i => i.Selectable && (AtOrUnder(i, p) || (i.Target is FileTarget f && PathUtil.IsSameOrUnder(p, f.Path))));
+        Assert.Equal(LeftoverLabel.Protected, At(items, ssh).Label);
+    }
+
+    [ShortNamesFact]
+    public void Scan_ShortNameOfProtectedFolder_SeenAsProtected()
+    {
+        // The snapshot (a user-writable file) names .ssh by its 8.3 alias: the protection rules must still see .ssh.
+        var ssh = Dir(Path.Combine(_env.UserProfile, ".ssh"));
+        FileAt(Path.Combine(ssh, "id_ed25519"));
+        var alias = ShortNames.Of(ssh);
+        Assert.Contains("~", Path.GetFileName(alias));
+
+        var items = Scan(Snap(alias, display: "Git", publisher: "The Git Development Community"));
+
+        Assert.DoesNotContain(items, i => i.Selectable && i.Target is FileTarget f
+            && (PathUtil.IsSameOrUnder(f.Path, ssh) || PathUtil.IsSameOrUnder(f.Path, alias)));
+        // Normalizing (Path.GetFullPath) expands the alias, so the row carries the long path and the .ssh rule.
+        Assert.Equal(ssh, PathUtil.Normalize(alias), ignoreCase: true);
         Assert.Equal(LeftoverLabel.Protected, At(items, ssh).Label);
     }
 

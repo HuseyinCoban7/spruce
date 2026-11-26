@@ -108,7 +108,7 @@ public sealed class LeftoverCleaner
     /// <summary>Other (shortcuts, Run values, tasks, services) first, then registry keys, then files.</summary>
     private static int Rank(LeftoverGroup g) => g switch { LeftoverGroup.Other => 0, LeftoverGroup.Registry => 1, _ => 2 };
 
-    /// <summary>True unless the uninstall entry (Classic) or the package (Store) is confirmed gone. Errors count as installed.</summary>
+    /// <summary>True unless the uninstall entry (Classic) or every package of the family (Store) is confirmed gone. Errors count as installed.</summary>
     public bool IsStillInstalled(UninstallSnapshot snap) => StillInstalled(snap);
 
     private bool StillInstalled(UninstallSnapshot? snap)
@@ -116,8 +116,9 @@ public sealed class LeftoverCleaner
         try
         {
             if (snap is null) return true;
+            // Any installed package of the family (another version or architecture) still uses the family's data folder.
             if (snap.Kind == AppKind.Store)
-                return string.IsNullOrWhiteSpace(snap.PackageFullName) || _store.IsInstalled(snap.PackageFullName);
+                return string.IsNullOrWhiteSpace(snap.PackageFamilyName) || _store.IsFamilyInstalled(snap.PackageFamilyName);
             return snap.Key is null || _inventory.Exists(snap.Key);
         }
         catch (Exception e)
@@ -190,7 +191,7 @@ public sealed class LeftoverCleaner
             FileAttributes attrs;
             try { attrs = File.GetAttributes(path); }
             catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return "not_found"; }
-            if (attrs.HasFlag(FileAttributes.ReparsePoint)) return "link";
+            if (attrs.HasFlag(FileAttributes.ReparsePoint) || ReparsePoints.AnyAbove(path)) return "link";
 
             var isDir = attrs.HasFlag(FileAttributes.Directory);
             var markers = _markers ??= c._markers.Fresh();

@@ -42,6 +42,7 @@ public class UninstallerRunnerTests
         public int Checks; public string? Removed;
         public IReadOnlyList<StorePackageInfo> List() => [];
         public bool IsInstalled(string fullName) => (installedAt ?? (_ => false))(Checks++);
+        public bool IsFamilyInstalled(string familyName) => throw new InvalidOperationException("the runner verifies the full name");
         public Task<(bool Ok, string? Error)> RemoveAsync(string fullName, CancellationToken ct)
         {
             Removed = fullName;

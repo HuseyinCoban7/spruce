@@ -66,6 +66,20 @@ public class BackupFolderTests : IDisposable
         Assert.Contains("\"Discord\"=\"\\\"C:\\\\x\\\\Update.exe\\\" --start\"", text);
     }
 
+    [Theory]
+    [InlineData("Disc\rord")]
+    [InlineData("Disc\nord")]
+    [InlineData("Disc\0ord")]
+    [InlineData("\n")]
+    public void WriteValue_NameWithLineBreakOrNul_Throws_NoFile(string name)
+    {
+        // regedit cannot import such a name: a backup that cannot restore the value must fail, so nothing is deleted.
+        var f = Folder();
+
+        Assert.Throws<ArgumentException>(() => f.WriteValue(Value(name), RegistryValueKind.String, "cmd"));
+        Assert.Empty(Directory.EnumerateFiles(f.Path));
+    }
+
     [Fact]
     public void WriteValue_ExpandSzAndDword()
     {

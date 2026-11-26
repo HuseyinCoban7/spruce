@@ -37,11 +37,12 @@ public sealed class UninstallService
     private readonly SnapshotBuilder _snapshots;
     private readonly UninstallerRunner _runner;
     private readonly Func<bool, LeftoverScanner> _scannerFor;
-    private readonly Func<IReadOnlyList<InstalledProgram>> _remainingPrograms;
+    private readonly Func<RemainingPrograms> _remainingPrograms;
     private readonly LeftoverCleaner _cleaner;
     private readonly UninstallSessionStore _sessions;
     private readonly Action _reloadProtection;
     private readonly Func<bool> _isElevated;
+    private readonly Func<bool> _isOtherAccount;
     private readonly Func<long?> _recycleBudget;
 
     private readonly object _gate = new();
@@ -56,12 +57,16 @@ public sealed class UninstallService
     private sealed record Scans(IReadOnlyList<LeftoverItem> Current, IReadOnlyDictionary<string, LeftoverItem> Known);
 
     /// <param name="scannerFor">A new scanner (fresh project-marker cache) for a process that is / is not elevated.</param>
-    /// <param name="remainingPrograms">Programs still installed, for shared-folder checks; may throw (then none are known).</param>
+    /// <param name="remainingPrograms">
+    /// Programs still installed, for shared-folder checks, and whether the registry inventory was read completely; may
+    /// throw (then none are known and the list counts as incomplete).
+    /// </param>
+    /// <param name="isOtherAccount">An elevated process running under another account than the user's (spec §5).</param>
     /// <param name="recycleBudget">Recycle Bin room the next clean may use; null when unknown.</param>
     public UninstallService(AppCatalog catalog, SnapshotBuilder snapshots, UninstallerRunner runner,
-        Func<bool, LeftoverScanner> scannerFor, Func<IReadOnlyList<InstalledProgram>> remainingPrograms,
+        Func<bool, LeftoverScanner> scannerFor, Func<RemainingPrograms> remainingPrograms,
         LeftoverCleaner cleaner, UninstallSessionStore sessions, Action reloadProtection, Func<bool> isElevated,
-        Func<long?> recycleBudget)
+        Func<bool> isOtherAccount, Func<long?> recycleBudget)
     {
         _catalog = catalog;
         _snapshots = snapshots;
@@ -72,6 +77,7 @@ public sealed class UninstallService
         _sessions = sessions;
         _reloadProtection = reloadProtection;
         _isElevated = isElevated;
+        _isOtherAccount = isOtherAccount;
         _recycleBudget = recycleBudget;
     }
 
@@ -89,9 +95,28 @@ public sealed class UninstallService
     /// <summary>
     /// Sessions whose leftovers are still open, oldest first (old and corrupt session files are dropped). A session whose
     /// program is installed again (or whose state cannot be read) is not offered: no leftovers without a verified removal.
+    /// A session an earlier process left waiting for its uninstaller counts as removed once the program is verified gone.
     /// </summary>
     public IReadOnlyList<UninstallSession> Pending() =>
-        _sessions.LoadAll().Where(s => s.IsPending && !_cleaner.IsStillInstalled(s.Snapshot)).OrderBy(s => s.CreatedUtc).ToList();
+        _sessions.LoadAll().Select(Recover).Where(s => s.IsPending && !_cleaner.IsStillInstalled(s.Snapshot))
+            .OrderBy(s => s.CreatedUtc).ToList();
+
+    /// <summary>
+    /// A session left at <see cref="SessionStep.UninstallerRunning"/> by an earlier process (closed or crashed while it
+    /// waited) whose program is verified gone now is <see cref="SessionStep.Removed"/>; the step is saved best effort.
+    /// The session this process is running, or one whose program is still installed or unreadable, stays as it is.
+    /// </summary>
+    private UninstallSession Recover(UninstallSession s)
+    {
+        if (s.Step != SessionStep.UninstallerRunning) return s;
+        lock (_gate)
+            if (_runningId == s.Id) return s;
+        if (_cleaner.IsStillInstalled(s.Snapshot)) return s;
+        var removed = s with { Step = SessionStep.Removed, UpdatedUtc = DateTime.UtcNow };
+        try { _sessions.Save(removed); }
+        catch (Exception e) { Debug.WriteLine($"Session save failed: {e.Message}"); }
+        return removed;
+    }
 
     /// <summary>Validates, snapshots and saves the session, then runs the uninstaller in the background.</summary>
     public string Start(string appId, bool acknowledgedProtected)
@@ -155,7 +180,7 @@ public sealed class UninstallService
             Debug.WriteLine($"Uninstall run failed: {e}");
             outcome = UninstallOutcome.Failed;
             try { _sessions.Save(session with { Step = SessionStep.Failed, RebootPending = reboot, UpdatedUtc = DateTime.UtcNow }); }
-            catch (Exception) { /* the file stays at UninstallerRunning: never pending, dropped after 30 days */ }
+            catch (Exception) { /* the file stays at UninstallerRunning: reviewable only once the program is verified gone (Recover) */ }
         }
         finally
         {
@@ -199,6 +224,7 @@ public sealed class UninstallService
     /// <summary>The session's leftovers: the cached scan, or a new scan from its snapshot (e.g. after a restart).</summary>
     public (IReadOnlyList<LeftoverItem> Items, long? BudgetBytes) Leftovers(string sessionId)
     {
+        RefuseOtherAccount();
         var session = LoadReady(sessionId);
         IReadOnlyList<LeftoverItem> items;
         lock (_scanLock)
@@ -217,6 +243,7 @@ public sealed class UninstallService
     public LeftoverCleanResult Clean(string sessionId, IReadOnlyList<string> ids, bool personalConfirmed,
         IProgress<(int Done, int Total, string Name)>? progress)
     {
+        RefuseOtherAccount();
         lock (_gate)
         {
             if (_runningId is not null || _cleaning) throw new UninstallBusyException();
@@ -275,6 +302,15 @@ public sealed class UninstallService
         }
     }
 
+    /// <summary>
+    /// Spec §5: elevated under another administrator's account, this process would scan and clean that account's profile
+    /// and registry, not the user's. Unknown counts as another account.
+    /// </summary>
+    private void RefuseOtherAccount()
+    {
+        if (Safe(_isOtherAccount, true)) throw new AppBlockedException(BlockedReason.OtherAccount);
+    }
+
     /// <summary>A leftover only an elevated run could select (protected rows never become selectable).</summary>
     private static bool AdminOnly(LeftoverItem i, bool elevated) =>
         i.RequiresAdmin && !elevated && i.Label != LeftoverLabel.Protected;
@@ -316,7 +352,7 @@ public sealed class UninstallService
     /// </summary>
     private UninstallSession LoadReady(string sessionId)
     {
-        var s = _sessions.Load(sessionId) ?? throw new SessionNotFoundException();
+        var s = Recover(_sessions.Load(sessionId) ?? throw new SessionNotFoundException());
         if (s.Step is not (SessionStep.Removed or SessionStep.Cleaned)) throw new SessionNotReadyException(s.Step);
         if (_cleaner.IsStillInstalled(s.Snapshot))
         {
@@ -337,9 +373,10 @@ public sealed class UninstallService
     private IReadOnlyList<LeftoverItem> ScanAndCache(string sessionId, UninstallSnapshot snap)
     {
         var elevated = Safe(_isElevated, false);
-        var remaining = Safe(_remainingPrograms, null) ?? [];
+        // Unreadable: nothing is known about other programs, so name matches are capped (R53).
+        var remaining = Safe(_remainingPrograms, null) ?? new RemainingPrograms([], Complete: false);
         var n = Interlocked.Increment(ref _scanNumber);
-        var items = _scannerFor(elevated).Scan(snap, remaining, elevated)
+        var items = _scannerFor(elevated).Scan(snap, remaining.Programs ?? [], elevated, remaining.Complete)
             .Select(i => i with { Id = $"s{n}-{i.Id}" }).ToList();
         lock (_gate)
         {

@@ -103,7 +103,7 @@ public sealed class AppCatalog(
             : BlockedOf(e.Scope, elevated, other);
 
         return new AppRecord("", AppKind.Classic, e.DisplayName, e.Publisher, e.DisplayVersion, e.Scope,
-            size, source, e.InstallDate, usage?.Resolve(folder, exes), folder, exes,
+            size, source, e.InstallDate, LastUsed(usage, folder, exes), folder, exes,
             ProtectionOf(e.DisplayName, folder, environment, useRules: true), false, blocked, e, null);
     }
 
@@ -127,8 +127,15 @@ public sealed class AppCatalog(
         }
 
         return new AppRecord("", AppKind.Store, p.DisplayName, p.Publisher, p.Version, InstallScope.User,
-            size, source, p.InstalledOn, usage?.Resolve(folder, exes), folder, exes,
+            size, source, p.InstalledOn, LastUsed(usage, folder, exes), folder, exes,
             ProtectionOf(p.DisplayName, folder, environment, useRules: false), false, BlockedOf(InstallScope.User, elevated, other), null, p);
+    }
+
+    /// <summary>A usage source failing for this app costs only its date, never its row.</summary>
+    private static DateTime? LastUsed(LastUsedResolver? usage, string? folder, IReadOnlyList<string> exes)
+    {
+        try { return usage?.Resolve(folder, exes); }
+        catch (Exception) { return null; }
     }
 
     private static BlockedReason? BlockedOf(InstallScope scope, bool elevated, bool other) =>

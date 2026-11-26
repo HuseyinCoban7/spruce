@@ -51,6 +51,22 @@ public class BroadLocationsTests : IDisposable
     }
 
     [Fact]
+    public void Broad_CommonFilesAreBroad()
+    {
+        // Shared by many programs' components: never "the install folder of one app".
+        var common = Directory.CreateDirectory(Path.Combine(_env.ProgramFiles, "Common Files")).FullName;
+        var common86 = Directory.CreateDirectory(Path.Combine(_env.ProgramFilesX86!, "Common Files")).FullName;
+
+        Assert.True(_broad.IsBroad(common));
+        Assert.True(_broad.IsBroad(common86));
+        Assert.True(_broad.IsBroad(common86 + @"\"));
+        Assert.False(_broad.IsBroad(Directory.CreateDirectory(Path.Combine(common, "Discord")).FullName));
+    }
+
+    [Fact]
+    public void Broad_NullPath_FailsClosed() => Assert.True(_broad.IsBroad(null!));
+
+    [Fact]
     public void Broad_NotAbsoluteOrMissing_FailsClosed()
     {
         Assert.True(_broad.IsBroad(@"relative\dir"));

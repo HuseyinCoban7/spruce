@@ -186,6 +186,68 @@ public class LeftoverCleanerTests : IDisposable
         Assert.Null(r.BackupFolder);
     }
 
+    [Theory]
+    [InlineData("Disc\rord")]
+    [InlineData("Disc\nord")]
+    [InlineData("Disc\0ord")]
+    public void Clean_RunValueNameWithLineBreakOrNul_BackupFailed_NotDeleted(string name)
+    {
+        // A .reg file cannot restore such a name: the backup would be useless, so nothing is deleted.
+        var value = RunValueItem(name);
+
+        var r = Clean([value]);
+
+        Assert.Equal("backup_failed", Reason(r, value));
+        Assert.Empty(_log);
+        Assert.Equal(0, r.BackedUp);
+    }
+
+    [Fact]
+    public void Clean_ManifestWriteFails_ValueAndTaskNotDeleted()
+    {
+        var task = TaskItem();
+        var value = RunValueItem();
+        // manifest.json becomes a folder once the backup folder exists: every manifest update fails.
+        _tasks.OnExport = () => Directory.CreateDirectory(Path.Combine(Assert.Single(Directory.GetDirectories(Backups)), "manifest.json"));
+
+        var r = Clean([task, value]);
+
+        Assert.Equal("backup_failed", Reason(r, task));
+        Assert.Equal("backup_failed", Reason(r, value));
+        Assert.Equal([@"xml:\DiscordUpdate"], _log);
+        Assert.Equal(0, r.BackedUp);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public void Clean_TaskExportEmptyOrThrowing_TaskNotDeleted(string? xml)
+    {
+        _tasks.Xml = xml;
+        _tasks.ExportThrows = xml is null;
+        var task = TaskItem();
+
+        var r = Clean([task]);
+
+        Assert.Equal("backup_failed", Reason(r, task));
+        Assert.Equal([@"xml:\DiscordUpdate"], _log);
+        Assert.Equal(0, r.BackedUp);
+    }
+
+    [Fact]
+    public void Clean_ServiceExportFails_ServiceNotDeleted()
+    {
+        _exporter.Succeed = false;
+        var service = ServiceItem();
+
+        var r = Clean([service]);
+
+        Assert.Equal("backup_failed", Reason(r, service));
+        Assert.Equal([@"export:LocalMachine|Registry64|SYSTEM\CurrentControlSet\Services\DiscordSvc"], _log);
+        Assert.Equal(0, r.BackedUp);
+    }
+
     [Fact]
     public void Clean_KeyBackedUpThenDeleted()
     {
@@ -330,8 +392,9 @@ public class LeftoverCleanerTests : IDisposable
     }
 
     [Fact]
-    public void Clean_StoreStillInstalled_SkipsEverything()
+    public void Clean_StoreFamilyStillInstalled_SkipsEverything()
     {
+        // Another version of the same package (an update, another architecture) is installed: its data is still in use.
         _store.Installed = true;
         var folder = FolderItem(LeftoverDir(P(@"Users\u\AppData\Local\Packages\Discord_abc")));
 
@@ -339,7 +402,18 @@ public class LeftoverCleanerTests : IDisposable
 
         Assert.Equal("still_installed", Reason(r, folder));
         Assert.Empty(_log);
-        Assert.Equal(["Discord_1.0_x64__abc"], _store.Asked);
+        Assert.Equal(["Discord_abc"], _store.Asked);
+    }
+
+    [Fact]
+    public void Clean_StoreWithoutFamily_SkipsEverything()
+    {
+        var folder = FolderItem(LeftoverDir(P(@"Users\u\AppData\Local\Packages\Discord_abc")));
+
+        var r = Clean([folder], snap: Snap(AppKind.Store) with { PackageFamilyName = null });
+
+        Assert.Equal("still_installed", Reason(r, folder));
+        Assert.Empty(_log);
     }
 
     [Fact]
@@ -402,6 +476,39 @@ public class LeftoverCleanerTests : IDisposable
         var r = Clean([item]);
 
         Assert.Equal("project", Reason(r, item));
+    }
+
+    [Fact]
+    public void Clean_AncestorIsJunction_Link()
+    {
+        // The folder itself is real, but a folder above it was turned into a junction after the scan.
+        var target = Dir(P("elsewhere"));
+        LeftoverDir(Path.Combine(target, "Discord"));
+        Dir(Local);
+        var vendor = _t.Junction(@"Users\u\AppData\Local\Vendor", "elsewhere");
+        var item = FolderItem(Path.Combine(vendor, "Discord"));
+
+        var r = Clean([item]);
+
+        Assert.Equal("link", Reason(r, item));
+        Assert.Empty(_log);
+        Assert.True(Directory.Exists(Path.Combine(target, "Discord")));
+    }
+
+    [ShortNamesFact]
+    public void Clean_ShortNameOfProtectedFolder_NotDeleted()
+    {
+        // The session file (user-writable) names .ssh by its 8.3 alias: the protection rules must still see .ssh.
+        var ssh = LeftoverDir(P(@"Users\u\.ssh"));
+        var alias = ShortNames.Of(ssh);
+        Assert.Contains("~", Path.GetFileName(alias));
+        var item = FolderItem(alias);
+
+        var r = Clean([item]);
+
+        Assert.Equal("protected", Reason(r, item));
+        Assert.Empty(_log);
+        Assert.True(Directory.Exists(ssh));
     }
 
     [Theory]
@@ -629,13 +736,20 @@ public class LeftoverCleanerTests : IDisposable
     private sealed class FakeTasks(List<string> log) : ITaskStore
     {
         public HashSet<string> Present { get; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Replaces the exported XML (e.g. empty); <see cref="ExportThrows"/> makes the export fail.</summary>
+        public string? Xml { get; set; }
+        public bool ExportThrows { get; set; }
+        /// <summary>Runs during the export, after the backup folder exists.</summary>
+        public Action? OnExport { get; set; }
         public IReadOnlyList<TaskRef> List() => [];
         public bool Exists(string taskPath) => Present.Contains(taskPath);
 
         public string ExportXml(string taskPath)
         {
             log.Add("xml:" + taskPath);
-            return $"<Task><RegistrationInfo><URI>{taskPath}</URI></RegistrationInfo></Task>";
+            OnExport?.Invoke();
+            if (ExportThrows) throw new InvalidOperationException("schtasks failed");
+            return Xml ?? $"<Task><RegistrationInfo><URI>{taskPath}</URI></RegistrationInfo></Task>";
         }
 
         public void Delete(string taskPath) => log.Add("task:" + taskPath);
@@ -654,15 +768,17 @@ public class LeftoverCleanerTests : IDisposable
         }
     }
 
+    /// <summary><see cref="Installed"/>: some package of the family is installed. The snapshot's exact version never is.</summary>
     private sealed class FakeStore : IStorePackages
     {
         public bool Installed { get; set; }
         public List<string> Asked { get; } = [];
         public IReadOnlyList<StorePackageInfo> List() => [];
+        public bool IsInstalled(string fullName) => false;
 
-        public bool IsInstalled(string fullName)
+        public bool IsFamilyInstalled(string familyName)
         {
-            Asked.Add(fullName);
+            Asked.Add(familyName);
             return Installed;
         }
 

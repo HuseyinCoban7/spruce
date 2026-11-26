@@ -136,15 +136,25 @@ public partial class App : Application
         }
 
         // Programs still installed: registry entries plus the Store packages really installed (not the Packages folder
-        // names, which still hold the removed app's own leftover folder). A source that fails adds nothing.
-        IReadOnlyList<InstalledProgram> Remaining()
+        // names, which still hold the removed app's own leftover folder). A source that fails adds nothing and marks the
+        // list incomplete: the scanner then caps every name-matched row at Suspicious (R53).
+        RemainingPrograms Remaining()
         {
             var result = new List<InstalledProgram>();
+            var complete = true;
             try { result.AddRange(new RegistryInstalledPrograms().List()); }
-            catch (Exception e) { Debug.WriteLine($"Installed programs unreadable: {e.Message}"); }
+            catch (Exception e)
+            {
+                Debug.WriteLine($"Installed programs unreadable: {e.Message}");
+                complete = false;
+            }
             try { result.AddRange(store.List().Select(p => new InstalledProgram(p.DisplayName, p.Publisher, p.InstalledLocation))); }
-            catch (Exception e) { Debug.WriteLine($"Store packages unreadable: {e.Message}"); }
-            return result;
+            catch (Exception e)
+            {
+                Debug.WriteLine($"Store packages unreadable: {e.Message}");
+                complete = false;
+            }
+            return new RemainingPrograms(result, complete);
         }
 
         var cleaner = new LeftoverCleaner(actions, registry, new RegExeExporter(env.WindowsDir), services, tasks, FreshMarkers(),
@@ -152,7 +162,7 @@ public partial class App : Application
 
         return new UninstallService(catalog, snapshots, runner, ScannerFor, Remaining, cleaner,
             new UninstallSessionStore(Path.Combine(dataDir, "Kaldirma"), () => DateTime.UtcNow),
-            () => protection.ReloadAutoRules(new WindowsEnvironmentInfo()), () => appHost.IsElevated,
+            () => protection.ReloadAutoRules(new WindowsEnvironmentInfo()), () => appHost.IsElevated, () => appHost.IsOtherAccount,
             () => RecycleBudget.Query(recycleBin, recycleBinInfo, driveRoot).Budget);
     }
 }

@@ -15,6 +15,12 @@ public interface IStorePackages
     /// <summary>On error returns true (counts as installed: the safe direction).</summary>
     bool IsInstalled(string fullName);
 
+    /// <summary>
+    /// True when any package of the family (any version or architecture) is installed for the current user. On error
+    /// returns true (counts as installed: the safe direction).
+    /// </summary>
+    bool IsFamilyInstalled(string familyName);
+
     Task<(bool Ok, string? Error)> RemoveAsync(string fullName, CancellationToken ct);
 }
 
@@ -51,13 +57,25 @@ public sealed class WinRtStorePackages : IStorePackages
         catch (Exception) { return true; }
     }
 
+    public bool IsFamilyInstalled(string familyName)
+    {
+        if (string.IsNullOrWhiteSpace(familyName)) return true;
+        try { return new PackageManager().FindPackagesForUser("", familyName).Any(); }
+        catch (Exception) { return true; }
+    }
+
+    /// <summary>
+    /// Waits for a running deployment operation. <paramref name="stopWaiting"/> ends only the wait (with an
+    /// <see cref="OperationCanceledException"/>); the operation itself is never cancelled and runs to its end.
+    /// </summary>
+    internal static Task<T> WaitOnly<T>(Task<T> operation, CancellationToken stopWaiting) => operation.WaitAsync(stopWaiting);
+
     public async Task<(bool Ok, string? Error)> RemoveAsync(string fullName, CancellationToken ct)
     {
         try
         {
-            var op = new PackageManager().RemovePackageAsync(fullName);
-            using var reg = ct.Register(() => op.Cancel());
-            var r = await op.AsTask(ct).ConfigureAwait(false);
+            // "Stop waiting" ends only the wait: a removal cancelled half-way could leave the package broken.
+            var r = await WaitOnly(new PackageManager().RemovePackageAsync(fullName).AsTask(), ct).ConfigureAwait(false);
             return r.ExtendedErrorCode is null || r.ExtendedErrorCode.HResult == 0
                 ? (true, null)
                 : (false, string.IsNullOrWhiteSpace(r.ErrorText) ? r.ExtendedErrorCode.Message : r.ErrorText);

@@ -106,9 +106,14 @@ public sealed class BackupFolder
         return null;
     }
 
-    /// <summary>A <c>.reg</c> file (REGEDIT5, UTF-16 LE with BOM) that restores just this one value.</summary>
+    /// <summary>
+    /// A <c>.reg</c> file (REGEDIT5, UTF-16 LE with BOM) that restores just this one value. A value name holding CR, LF or
+    /// NUL cannot be written to (or imported from) a <c>.reg</c> file: <see cref="ArgumentException"/>, nothing written.
+    /// </summary>
     public string WriteValue(StartupValueRef value, RegistryValueKind kind, object data)
     {
+        if (value.ValueName is null || value.ValueName.IndexOfAny(['\r', '\n', '\0']) >= 0)
+            throw new ArgumentException("The value name cannot be restored from a .reg file", nameof(value));
         var sb = new StringBuilder();
         sb.Append("Windows Registry Editor Version 5.00\r\n\r\n");
         sb.Append('[').Append(KeyName(value.Hive, value.View, value.KeyPath)).Append("]\r\n");

@@ -32,6 +32,8 @@ public sealed class UninstallRig : IDisposable
     public long? Budget { get; set; } = 123_456;
     public bool ReloadThrows { get; set; }
     public bool ScannerThrows { get; set; }
+    /// <summary>What the service gets as the programs still installed (default: none, inventory complete).</summary>
+    public Func<RemainingPrograms> Remaining { get; set; } = () => new RemainingPrograms([], true);
     /// <summary>The session store's clock; a throwing clock makes every session read fail.</summary>
     public Func<DateTime> SessionClock { get; set; } = () => DateTime.UtcNow;
     public string SessionsDir => P("sessions");
@@ -116,9 +118,10 @@ public sealed class UninstallRig : IDisposable
         var actions = new DiskActions(Protection, personal, Bin);
         var cleaner = new LeftoverCleaner(actions, registry, new NoExporter(), services, tasks,
             new LiveMarkers(Tree.Root, new BroadMarkerRoots(Env)), Inventory, Store, Bin, BinInfo, P("Backups"), @"C:\", () => DateTime.Now);
-        var service = new UninstallService(catalog ?? Catalog(), snapshots, runner, ScannerFor, () => [], cleaner,
+        var service = new UninstallService(catalog ?? Catalog(), snapshots, runner, ScannerFor, () => Remaining(), cleaner,
             new UninstallSessionStore(SessionsDir, () => SessionClock()),
-            () => { ReloadCalls++; if (ReloadThrows) throw new InvalidOperationException("reload boom"); }, () => Elevated, () => Budget);
+            () => { ReloadCalls++; if (ReloadThrows) throw new InvalidOperationException("reload boom"); }, () => Elevated,
+            () => OtherAccount, () => Budget);
         service.EventRaised += (name, data) => { lock (Events) Events.Add((name, data)); };
         return service;
     }
@@ -175,6 +178,7 @@ public sealed class UninstallRig : IDisposable
     {
         public IReadOnlyList<StorePackageInfo> List() => [];
         public bool IsInstalled(string fullName) => true;
+        public bool IsFamilyInstalled(string familyName) => true;
         public Task<(bool Ok, string? Error)> RemoveAsync(string fullName, CancellationToken ct) => Task.FromResult((false, (string?)"no store"));
     }
 
@@ -184,7 +188,8 @@ public sealed class UninstallRig : IDisposable
     /// </summary>
     public sealed class FakeLauncher(FakeInventory inventory) : IProcessLauncher
     {
-        private TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        // One gate for the rig's life: a Release() that comes before the (background) Start still lets the job end.
+        private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool AutoComplete { get; set; } = true;
         public bool RemovesEntry { get; set; } = true;
         public bool Throws { get; set; }
@@ -196,7 +201,7 @@ public sealed class UninstallRig : IDisposable
         {
             Starts++;
             if (Throws) throw new InvalidOperationException("launcher boom");
-            var gate = AutoComplete ? Task.CompletedTask : (_gate = new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            var gate = AutoComplete ? Task.CompletedTask : _gate.Task;
             return new Job(gate, () =>
             {
                 if (RemovesEntry) foreach (var e in inventory.Read()) inventory.Remove(e.Key);

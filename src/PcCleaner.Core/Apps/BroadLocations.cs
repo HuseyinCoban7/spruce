@@ -18,8 +18,10 @@ public sealed class BroadLocations
         _markers = markers;
         var users = string.IsNullOrWhiteSpace(env.SystemDrive) ? null : Path.Combine(env.SystemDrive, "Users");
         var programs = string.IsNullOrWhiteSpace(env.LocalAppData) ? null : Path.Combine(env.LocalAppData, "Programs");
-        _exact = Normalize([env.ProgramFiles, env.ProgramFilesX86, env.ProgramData, env.RoamingAppData, env.LocalAppData,
-            programs, env.UserProfile, users]);
+        // Common Files holds shared components of many programs.
+        _exact = Normalize([env.ProgramFiles, env.ProgramFilesX86, Sub(env.ProgramFiles, "Common Files"),
+            Sub(env.ProgramFilesX86, "Common Files"), env.ProgramData, env.RoamingAppData, env.LocalAppData, programs,
+            env.UserProfile, users]);
         _windows = Normalize([env.WindowsDir]).FirstOrDefault();
     }
 
@@ -33,11 +35,13 @@ public sealed class BroadLocations
             if (_windows is not null && PathUtil.IsSameOrUnder(n, _windows)) return true;
             return _markers.InSelf(n) || _markers.AnyInAncestors(n, isFile: false);
         }
-        catch (ArgumentException)
+        catch (Exception)
         {
-            return true;
+            return true; // cannot be judged: broad (fail closed)
         }
     }
+
+    private static string? Sub(string? parent, string child) => string.IsNullOrWhiteSpace(parent) ? null : Path.Combine(parent, child);
 
     private static string[] Normalize(IEnumerable<string?> paths) =>
         paths.Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p))

@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using PcCleaner.Core.Safety;
+using PcCleaner.Core.Suggestions;
 
 namespace PcCleaner.Core.Apps;
 
@@ -40,3 +41,9 @@ public sealed record LeftoverItem(
     string Id, LeftoverGroup Group, LeftoverKind Kind, string Name, string Location, long? SizeBytes,
     LeftoverLabel Label, LeftoverReason Reason, bool Selectable, bool DefaultSelected, bool RequiresAdmin, bool IsPersonalFolder,
     ProtectionWaiver Waiver, string? Note, LeftoverTarget Target);
+
+/// <summary>
+/// Programs still installed after a removal, for shared-folder checks. <see cref="Complete"/> is false when the registry
+/// inventory could not be read (R53): then another program claiming a leftover's name cannot be ruled out.
+/// </summary>
+public sealed record RemainingPrograms(IReadOnlyList<InstalledProgram> Programs, bool Complete);

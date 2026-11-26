@@ -1,4 +1,5 @@
 using PcCleaner.Core.Apps;
+using PcCleaner.Core.Suggestions;
 using PcCleaner.Core.Tests.Fakes;
 
 namespace PcCleaner.Core.Tests.Apps;
@@ -389,6 +390,120 @@ public class UninstallServiceTests : IDisposable
         await cleaning;
         s.Dismiss(running);
         Assert.False(File.Exists(Path.Combine(_rig.SessionsDir, running + ".json")));
+    }
+
+    [Fact]
+    public async Task Leftovers_RegistryInventoryUnavailable_NameMatchesNotPreselected()
+    {
+        // R53: the remaining-programs list cannot be read, so an exact-name folder may belong to another program.
+        var named = _rig.Folder(Path.Combine(_rig.Env.LocalAppData, "Programs", "Discord"));
+        var install = Path.Combine(_rig.Env.LocalAppData, "Discord");
+        _rig.AddApp();
+        _rig.Remaining = () => throw new InstalledProgramsUnavailableException("An Uninstall registry key could not be read");
+        var s = _rig.Service();
+        var (id, _) = await Uninstall(s);
+
+        var (items, _) = s.Leftovers(id);
+
+        var row = Assert.Single(items, i => i.Target is FileTarget f && f.Path.Equals(named, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(LeftoverLabel.Suspicious, row.Label);
+        Assert.False(row.DefaultSelected);
+        Assert.Equal("inventory_unavailable", row.Note);
+        var own = Assert.Single(items, i => i.Target is FileTarget f && f.Path.Equals(install, StringComparison.OrdinalIgnoreCase));
+        Assert.True(own.DefaultSelected);
+    }
+
+    [Fact]
+    public async Task Leftovers_RemainingListIncomplete_NameMatchesNotPreselected()
+    {
+        var named = _rig.Folder(Path.Combine(_rig.Env.LocalAppData, "Programs", "Discord"));
+        _rig.AddApp();
+        _rig.Remaining = () => new RemainingPrograms([], Complete: false);
+        var s = _rig.Service();
+        var (id, _) = await Uninstall(s);
+
+        var row = Assert.Single(s.Leftovers(id).Items, i => i.Target is FileTarget f && f.Path.Equals(named, StringComparison.OrdinalIgnoreCase));
+
+        Assert.Equal(LeftoverLabel.Suspicious, row.Label);
+        Assert.False(row.DefaultSelected);
+    }
+
+    /// <summary>A session file an earlier process left at UninstallerRunning (closed or crashed while waiting).</summary>
+    private string SaveOrphan(UninstallEntry entry)
+    {
+        var now = DateTime.UtcNow;
+        var snap = new UninstallSnapshot(AppKind.Classic, entry.DisplayName, entry.DisplayName, entry.Publisher, entry.DisplayVersion,
+            entry.Scope, entry.InstallLocation, entry.UninstallString, entry.Key, null, null, [], [], [], [], [], now);
+        var id = UninstallSessionStore.NewId();
+        new UninstallSessionStore(_rig.SessionsDir, () => now).Save(new UninstallSession(id, snap, SessionStep.UninstallerRunning, false,
+            false, null, now, now));
+        return id;
+    }
+
+    [Fact]
+    public void Pending_OrphanedRunningSession_ProgramGone_ReviewableAsRemoved()
+    {
+        var local = Path.Combine(_rig.Env.LocalAppData, "Discord");
+        var entry = _rig.AddApp();
+        var id = SaveOrphan(entry);
+        _rig.Inventory.Remove(entry.Key); // the uninstaller finished after the app closed
+
+        var s = _rig.Service();
+        var pending = Assert.Single(s.Pending());
+
+        Assert.Equal(id, pending.Id);
+        Assert.Equal(SessionStep.Removed, pending.Step);
+        Assert.Equal(SessionStep.Removed, new UninstallSessionStore(_rig.SessionsDir, () => DateTime.UtcNow).Load(id)!.Step);
+        var (items, _) = s.Leftovers(id);
+        Assert.Contains(items, i => i.Target is FileTarget f && f.Path.Equals(local, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Leftovers_OrphanedRunningSession_ProgramGone_ScannedWithoutPending()
+    {
+        var entry = _rig.AddApp();
+        var id = SaveOrphan(entry);
+        _rig.Inventory.Remove(entry.Key);
+
+        var s = _rig.Service();
+
+        Assert.NotEmpty(s.Leftovers(id).Items);
+        Assert.Equal(SessionStep.Removed, new UninstallSessionStore(_rig.SessionsDir, () => DateTime.UtcNow).Load(id)!.Step);
+    }
+
+    [Fact]
+    public void Pending_OrphanedRunningSession_ProgramStillInstalled_NotPending()
+    {
+        var entry = _rig.AddApp();
+        var id = SaveOrphan(entry);
+
+        var s = _rig.Service();
+
+        Assert.Empty(s.Pending());
+        Assert.Equal(SessionStep.UninstallerRunning, Assert.Throws<SessionNotReadyException>(() => s.Leftovers(id)).Step);
+        Assert.Equal(SessionStep.UninstallerRunning, new UninstallSessionStore(_rig.SessionsDir, () => DateTime.UtcNow).Load(id)!.Step);
+        Assert.Equal(0, _rig.ScannerCalls);
+    }
+
+    [Fact]
+    public async Task LeftoversAndClean_OtherAccount_Blocked_NothingDeleted()
+    {
+        // Spec §5: elevated under another administrator's account, this process sees that account's profile and registry.
+        var local = Path.Combine(_rig.Env.LocalAppData, "Discord");
+        _rig.AddApp();
+        var s = _rig.Service();
+        var (id, _) = await Uninstall(s);
+        var (items, _) = s.Leftovers(id);
+        var own = Assert.Single(items, i => i.Target is FileTarget f && f.Path.Equals(local, StringComparison.OrdinalIgnoreCase));
+        var scans = _rig.ScannerCalls;
+
+        _rig.OtherAccount = true;
+
+        Assert.Equal(BlockedReason.OtherAccount, Assert.Throws<AppBlockedException>(() => s.Leftovers(id)).Reason);
+        Assert.Equal(BlockedReason.OtherAccount, Assert.Throws<AppBlockedException>(() => s.Clean(id, [own.Id], false, null)).Reason);
+        Assert.True(Directory.Exists(local));
+        Assert.Empty(_rig.Bin.Sent);
+        Assert.Equal(scans, _rig.ScannerCalls);
     }
 
     private sealed class Recorder(List<string> names) : IProgress<(int Done, int Total, string Name)>

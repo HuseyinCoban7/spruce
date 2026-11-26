@@ -47,6 +47,27 @@ public class DiskActionsTests : IDisposable
     [Fact] public void NoBudget_KeepsPerItemCheckOnly()             { var (a, bin) = Make(existing: @"C:\x", capacity: 1000, measure: _ => 900); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\x", 1, false).Outcome); Assert.Single(bin.Sent); }
     [Fact] public void PlainFile_IsRecycled()                       { var (a, bin) = Make(existing: @"C:\Games\x.bin"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\Games\x.bin", 1, false).Outcome); Assert.Equal([@"C:\Games\x.bin"], bin.Sent); }
 
+    [ShortNamesFact]
+    public void ShortNameOfProtectedFolder_IsRefused_AndBinNotCalled()
+    {
+        // .ssh is protected under %USERPROFILE%; its 8.3 alias (SSH~1) names the same folder.
+        using var t = new TempTree();
+        var settings = Path.Combine(t.Root, "settings.json");
+        var profile = Path.Combine(t.Root, "u");
+        var ssh = Path.Combine(profile, ".ssh");
+        Directory.CreateDirectory(ssh);
+        File.WriteAllText(Path.Combine(ssh, "id_ed25519"), "key");
+        var alias = ShortNames.Of(ssh);
+        Assert.Contains("~", Path.GetFileName(alias));
+        var env = new FakeEnvironmentInfo { UserProfile = profile };
+        var bin = new FakeRecycleBin { Capacity = long.MaxValue };
+        var a = new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin,
+            p => File.Exists(p) || Directory.Exists(p), _ => 0);
+
+        Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(alias, 1, true).Outcome);
+        Assert.Empty(bin.Sent);
+    }
+
     private const string JetBrains = @"C:\Users\u\AppData\Roaming\JetBrains\IntelliJIdea2024.1";
     private const string Shortcut = @"C:\Users\u\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Foo\Foo.lnk";
 

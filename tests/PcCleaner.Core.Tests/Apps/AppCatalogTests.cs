@@ -33,6 +33,7 @@ public class AppCatalogTests : IDisposable
     {
         public IReadOnlyList<StorePackageInfo> List() => packages;
         public bool IsInstalled(string fullName) => true;
+        public bool IsFamilyInstalled(string familyName) => true;
         public Task<(bool Ok, string? Error)> RemoveAsync(string fullName, CancellationToken ct) => Task.FromResult((true, (string?)null));
     }
 
@@ -346,16 +347,19 @@ public class AppCatalogTests : IDisposable
     }
 
     [Fact]
-    public void Refresh_BadEntry_IsSkipped()
+    public void Refresh_UsageSourceThrows_OnlyLastUsedUnknown()
     {
-        var bad = Dir(@"Program Files\Bad");
-        File.WriteAllText(Path.Combine(bad, "bad.exe"), "x");
+        // A usage source failing while resolving one app costs that app its date, never its row.
+        var withExe = Dir(@"Program Files\WithExe");
+        File.WriteAllText(Path.Combine(withExe, "app.exe"), "x");
         var good = Dir(@"Program Files\Good");
 
-        var apps = Make(new FakeInventory(Entry("Bad", bad), Entry("Good", good)),
+        var apps = Make(new FakeInventory(Entry("WithExe", withExe), Entry("Good", good)),
             lastUsed: () => new LastUsedResolver(new ThrowingUsage(), null)).Refresh().Apps;
 
-        Assert.Equal("Good", Assert.Single(apps).Name);
+        Assert.Equal(["WithExe", "Good"], apps.Select(a => a.Name));
+        Assert.All(apps, a => Assert.Null(a.LastUsedUtc));
+        Assert.Equal(withExe, apps[0].InstallFolder);
     }
 
     [Fact]
