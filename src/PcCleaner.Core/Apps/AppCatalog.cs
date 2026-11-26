@@ -1,0 +1,241 @@
+using System.Text.RegularExpressions;
+using PcCleaner.Core.Safety;
+using PcCleaner.Core.Scanning;
+using PcCleaner.Core.Suggestions;
+
+namespace PcCleaner.Core.Apps;
+
+public enum SizeSource { Measured, Estimated, Unknown }
+
+public enum BlockedReason { NoUninstaller, NeedsAdmin, OtherAccount }
+
+/// <summary>Why an app must not be removed lightly; <see cref="Dependents"/> are the env variables that point into its folder, e.g. ["JAVA_HOME","PATH"].</summary>
+public sealed record AppProtection(ProtectionReason Reason, string Rule, IReadOnlyList<string> Dependents);
+
+public sealed record AppRecord(
+    string Id, AppKind Kind, string Name, string? Publisher, string? Version, InstallScope Scope,
+    long? SizeBytes, SizeSource SizeSource, DateTime? InstalledOn, DateTime? LastUsedUtc, string? InstallFolder,
+    IReadOnlyList<string> ExePaths, AppProtection? Protection, bool OlderVersion, BlockedReason? Blocked,
+    UninstallEntry? Entry, StorePackageInfo? Package);
+
+public sealed record AppList(int Generation, IReadOnlyList<AppRecord> Apps);
+
+public sealed class StaleAppException() : Exception("Application list is out of date; reload it");
+
+/// <summary>The "Uygulamalar" list: one record per installed program / Store app. Ids are only valid within their generation.</summary>
+public sealed class AppCatalog(
+    IUninstallInventory inventory, IStorePackages store, InstallFolderResolver folders,
+    Func<LastUsedResolver> lastUsed, ProtectionService protection, Func<IEnvironmentInfo> env,
+    Func<ScanResult?> lastScan, Func<bool> isElevated, Func<bool> isOtherAccount)
+{
+    private sealed record Snapshot(AppList List, IReadOnlyDictionary<string, AppRecord> Index);
+
+    private readonly object _gate = new();
+    private int _generation;
+    private volatile Snapshot? _current;
+
+    public AppList? Current => _current?.List;
+
+    public AppRecord Resolve(string id) =>
+        _current is { } s && s.Index.TryGetValue(id, out var app) ? app : throw new StaleAppException();
+
+    public AppList Refresh()
+    {
+        lock (_gate)
+        {
+            var generation = ++_generation;
+            var environment = env();
+            var usage = lastUsed();
+            var root = lastScan()?.Root;
+            var elevated = isElevated();
+            var other = isOtherAccount();
+
+            var drafts = new List<AppRecord>();
+            IReadOnlyList<UninstallEntry> entries;
+            try { entries = inventory.Read(); }
+            catch (Exception) { entries = []; }
+            foreach (var e in entries)
+            {
+                try { drafts.Add(Classic(e, environment, root, usage, elevated, other)); }
+                catch (Exception) { /* one bad entry never hides the rest */ }
+            }
+
+            IReadOnlyList<StorePackageInfo> packages;
+            try { packages = store.List(); }
+            catch (Exception) { packages = []; }
+            foreach (var p in packages)
+            {
+                try { drafts.Add(Store(p, environment, root, usage, elevated, other)); }
+                catch (Exception) { }
+            }
+
+            var older = DevToolVersions.OlderIds(drafts.Select((d, i) => (i.ToString(), d.Name, d.Version)));
+            var apps = new List<AppRecord>(drafts.Count);
+            for (var i = 0; i < drafts.Count; i++)
+                apps.Add(drafts[i] with { Id = $"a{generation}-{i + 1}", OlderVersion = older.Contains(i.ToString()) });
+
+            var list = new AppList(generation, apps);
+            _current = new Snapshot(list, apps.ToDictionary(a => a.Id));
+            return list;
+        }
+    }
+
+    private AppRecord Classic(UninstallEntry e, IEnvironmentInfo environment, DirNode? root, LastUsedResolver usage, bool elevated, bool other)
+    {
+        var folder = folders.Resolve(e);
+        var exes = ExeFinder.Find(folder);
+        long? size = null;
+        var source = SizeSource.Unknown;
+        if (folder is not null && root is not null && TreeQueries.Find(root, folder) is { } node)
+            (size, source) = (node.SizeBytes, SizeSource.Measured);
+        else if (e.EstimatedSizeBytes is > 0)
+            (size, source) = (e.EstimatedSizeBytes, SizeSource.Estimated);
+
+        BlockedReason? blocked = string.IsNullOrWhiteSpace(e.UninstallString) || e.NoRemove ? BlockedReason.NoUninstaller
+            : BlockedOf(e.Scope, elevated, other);
+
+        return new AppRecord("", AppKind.Classic, e.DisplayName, e.Publisher, e.DisplayVersion, e.Scope,
+            size, source, e.InstallDate, usage.Resolve(folder, exes), folder, exes,
+            ProtectionOf(e.DisplayName, folder, environment), false, blocked, e, null);
+    }
+
+    private AppRecord Store(StorePackageInfo p, IEnvironmentInfo environment, DirNode? root, LastUsedResolver usage, bool elevated, bool other)
+    {
+        var folder = string.IsNullOrWhiteSpace(p.InstalledLocation) ? null : p.InstalledLocation;
+        var exes = ExeFinder.Find(folder);
+        long? size = null;
+        var source = SizeSource.Unknown;
+        if (root is not null)
+        {
+            long total = 0;
+            var found = false;
+            if (folder is not null && TreeQueries.Find(root, folder) is { } own) (total, found) = (total + own.SizeBytes, true);
+            // The data folder is named after the family ("Name_pubid"); a bare family name also matches its "<family>_*" folders.
+            if (TreeQueries.Find(root, Path.Combine(environment.LocalAppData, "Packages")) is { } packagesDir)
+                foreach (var c in packagesDir.Children.Where(c => c.Name.Equals(p.FamilyName, StringComparison.OrdinalIgnoreCase)
+                                       || c.Name.StartsWith(p.FamilyName + "_", StringComparison.OrdinalIgnoreCase)))
+                    (total, found) = (total + c.SizeBytes, true);
+            if (found) (size, source) = (total, SizeSource.Measured);
+        }
+
+        return new AppRecord("", AppKind.Store, p.DisplayName, p.Publisher, p.Version, InstallScope.User,
+            size, source, p.InstalledOn, usage.Resolve(folder, exes), folder, exes,
+            ProtectionOf(p.DisplayName, folder, environment), false, BlockedOf(InstallScope.User, elevated, other), null, p);
+    }
+
+    private static BlockedReason? BlockedOf(InstallScope scope, bool elevated, bool other) =>
+        elevated && other ? BlockedReason.OtherAccount
+        : scope == InstallScope.Machine && !elevated ? BlockedReason.NeedsAdmin
+        : null;
+
+    private AppProtection? ProtectionOf(string name, string? folder, IEnvironmentInfo environment)
+    {
+        ProtectionInfo? info = null;
+        if (folder is not null)
+        {
+            try { info = protection.Check(folder); }
+            catch (ArgumentException) { }
+        }
+        var dependents = folder is null ? [] : DependentsOf(folder, environment);
+        if (info is not null) return new AppProtection(info.Reason, info.MatchedRule, dependents);
+        if (DevToolMatcher.IsDevTool(name)) return new AppProtection(ProtectionReason.DevTool, "Dev tool", dependents);
+        if (dependents.Count > 0)
+            return new AppProtection(ProtectionReason.EnvironmentVariable,
+                dependents[0].Equals("PATH", StringComparison.OrdinalIgnoreCase) ? "PATH" : "%" + dependents[0] + "%", dependents);
+        return null;
+    }
+
+    /// <summary>Names of the variables whose value (or, for PATH, any entry) is the folder or lies under it.</summary>
+    private static IReadOnlyList<string> DependentsOf(string folder, IEnvironmentInfo environment)
+    {
+        var names = new List<string>();
+        foreach (var (name, value) in environment.EnvironmentVariables)
+        {
+            var hit = name.Equals("PATH", StringComparison.OrdinalIgnoreCase)
+                ? value.Split(';').Any(entry => Under(entry, folder))
+                : Under(value, folder);
+            if (hit && !names.Contains(name, StringComparer.OrdinalIgnoreCase)) names.Add(name);
+        }
+        return names;
+    }
+
+    private static bool Under(string? value, string folder)
+    {
+        var v = value?.Trim().Trim('"').Trim();
+        if (string.IsNullOrEmpty(v)) return false;
+        try { return PathUtil.IsSameOrUnder(v, folder); }
+        catch (ArgumentException) { return false; }
+    }
+}
+
+/// <summary>Marks installs of a developer-tool family that have a newer sibling installed.</summary>
+public static partial class DevToolVersions
+{
+    private enum Family { None, Jdk, Node, Python, DotNetSdk }
+
+    [GeneratedRegex(@"(?<![A-Za-z\d])\d+(?:\.\d+)*")]
+    private static partial Regex VersionPattern();
+
+    public static IReadOnlySet<string> OlderIds(IEnumerable<(string Id, string DisplayName, string? Version)> apps)
+    {
+        var groups = new Dictionary<Family, List<(string Id, long Key)>>();
+        foreach (var (id, name, version) in apps)
+        {
+            var family = FamilyOf(name);
+            if (family == Family.None) continue;
+            if (KeyOf(family, VersionOf(name, version)) is not { } key) continue;
+            if (!groups.TryGetValue(family, out var list)) groups[family] = list = [];
+            list.Add((id, key));
+        }
+
+        var older = new HashSet<string>();
+        foreach (var list in groups.Values)
+        {
+            var newest = list.Max(x => x.Key);
+            foreach (var (id, key) in list)
+                if (key < newest) older.Add(id);
+        }
+        return older;
+    }
+
+    private static Family FamilyOf(string name)
+    {
+        bool Has(string s) => name.Contains(s, StringComparison.OrdinalIgnoreCase);
+        // "Development Kit" alone also names the Windows SDK, so it counts only together with Java.
+        if (Has("JDK") || Has("Temurin") || (Has("Development Kit") && Has("Java"))) return Family.Jdk;
+        if (Has("Node.js")) return Family.Node;
+        if (Has(".NET") && Regex.IsMatch(name, @"\bSDK\b", RegexOptions.IgnoreCase)) return Family.DotNetSdk;
+        if (Regex.IsMatch(name, @"\bPython\b", RegexOptions.IgnoreCase)) return Family.Python;
+        return Family.None;
+    }
+
+    /// <summary>The first version number in the name ("JDK 11.0.2"), else the version field.</summary>
+    private static int[]? VersionOf(string name, string? version)
+    {
+        foreach (var text in new[] { name, version })
+        {
+            if (string.IsNullOrWhiteSpace(text)) continue;
+            var m = VersionPattern().Match(text);
+            if (!m.Success) continue;
+            var parts = m.Value.Split('.').Select(p => int.TryParse(p, out var n) ? n : -1).ToArray();
+            if (parts.All(p => p >= 0)) return parts;
+        }
+        return null;
+    }
+
+    /// <summary>JDK, Node and .NET compare on the major version, Python on major.minor. Null = not comparable.</summary>
+    private static long? KeyOf(Family family, int[]? v)
+    {
+        if (v is null) return null;
+        switch (family)
+        {
+            case Family.Python:
+                return v.Length >= 2 && v[0] == 3 ? v[0] * 1000L + v[1] : null;
+            case Family.Jdk:
+                // Java 8 and older call themselves 1.8
+                return v[0] == 1 && v.Length >= 2 ? v[1] : v[0];
+            default:
+                return v[0];
+        }
+    }
+}
