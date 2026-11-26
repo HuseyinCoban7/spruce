@@ -1,4 +1,4 @@
-import type { AppRow, AppsListResult } from './types'
+import type { AppRow, AppsListResult, LeftoverRow } from './types'
 
 export const MB = 1024 ** 2
 export const GB = 1024 ** 3
@@ -95,3 +95,33 @@ export const listResult = (apps: AppRow[] = APPS, extra: Partial<AppsListResult>
   pending: [],
   ...extra,
 })
+
+export function leftover(id: string, name: string, extra: Partial<LeftoverRow> = {}): LeftoverRow {
+  return {
+    id,
+    group: 'Files',
+    kind: 'Folder',
+    name,
+    location: `C:\\Users\\test\\AppData\\${name}`,
+    sizeBytes: 10 * MB,
+    label: 'Certain',
+    reason: 'InstallFolder',
+    selectable: true,
+    defaultSelected: true,
+    requiresAdmin: false,
+    isPersonalFolder: false,
+    note: null,
+    ...extra,
+  }
+}
+
+export const LEFTOVERS: LeftoverRow[] = [
+  leftover('f1', 'Discord', { sizeBytes: 840 * MB }),
+  leftover('f2', 'Cache', { label: 'Cache', reason: 'CacheSubfolder', sizeBytes: 410 * MB }),
+  leftover('f3', 'discord (ayarlar)', { label: 'Personal', reason: 'RoamingSettings', defaultSelected: false, sizeBytes: 38 * MB, note: 'user_data' }),
+  leftover('f4', 'Discord Inc', { label: 'Suspicious', reason: 'EmptyPublisher', defaultSelected: false, sizeBytes: 2 * MB, note: 'Other Inc' }),
+  leftover('f5', 'Electron', { label: 'Protected', selectable: false, defaultSelected: false, note: 'Electron (ortak)' }),
+  leftover('r1', 'HKCU\\Software\\Discord', { group: 'Registry', kind: 'RegKey', location: '', sizeBytes: null }),
+  leftover('o1', 'Discord.lnk', { group: 'Other', kind: 'Shortcut', reason: 'DanglingShortcut', sizeBytes: null }),
+  leftover('o2', 'DiscordUpdater', { group: 'Other', kind: 'Service', requiresAdmin: true, defaultSelected: false, sizeBytes: null }),
+]

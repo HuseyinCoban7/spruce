@@ -4,6 +4,7 @@ import type { UninstallApi } from '../../shell/useUninstall'
 import { tr } from '../../strings/tr'
 import { AppList } from './AppList'
 import { AppPanel } from './AppPanel'
+import { UninstallFlow } from './UninstallFlow'
 import { isUnused, sortApps, type AppsListResult, type Filter, type SortKey } from './types'
 
 const DEFAULT_MONTHS = 6
@@ -53,6 +54,14 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
     }
   }, [bridge, scanDoneCount, reloadKey])
 
+  // Back to the list after a flow ended: the uninstalled program is gone, reload.
+  const phase = uninstall.state.phase
+  const lastPhase = useRef(phase)
+  useEffect(() => {
+    if (phase === 'idle' && lastPhase.current !== 'idle') reload()
+    lastPhase.current = phase
+  }, [phase, reload])
+
   // Close the panel and put focus back on the row it was opened from.
   function closePanel() {
     const row = [...(listBox.current?.querySelectorAll<HTMLElement>('[data-id]') ?? [])].find((el) => el.dataset.id === selectedId)
@@ -67,6 +76,27 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
     } catch (e) {
       if (e instanceof BridgeError && e.code === 'stale') reload()
       else setError(errorText(e))
+    }
+  }
+
+  async function reviewPending(sessionId: string, name: string) {
+    setError(null)
+    try {
+      await uninstall.openPending(sessionId, name)
+    } catch (e) {
+      const stale = e instanceof BridgeError && e.code === 'stale'
+      if (stale) reload()
+      setError(stale ? tr.uninstall.staleSession : errorText(e))
+    }
+  }
+
+  async function forgetPending(sessionId: string) {
+    setError(null)
+    try {
+      await bridge.call('apps.dismiss', { sessionId })
+      reload()
+    } catch (e) {
+      setError(errorText(e))
     }
   }
 
@@ -92,6 +122,15 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
   // A reload may drop the selected program (uninstalled elsewhere): the panel then shows nothing.
   const selected = apps.find((a) => a.id === selectedId) ?? null
 
+  // The flow takes over the whole content area.
+  if (uninstall.state.phase !== 'idle') {
+    return (
+      <main className="screen apps">
+        <UninstallFlow bridge={bridge} uninstall={uninstall} elevated={loaded?.result.elevated ?? false} onElevate={onElevate} />
+      </main>
+    )
+  }
+
   return (
     <main className="screen apps">
       <div className="ap-top">
@@ -108,6 +147,32 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
             </button>
           )}
         </div>
+      )}
+
+      {loaded && loaded.result.pending.length > 0 && (
+        <section className="ap-pending" aria-label={tr.apps.pendingLabel}>
+          {loaded.result.pending.map((p) => (
+            <div key={p.sessionId} className="note ap-pend-row">
+              <span>{tr.apps.pending(p.name)}</span>
+              <button
+                type="button"
+                className="ghost small"
+                aria-label={tr.apps.pendingReviewFor(p.name)}
+                onClick={() => void reviewPending(p.sessionId, p.name)}
+              >
+                {tr.apps.pendingReview}
+              </button>
+              <button
+                type="button"
+                className="ghost small"
+                aria-label={tr.apps.pendingForgetFor(p.name)}
+                onClick={() => void forgetPending(p.sessionId)}
+              >
+                {tr.apps.pendingForget}
+              </button>
+            </div>
+          ))}
+        </section>
       )}
 
       {!loaded ? (

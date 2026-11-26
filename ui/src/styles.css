@@ -416,6 +416,26 @@ button.tb-bar:focus-visible { outline-offset: 4px; }
 .ap-uninstall:hover:not(:disabled) { background: #48252b; }
 .ap-hint { font-size: 12px; }
 
+/* Uninstall flow: takes over the content area, step bar on top */
+.un-flow { display: flex; flex-direction: column; gap: 14px; }
+.un-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; }
+.un-steps li { flex: 1; text-align: center; padding: 6px; border-radius: 6px; background: var(--panel); color: var(--muted); font-size: 12px; }
+.un-steps li.done { background: var(--cache-bg); color: var(--accent); }
+.un-steps li.on { background: #1d2a45; color: #9cc0ff; font-weight: 700; }
+.un-card { display: flex; flex-direction: column; gap: 12px; max-width: 560px; }
+.un-lines { margin: 0; padding-left: 18px; line-height: 1.6; }
+.un-small { font-size: 12px; }
+.un-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.lo-group { display: flex; flex-direction: column; gap: 6px; }
+.lo-grp { margin: 10px 0 0; color: var(--muted); font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+.lo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lo-note { margin: 2px 0 0; font-size: 12px; }
+.progress.indeterminate { position: relative; }
+.progress.indeterminate::after { content: ''; position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: 3px; background: linear-gradient(90deg, var(--accent), #6f9bff); animation: sweep 1.4s ease-in-out infinite; }
+.ap-pending { display: flex; flex-direction: column; gap: 6px; }
+.ap-pend-row { flex-wrap: wrap; padding: 8px 12px; border-radius: var(--radius-btn); background: var(--panel); border: 1px solid var(--border); }
+.ap-pend-row span { flex: 1; min-width: 0; }
+
 /* Narrow windows: the panel covers the list, with a way back */
 @media (max-width: 900px) {
   .ap-body { grid-template-columns: minmax(0, 1fr); }

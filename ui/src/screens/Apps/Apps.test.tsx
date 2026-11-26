@@ -16,6 +16,19 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
+export const idleUninstall = (): UninstallApi => ({
+  state: { phase: 'idle' },
+  begin: vi.fn(),
+  cancel: vi.fn(),
+  start: vi.fn(),
+  stopWaiting: vi.fn(),
+  openPending: vi.fn(),
+  clean: vi.fn(),
+  dismiss: vi.fn(),
+  openBackupFolder: vi.fn(),
+  close: vi.fn(),
+})
+
 function setup(
   apps = APPS,
   extra: Record<string, (p: any) => unknown> = {}, // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -27,7 +40,7 @@ function setup(
     'apps.openInExplorer': () => ({ opened: true }),
     ...extra,
   })
-  const uninstall: UninstallApi = { state: { phase: 'idle' }, begin: vi.fn(), cancel: vi.fn() }
+  const uninstall: UninstallApi = idleUninstall()
   const onElevate = vi.fn()
   const ui = (count: number) => <Apps bridge={fake.bridge} uninstall={uninstall} onElevate={onElevate} scanDoneCount={count} />
   const view = render(ui(opts.scanDoneCount ?? 0))

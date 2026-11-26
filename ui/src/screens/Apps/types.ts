@@ -58,3 +58,40 @@ export function isUnused(a: AppRow, months: number, now: Date): boolean {
   if (Number.isNaN(last)) return false
   return now.getTime() - last >= months * 30 * 86_400_000
 }
+
+export type LeftoverGroup = 'Files' | 'Registry' | 'Other'
+export type LeftoverKind = 'Folder' | 'File' | 'RegKey' | 'RegValue' | 'Shortcut' | 'Task' | 'Service'
+export type LeftoverLabel = 'Certain' | 'Cache' | 'Personal' | 'Suspicious' | 'Protected'
+
+export interface LeftoverRow {
+  id: string
+  group: LeftoverGroup
+  kind: LeftoverKind
+  name: string
+  location: string
+  sizeBytes: number | null
+  label: LeftoverLabel
+  /** PascalCase LeftoverReason of the host. */
+  reason: string
+  selectable: boolean
+  defaultSelected: boolean
+  requiresAdmin: boolean
+  isPersonalFolder: boolean
+  /** "user_data", "running", or the name of a protection rule / another program. */
+  note: string | null
+}
+
+export type UninstallOutcome = 'Removed' | 'StillInstalled' | 'StoppedWaiting' | 'NeedsAdmin' | 'UninstallerMissing' | 'Failed'
+
+export interface LeftoversDone {
+  recycledBytes: number
+  cleaned: number
+  backedUp: number
+  skipped: { id: string; name: string; reason: string }[]
+  kept: { name: string; sizeBytes: number | null }[]
+}
+
+/** A row can be ticked unless the host locks it or it needs administrator rights the app does not have. */
+export const canSelectLeftover = (r: LeftoverRow, elevated: boolean) => r.selectable && (!r.requiresAdmin || elevated)
+
+export const LEFTOVER_GROUPS: readonly LeftoverGroup[] = ['Files', 'Registry', 'Other']

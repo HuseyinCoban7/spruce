@@ -20,7 +20,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
   const scan = useScan(bridge)
   // App-level, like the scan: a clean's progress and result survive switching screens.
   const clean = useClean(bridge)
-  const uninstall = useUninstall()
+  const uninstall = useUninstall(bridge)
   // Counts finished scans, so the app list reloads (sizes become measured) after each one.
   const [scanDoneCount, setScanDoneCount] = useState(0)
   const [lastPhase, setLastPhase] = useState(scan.state.phase)
