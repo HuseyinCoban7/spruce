@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using PcCleaner.Core.Actions;
+using PcCleaner.Core.Apps;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Scanning;
 using PcCleaner.Core.Settings;
@@ -9,7 +10,7 @@ using PcCleaner.Core.Suggestions;
 namespace PcCleaner.Core.Bridge;
 
 /// <summary>Parses JSON requests, dispatches to the services and shapes responses/events. Never throws from HandleAsync.</summary>
-public sealed class BridgeRouter
+public sealed partial class BridgeRouter
 {
     private const long ProgressIntervalMs = 250; // at most 4 progress events per second
 
@@ -31,16 +32,21 @@ public sealed class BridgeRouter
     private bool _computing;  // scan running or suggestions being built: suggestions.get answers { computing: true }
     private bool _cleaning;   // suggestions.clean accepted until clean.done / clean.failed
     private bool _emptying;   // suggestions.emptyRecycleBin running: recycling now could land in a bin being emptied
+    private bool _leftoverCleaning; // apps.cleanLeftovers running: it uses the same Recycle Bin budget as suggestions.clean
 
     /// <param name="suggestions">
     /// Creates the suggestion engine on first use (off the UI thread; building it may run npm / pip). A failed creation
     /// is not cached: the next use tries again. Null: the
     /// suggestions.* methods fail with <c>internal</c> and no <c>suggestions.ready</c> event is sent.
     /// </param>
+    /// <param name="apps">Uninstall service; null: the apps.* methods fail with <c>internal</c>.</param>
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
                         PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
-                        string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null)
+                        string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null,
+                        UninstallService? apps = null)
     {
+        _apps = apps;
+        if (apps is not null) apps.EventRaised += Emit;
         _settings = settings;
         _suggestions = suggestions is null ? null : new Lazy<SuggestionEngine>(suggestions, LazyThreadSafetyMode.PublicationOnly);
         _map = map; _actions = actions; _protection = protection; _personal = personal;
@@ -82,7 +88,7 @@ public sealed class BridgeRouter
     private Task<object> DispatchAsync(string method, JsonElement p) => method switch
     {
         "app.info" => Task.FromResult<object>(AppInfo()),
-        "app.restartElevated" => Task.FromResult<object>(new { accepted = _host.RestartElevated() }),
+        "app.restartElevated" => Task.FromResult(RestartElevated()),
         "scan.start" => Task.FromResult(StartScan()),
         "disk.children" => Task.Run(() => Children(Path(p))),
         "disk.openInExplorer" => Task.Run<object>(() => new { opened = _actions.OpenInExplorer(Path(p)) }),
@@ -94,6 +100,15 @@ public sealed class BridgeRouter
         "suggestions.get" => Task.Run(GetSuggestions),
         "suggestions.clean" => Task.Run(() => StartClean(p)),
         "suggestions.emptyRecycleBin" => Task.Run(EmptyRecycleBin),
+        "apps.list" => Task.Run(() => AppsList(p)),
+        "apps.uninstall" => Task.Run(() => AppsUninstall(p)),
+        "apps.stopWaiting" => Task.Run(() => AppsStopWaiting(p)),
+        "apps.leftovers" => Task.Run(() => AppsLeftovers(p)),
+        "apps.cleanLeftovers" => Task.Run(() => AppsCleanLeftoversAsync(p)),
+        "apps.dismiss" => Task.Run(() => AppsDismiss(p)),
+        "apps.openBackupFolder" => Task.Run(() => AppsOpenBackupFolder(p)),
+        "apps.openInExplorer" => Task.Run(() => AppsOpenInExplorer(p)),
+        "apps.openLeftoverInExplorer" => Task.Run(() => AppsOpenLeftoverInExplorer(p)),
         _ => throw new BridgeException("unknown_method", $"Unknown method '{method}'"),
     };
 
@@ -110,7 +125,7 @@ public sealed class BridgeRouter
         lock (_stateGate)
         {
             if (_scanning) throw new BridgeException("scan_busy", "A scan is already running");
-            if (_cleaning || _emptying) throw new BridgeException("scan_busy", "A clean is running");
+            if (_cleaning || _emptying || _leftoverCleaning) throw new BridgeException("scan_busy", "A clean is running");
             _scanning = true;
             _computing = true;
         }
@@ -215,6 +230,7 @@ public sealed class BridgeRouter
             if (_scanning) throw new BridgeException("scan_busy", "A scan is running");
             if (_cleaning) throw new BridgeException("clean_busy", "A clean is already running");
             if (_emptying) throw new BridgeException("clean_busy", "The Recycle Bin is being emptied");
+            if (_leftoverCleaning) throw new BridgeException("clean_busy", "Leftovers are being cleaned");
             try { engine.Validate(ids); }
             catch (StaleSuggestionsException e) { throw new BridgeException("stale", e.Message); }
             _cleaning = true;
@@ -252,6 +268,7 @@ public sealed class BridgeRouter
         {
             if (_cleaning) throw new BridgeException("clean_busy", "A clean is running");
             if (_emptying) throw new BridgeException("clean_busy", "The Recycle Bin is already being emptied");
+            if (_leftoverCleaning) throw new BridgeException("clean_busy", "Leftovers are being cleaned");
             _emptying = true;
         }
         try

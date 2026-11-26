@@ -5,6 +5,7 @@ namespace PcCleaner.Core.Tests.Fakes;
 public sealed class FakeAppHost : IAppHost
 {
     public bool IsElevated { get; init; } = true;
+    public bool IsOtherAccount { get; init; }
     public bool RestartResult { get; init; } = true;
     public int RestartCalls { get; private set; }
     public bool RestartElevated() { RestartCalls++; return RestartResult; }

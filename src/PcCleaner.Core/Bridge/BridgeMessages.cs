@@ -19,7 +19,7 @@ internal static class BridgeJson
 
 /// <summary>
 /// Protocol error; <see cref="Code"/> is one of bad_request, unknown_method, scan_busy, clean_busy, no_scan, not_found,
-/// stale, internal.
+/// stale, uninstall_busy, blocked, not_acknowledged, internal.
 /// </summary>
 internal sealed class BridgeException(string code, string message) : Exception(message)
 {

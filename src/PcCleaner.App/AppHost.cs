@@ -7,9 +7,19 @@ using PcCleaner.Core.Bridge;
 
 namespace PcCleaner.App;
 
-public sealed class AppHost : IAppHost
+/// <param name="originalSid">
+/// The account that asked for this elevated relaunch (<c>--user-sid</c>); null when this process was not started by
+/// <see cref="RestartElevated"/>.
+/// </param>
+public sealed class AppHost(string? originalSid) : IAppHost
 {
     private const int ErrorCancelled = 1223;
+
+    private static string? CurrentSid()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User?.Value;
+    }
 
     public bool IsElevated
     {
@@ -20,15 +30,24 @@ public sealed class AppHost : IAppHost
         }
     }
 
+    /// <summary>
+    /// The UAC prompt may have been answered with another administrator's credentials: that process's per-user apps,
+    /// profile and registry are not the ones the user was looking at.
+    /// </summary>
+    public bool IsOtherAccount =>
+        IsElevated && originalSid is not null && !string.Equals(originalSid, CurrentSid(), StringComparison.OrdinalIgnoreCase);
+
     public bool RestartElevated()
     {
         try
         {
+            // The elevated instance compares its own account with this one (IsOtherAccount).
+            var sid = originalSid ?? CurrentSid();
             Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
             {
                 UseShellExecute = true,
                 Verb = "runas",
-                Arguments = $"--wait-pid {Environment.ProcessId}",
+                Arguments = $"--wait-pid {Environment.ProcessId}" + (sid is null ? "" : $" --user-sid {sid}"),
             });
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
