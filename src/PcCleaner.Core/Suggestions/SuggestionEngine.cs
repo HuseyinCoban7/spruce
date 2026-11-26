@@ -131,7 +131,7 @@ public sealed class SuggestionEngine
         var freed = 0L;
         var cleaned = 0;
         var skipped = new List<CleanSkip>();
-        var markers = new MarkerCache(LiveMarkerFloor, _leftovers.MarkerRoots);
+        var markers = new LiveMarkers(LiveMarkerFloor, _leftovers.MarkerRoots);
 
         // R19: the bin is read once; every recycled item pays from what is left, so a batch never makes the shell purge
         // the bin's oldest items (the user's earlier deletions). Unknown (query failed) = per-item capacity check only.
@@ -288,7 +288,7 @@ public sealed class SuggestionEngine
     /// (<c>not_found</c> or <c>changed</c>). Walks the live subtree without entering reparse points; any read error is
     /// treated as a change (fail closed).
     /// </summary>
-    private static string? LeftoverChanged(string path, DateTime now, MarkerCache markers)
+    private static string? LeftoverChanged(string path, DateTime now, LiveMarkers markers)
     {
         try
         {
@@ -326,7 +326,7 @@ public sealed class SuggestionEngine
     }
 
     /// <summary>Null when the file is still unused for the threshold and not in a project; otherwise the skip reason.</summary>
-    private static string? StaleFileChanged(string path, DateTime now, int months, MarkerCache markers)
+    private static string? StaleFileChanged(string path, DateTime now, int months, LiveMarkers markers)
     {
         try
         {
@@ -340,43 +340,6 @@ public sealed class SuggestionEngine
         catch (Exception)
         {
             return "changed";
-        }
-    }
-
-    /// <summary>
-    /// Per-clean cache of "does this folder directly hold a project marker" (unreadable = yes). A broad root's marker
-    /// (R14) counts only for a file directly inside it, the same way the detectors read the scan tree.
-    /// </summary>
-    private sealed class MarkerCache(string? floor, BroadMarkerRoots broadRoots)
-    {
-        private readonly Dictionary<string, bool> _known = new(StringComparer.OrdinalIgnoreCase);
-        private readonly string? _floor = floor is null ? null : PathUtil.Normalize(floor);
-
-        public bool AnyInAncestors(string fullPath, bool isFile)
-        {
-            var parent = Path.GetDirectoryName(fullPath);
-            for (var a = parent; !string.IsNullOrEmpty(a); a = Path.GetDirectoryName(a))
-            {
-                if (_floor is not null && !PathUtil.IsSameOrUnder(a, _floor)) break;
-                if (broadRoots.Contains(a) && !(isFile && a == parent)) continue;
-                if (!_known.TryGetValue(a, out var has)) _known[a] = has = HoldsMarker(a);
-                if (has) return true;
-            }
-            return false;
-        }
-
-        private static bool HoldsMarker(string dir)
-        {
-            try
-            {
-                foreach (var c in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", CacheDetector.ListAll))
-                    if (ProjectMarkers.IsMarker(c.Name, c is DirectoryInfo)) return true;
-                return false;
-            }
-            catch (Exception)
-            {
-                return true;
-            }
         }
     }
 

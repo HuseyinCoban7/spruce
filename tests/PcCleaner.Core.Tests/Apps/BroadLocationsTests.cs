@@ -1,0 +1,72 @@
+using PcCleaner.Core.Apps;
+using PcCleaner.Core.Suggestions;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Apps;
+
+public class BroadLocationsTests : IDisposable
+{
+    private readonly TempTree _t = new();
+    private readonly FakeEnvironmentInfo _env;
+    private readonly BroadLocations _broad;
+
+    public BroadLocationsTests()
+    {
+        string P(string rel) => Path.Combine(_t.Root, rel);
+        _env = new FakeEnvironmentInfo
+        {
+            SystemDrive = _t.Root + @"\",
+            UserProfile = P(@"Users\u"),
+            LocalAppData = P(@"Users\u\AppData\Local"),
+            RoamingAppData = P(@"Users\u\AppData\Roaming"),
+            WindowsDir = P("Windows"),
+            ProgramData = P("ProgramData"),
+            ProgramFiles = P("Program Files"),
+            ProgramFilesX86 = P("Program Files (x86)"),
+        };
+        foreach (var d in new[] { @"Users\u\AppData\Local\Programs", @"Users\u\AppData\Roaming", "Windows\\System32\\x",
+                     "ProgramData", @"Program Files\Discord", "Program Files (x86)" })
+            Directory.CreateDirectory(P(d));
+        _broad = new BroadLocations(_env, new LiveMarkers(_t.Root, new BroadMarkerRoots(_env)));
+    }
+
+    public void Dispose() => _t.Dispose();
+
+    private string P(string rel) => Path.Combine(_t.Root, rel);
+
+    [Fact]
+    public void Broad_LocationsAreBroad()
+    {
+        Assert.True(_broad.IsBroad(@"C:\"));
+        Assert.True(_broad.IsBroad(_env.ProgramFiles));
+        Assert.True(_broad.IsBroad(_env.ProgramFilesX86!));
+        Assert.True(_broad.IsBroad(_env.ProgramData));
+        Assert.True(_broad.IsBroad(_env.RoamingAppData));
+        Assert.True(_broad.IsBroad(_env.LocalAppData));
+        Assert.True(_broad.IsBroad(Path.Combine(_env.LocalAppData, "Programs")));
+        Assert.True(_broad.IsBroad(_env.UserProfile));
+        Assert.True(_broad.IsBroad(P("Users")));
+        Assert.True(_broad.IsBroad(Path.Combine(_env.WindowsDir, "System32", "x")));
+        Assert.True(_broad.IsBroad(_env.ProgramFiles + @"\"));
+    }
+
+    [Fact]
+    public void Broad_NotAbsoluteOrMissing_FailsClosed()
+    {
+        Assert.True(_broad.IsBroad(@"relative\dir"));
+        Assert.True(_broad.IsBroad(""));
+        Assert.True(_broad.IsBroad(P(@"Program Files\Nope")));
+    }
+
+    [Fact]
+    public void Broad_AppFolderIsNot() => Assert.False(_broad.IsBroad(P(@"Program Files\Discord")));
+
+    [Fact]
+    public void Broad_ProjectMarkerInSelfOrAncestor()
+    {
+        Directory.CreateDirectory(P(@"Program Files\Proj\.git"));
+        Directory.CreateDirectory(P(@"Program Files\Proj\sub\deep"));
+        Assert.True(_broad.IsBroad(P(@"Program Files\Proj")));
+        Assert.True(_broad.IsBroad(P(@"Program Files\Proj\sub\deep")));
+    }
+}

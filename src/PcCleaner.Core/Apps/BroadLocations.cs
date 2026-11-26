@@ -1,0 +1,45 @@
+using PcCleaner.Core.Safety;
+using PcCleaner.Core.Suggestions;
+
+namespace PcCleaner.Core.Apps;
+
+/// <summary>
+/// Folders that hold many programs' files (program roots, AppData roots, the profile, Windows) or a project: never
+/// "the install folder of one app". Anything that cannot be judged (not absolute, missing, unreadable) is broad.
+/// </summary>
+public sealed class BroadLocations
+{
+    private readonly string[] _exact;
+    private readonly string? _windows;
+    private readonly LiveMarkers _markers;
+
+    public BroadLocations(IEnvironmentInfo env, LiveMarkers markers)
+    {
+        _markers = markers;
+        var users = string.IsNullOrWhiteSpace(env.SystemDrive) ? null : Path.Combine(env.SystemDrive, "Users");
+        var programs = string.IsNullOrWhiteSpace(env.LocalAppData) ? null : Path.Combine(env.LocalAppData, "Programs");
+        _exact = Normalize([env.ProgramFiles, env.ProgramFilesX86, env.ProgramData, env.RoamingAppData, env.LocalAppData,
+            programs, env.UserProfile, users]);
+        _windows = Normalize([env.WindowsDir]).FirstOrDefault();
+    }
+
+    public bool IsBroad(string path)
+    {
+        try
+        {
+            var n = PathUtil.Normalize(path);
+            if (PathUtil.IsDriveRoot(n)) return true;
+            if (_exact.Any(r => r.Equals(n, StringComparison.OrdinalIgnoreCase))) return true;
+            if (_windows is not null && PathUtil.IsSameOrUnder(n, _windows)) return true;
+            return _markers.InSelf(n) || _markers.AnyInAncestors(n, isFile: false);
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+    }
+
+    private static string[] Normalize(IEnumerable<string?> paths) =>
+        paths.Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p))
+            .Select(p => PathUtil.Normalize(p!)).ToArray();
+}

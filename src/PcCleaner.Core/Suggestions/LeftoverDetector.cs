@@ -19,11 +19,6 @@ public sealed class LeftoverDetector
         "Windows", "USOPrivate", "USOShared", "SoftwareDistribution", "ssh", "PCCleaner",
     };
 
-    private static readonly HashSet<string> GenericNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Data", "Logs", "Cache", "Config", "Local", "Roaming", "Settings", "Backup", "Temp2",
-    };
-
     /// <summary>Folder names that suggest saves or profiles (R20): such leftovers are never preselected.</summary>
     private static readonly HashSet<string> UserDataFolderNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -159,7 +154,7 @@ public sealed class LeftoverDetector
     /// </summary>
     private static bool MatcherCanVouchFor(string name)
     {
-        if (name.Length <= 3 || GenericNames.Contains(name)) return false;
+        if (name.Length <= 3 || ProgramMatcher.IsGenericName(name)) return false;
         if (ProgramMatcher.Tokens(name).Count == 0) return false;
         return name.Count(char.IsLetterOrDigit) >= 4;
     }

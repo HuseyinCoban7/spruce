@@ -16,6 +16,14 @@ public static class ProgramMatcher
         "the", "and", "for", "x64", "x86", "bit", "version", "update", "edition", "app", "apps",
     };
 
+    private static readonly HashSet<string> GenericNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Data", "Logs", "Cache", "Config", "Local", "Roaming", "Settings", "Backup", "Temp2",
+    };
+
+    /// <summary>Names too generic to say anything about which program a folder belongs to.</summary>
+    internal static bool IsGenericName(string name) => GenericNames.Contains(name);
+
     public static IReadOnlyList<string> Tokens(string text)
     {
         text = Fold(text);
@@ -52,15 +60,29 @@ public static class ProgramMatcher
         return false;
     }
 
-    private static bool SubstringMatch(string a, string b)
+    internal static bool SubstringMatch(string a, string b)
     {
         if (a.Length == 0 || b.Length == 0) return false;
         var (shorter, longer) = a.Length <= b.Length ? (a, b) : (b, a);
         return shorter.Length >= MinSubstringLength && longer.Contains(shorter, StringComparison.Ordinal);
     }
 
-    private static string Compact(string text) =>
+    internal static string Compact(string text) =>
         string.Concat(Fold(text).Where(char.IsLetterOrDigit));
+
+    /// <summary><see cref="Compact"/> of the text without its stopwords ("Discord Inc." becomes "discord").</summary>
+    internal static string CompactWithoutStopwords(string text)
+    {
+        var sb = new System.Text.StringBuilder();
+        var word = new System.Text.StringBuilder();
+        foreach (var ch in Fold(text) + " ")
+        {
+            if (char.IsLetterOrDigit(ch)) { word.Append(ch); continue; }
+            if (word.Length > 0 && !Stopwords.Contains(word.ToString())) sb.Append(word);
+            word.Clear();
+        }
+        return sb.ToString();
+    }
 
     /// <summary>
     /// Lower-case, accent-free form, so "Türkçe Programı" and a folder "TurkceProgrami" compare equal: canonical
