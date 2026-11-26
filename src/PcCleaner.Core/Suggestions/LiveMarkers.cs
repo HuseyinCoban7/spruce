@@ -10,7 +10,11 @@ namespace PcCleaner.Core.Suggestions;
 public sealed class LiveMarkers(string? floor, BroadMarkerRoots broadRoots)
 {
     private readonly Dictionary<string, bool> _known = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string? _rawFloor = floor;
     private readonly string? _floor = floor is null ? null : PathUtil.Normalize(floor);
+
+    /// <summary>A new instance with the same floor and broad roots and an empty cache (for a later, separate operation).</summary>
+    public LiveMarkers Fresh() => new(_rawFloor, broadRoots);
 
     public bool AnyInAncestors(string fullPath, bool isFile)
     {

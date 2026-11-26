@@ -172,7 +172,7 @@ public sealed class SuggestionEngine
                             if (reason is null)
                             {
                                 var result = _actions.SendToRecycleBin(item.FullPath, item.SizeBytes, personalConfirmed, budget);
-                                reason = SkipReason(result.Outcome);
+                                reason = SkipReasons.From(result.Outcome);
                                 if (result.Outcome == DeleteOutcome.Recycled && budget is { } left)
                                     budget = Math.Max(0, left - Math.Max(result.MeasuredBytes, item.SizeBytes));
                             }
@@ -217,21 +217,7 @@ public sealed class SuggestionEngine
         return ok;
     }
 
-    /// <summary>
-    /// Current bin contents (0, 0 when the query fails) and the room left: capacity − contents, never negative; null
-    /// when the query fails or the capacity is unknown / disabled.
-    /// </summary>
-    private (long Bytes, long Count, long? Budget) QueryBin()
-    {
-        var (ok, bytes, count) = Safe(() =>
-        {
-            var queried = _binInfo.TryQuery(DriveRoot, out var b, out var c);
-            return (queried, b, c);
-        }, (false, 0L, 0L), "recycle bin query");
-        var capacity = Safe<long?>(() => _bin.GetMaxCapacityBytes(DriveRoot), null, "bin capacity");
-        long? budget = ok && capacity is > 0 ? Math.Max(0, capacity.Value - bytes) : null;
-        return (ok ? bytes : 0, ok ? count : 0, budget);
-    }
+    private (long Bytes, long Count, long? Budget) QueryBin() => RecycleBudget.Query(_bin, _binInfo, DriveRoot);
 
     // ---- clean helpers ----
 
@@ -247,17 +233,6 @@ public sealed class SuggestionEngine
         }
         return _current.Items.Where(i => wanted.Contains(i.Id)).Select(i => _entries[i.Id]).ToList();
     }
-
-    private static string? SkipReason(DeleteOutcome outcome) => outcome switch
-    {
-        DeleteOutcome.Recycled => null,
-        DeleteOutcome.RefusedProtected => "protected",
-        DeleteOutcome.TooLargeForRecycleBin => "too_large",
-        DeleteOutcome.BinFull => "bin_full",
-        DeleteOutcome.NotFound => "not_found",
-        DeleteOutcome.NeedsPersonalConfirmation => "personal",
-        _ => "failed",
-    };
 
     private (long Freed, bool Cleaned, List<CleanSkip> Skips) CleanCache(SuggestionItem item, bool elevated, DateTime now, CancellationToken ct)
     {

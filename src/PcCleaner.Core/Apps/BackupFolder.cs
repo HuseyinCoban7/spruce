@@ -1,0 +1,191 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace PcCleaner.Core.Apps;
+
+public interface IRegExporter
+{
+    /// <summary>Exports the key (and its subkeys) to <paramref name="file"/>. True only when the export exited 0 and the file is non-empty.</summary>
+    bool ExportKey(RegistryHive hive, RegistryView view, string keyPath, string file);
+}
+
+/// <summary><c>&lt;windowsDir&gt;\System32\reg.exe export "&lt;HKLM|HKCU&gt;\&lt;path&gt;" "&lt;file&gt;" /y /reg:64|/reg:32</c>; never searched on PATH.</summary>
+public sealed class RegExeExporter(string windowsDir) : IRegExporter
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+
+    public bool ExportKey(RegistryHive hive, RegistryView view, string keyPath, string file)
+    {
+        var root = hive switch { RegistryHive.LocalMachine => "HKLM", RegistryHive.CurrentUser => "HKCU", _ => null };
+        var flag = view switch { RegistryView.Registry64 => "/reg:64", RegistryView.Registry32 => "/reg:32", _ => null };
+        if (root is null || flag is null || string.IsNullOrWhiteSpace(keyPath) || keyPath.Contains('"')) return false;
+
+        try
+        {
+            var psi = new ProcessStartInfo(Path.Combine(windowsDir, "System32", "reg.exe"))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (var a in new[] { "export", root + "\\" + keyPath, file, "/y", flag }) psi.ArgumentList.Add(a);
+
+            using var p = Process.Start(psi);
+            if (p is null) return false;
+            // Drain both pipes so a chatty reg.exe can never block on a full buffer.
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(Timeout))
+            {
+                try { p.Kill(entireProcessTree: true); } catch (Exception) { /* already gone */ }
+                return false;
+            }
+            p.WaitForExit();
+            Task.WaitAll(stdout, stderr);
+            return p.ExitCode == 0 && File.Exists(file) && new FileInfo(file).Length > 0;
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine($"reg export {keyPath} failed: {e.Message}");
+            return false;
+        }
+    }
+}
+
+public sealed record BackupManifestEntry(string Kind, string Source, string File);
+
+/// <summary>
+/// One uninstall's backups: <c>&lt;backupsRoot&gt;\&lt;yyyyMMdd-HHmmss&gt;-&lt;safe name&gt;\</c> with numbered <c>.reg</c> / <c>.xml</c>
+/// files and a <c>manifest.json</c>. Every file name comes from a counter and a fixed kind, so nothing is ever written
+/// outside the folder whatever the source names are. Backups are never deleted by the app.
+/// </summary>
+public sealed class BackupFolder
+{
+    private const int MaxNameLength = 60;
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    private readonly string _programName;
+    private readonly List<BackupManifestEntry> _entries = [];
+    private int _counter;
+
+    private BackupFolder(string path, string programName)
+    {
+        Path = path;
+        _programName = programName;
+    }
+
+    public string Path { get; }
+
+    public static BackupFolder Create(string backupsRoot, string programName, DateTime nowLocal)
+    {
+        var root = System.IO.Path.GetFullPath(backupsRoot);
+        var name = nowLocal.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + SafeName(programName);
+        var path = System.IO.Path.Combine(root, name);
+        for (var i = 2; Directory.Exists(path) || File.Exists(path); i++) path = System.IO.Path.Combine(root, name + "-" + i);
+        Directory.CreateDirectory(path);
+        return new BackupFolder(path, programName ?? "");
+    }
+
+    /// <summary>Exports the key with <paramref name="exporter"/>; the file path, or null when the export failed (nothing left behind).</summary>
+    public string? ExportKey(IRegExporter exporter, RegKeyTarget key, string kind = "key")
+    {
+        var file = NextFile(kind, ".reg");
+        try
+        {
+            if (exporter.ExportKey(key.Hive, key.View, key.KeyPath, file) && new FileInfo(file).Length > 0) return file;
+        }
+        catch (Exception e)
+        {
+            Debug.WriteLine($"Backup of {key.KeyPath} failed: {e.Message}");
+        }
+        try { File.Delete(file); } catch (Exception) { /* best effort */ }
+        return null;
+    }
+
+    /// <summary>A <c>.reg</c> file (REGEDIT5, UTF-16 LE with BOM) that restores just this one value.</summary>
+    public string WriteValue(StartupValueRef value, RegistryValueKind kind, object data)
+    {
+        var sb = new StringBuilder();
+        sb.Append("Windows Registry Editor Version 5.00\r\n\r\n");
+        sb.Append('[').Append(KeyName(value.Hive, value.View, value.KeyPath)).Append("]\r\n");
+        sb.Append('"').Append(Escape(value.ValueName)).Append("\"=").Append(Data(kind, data)).Append("\r\n\r\n");
+        var file = NextFile("value", ".reg");
+        File.WriteAllText(file, sb.ToString(), new UnicodeEncoding(bigEndian: false, byteOrderMark: true));
+        return file;
+    }
+
+    public string WriteTaskXml(string taskPath, string xml)
+    {
+        var file = NextFile("task", ".xml");
+        // Task Scheduler XML declares UTF-16.
+        File.WriteAllText(file, xml, new UnicodeEncoding(bigEndian: false, byteOrderMark: true));
+        return file;
+    }
+
+    /// <summary>Records what was backed up; <c>manifest.json</c> is rewritten on every call.</summary>
+    public void Add(BackupManifestEntry e)
+    {
+        _entries.Add(e);
+        var manifest = new { Program = _programName, Entries = _entries };
+        var target = System.IO.Path.Combine(Path, "manifest.json");
+        var temp = target + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(manifest, Json), new UTF8Encoding(false));
+        File.Move(temp, target, overwrite: true);
+    }
+
+    private string NextFile(string kind, string extension) =>
+        System.IO.Path.Combine(Path, $"{++_counter:D3}-{SafeName(kind)}{extension}");
+
+    /// <summary>Letters, digits, space, '.', '-', '_' kept; anything else (separators, ':', '*', control chars) becomes '_'.</summary>
+    private static string SafeName(string? name)
+    {
+        var sb = new StringBuilder();
+        foreach (var c in (name ?? "").Trim())
+        {
+            if (sb.Length == MaxNameLength) break;
+            sb.Append(char.IsLetterOrDigit(c) || c is ' ' or '.' or '-' or '_' ? c : '_');
+        }
+        var safe = sb.ToString().TrimEnd(' ', '.');
+        return safe.Length == 0 ? "app" : safe;
+    }
+
+    private static string KeyName(RegistryHive hive, RegistryView view, string keyPath)
+    {
+        var root = hive switch
+        {
+            RegistryHive.CurrentUser => "HKEY_CURRENT_USER",
+            RegistryHive.LocalMachine => "HKEY_LOCAL_MACHINE",
+            _ => throw new ArgumentException($"Unsupported hive {hive}", nameof(hive)),
+        };
+        // regedit imports into the 64-bit view: a 32-bit HKLM\Software key lives under WOW6432Node there.
+        const string software = "Software\\";
+        if (hive == RegistryHive.LocalMachine && view == RegistryView.Registry32
+            && keyPath.StartsWith(software, StringComparison.OrdinalIgnoreCase)
+            && !keyPath.StartsWith(software + "WOW6432Node", StringComparison.OrdinalIgnoreCase))
+            keyPath = keyPath[..software.Length] + "WOW6432Node\\" + keyPath[software.Length..];
+        return root + "\\" + keyPath;
+    }
+
+    private static string Escape(string s) => s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+
+    private static string Data(RegistryValueKind kind, object data) => kind switch
+    {
+        RegistryValueKind.String when data is string s && s.IndexOfAny(['\r', '\n', '\0']) < 0 => "\"" + Escape(s) + "\"",
+        RegistryValueKind.DWord when data is int i => "dword:" + unchecked((uint)i).ToString("x8", CultureInfo.InvariantCulture),
+        _ => $"hex({Math.Max(0, (int)kind).ToString("x", CultureInfo.InvariantCulture)}):" + string.Join(",", Bytes(data).Select(b => b.ToString("x2", CultureInfo.InvariantCulture))),
+    };
+
+    private static byte[] Bytes(object data) => data switch
+    {
+        byte[] b => b,
+        string s => Encoding.Unicode.GetBytes(s + "\0"),
+        string[] m => Encoding.Unicode.GetBytes(string.Concat(m.Select(x => x + "\0")) + "\0"),
+        int i => BitConverter.GetBytes(i),
+        long l => BitConverter.GetBytes(l),
+        _ => Encoding.Unicode.GetBytes(Convert.ToString(data, CultureInfo.InvariantCulture) + "\0"),
+    };
+}
