@@ -17,6 +17,8 @@ public sealed record UninstallSession(string Id, UninstallSnapshot Snapshot, Ses
 public sealed partial class UninstallSessionStore(string directory, Func<DateTime> clock)
 {
     private static readonly TimeSpan MaxAge = TimeSpan.FromDays(30);
+    private static readonly TimeSpan MaxClockSkew = TimeSpan.FromDays(1);
+    private const long MaxFileBytes = 1024 * 1024;
     private static readonly JsonSerializerOptions Json = Options();
 
     private static JsonSerializerOptions Options()
@@ -26,7 +28,7 @@ public sealed partial class UninstallSessionStore(string directory, Func<DateTim
         return o;
     }
 
-    [GeneratedRegex("^[0-9a-f]{32}$")]
+    [GeneratedRegex(@"^[0-9a-f]{32}\z")]
     private static partial Regex IdPattern();
 
     public static string NewId() => Guid.NewGuid().ToString("N");
@@ -77,16 +79,29 @@ public sealed partial class UninstallSessionStore(string directory, Func<DateTim
 
     private string PathOf(string id) => Path.Combine(directory, id + ".json");
 
-    private static UninstallSession? Read(string file, string id)
+    /// <summary>The session in the file, or null (and the file deleted) when it is oversized, corrupt, for another id or implausible.</summary>
+    private UninstallSession? Read(string file, string id)
     {
         try
         {
-            if (!File.Exists(file)) return null;
-            var s = JsonSerializer.Deserialize<UninstallSession>(File.ReadAllText(file), Json);
-            return s is { Snapshot: not null } && s.Id == id ? s : null;
+            var info = new FileInfo(file);
+            if (!info.Exists) return null;
+            if (info.Length > MaxFileBytes) { TryDelete(file); return null; }
+            UninstallSession? s;
+            try { s = JsonSerializer.Deserialize<UninstallSession>(File.ReadAllText(file), Json); }
+            catch (JsonException) { s = null; }
+            if (s is null || s.Id != id || !IsPlausible(s)) { TryDelete(file); return null; }
+            return s;
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or NotSupportedException) { return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException) { return null; }
     }
+
+    private bool IsPlausible(UninstallSession s) =>
+        s.Snapshot is { } n
+        && Enum.IsDefined(s.Step) && Enum.IsDefined(n.Kind) && Enum.IsDefined(n.Scope)
+        && !string.IsNullOrWhiteSpace(n.DisplayName) && !string.IsNullOrWhiteSpace(n.ProductName)
+        && n.ExePaths is not null && n.Shortcuts is not null && n.StartupValues is not null && n.Services is not null && n.Tasks is not null
+        && s.CreatedUtc <= clock() + MaxClockSkew;
 
     private static void TryDelete(string file)
     {

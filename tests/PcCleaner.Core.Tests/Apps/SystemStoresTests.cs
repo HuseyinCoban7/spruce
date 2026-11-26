@@ -20,6 +20,7 @@ public class SystemStoresTests : IDisposable
             Assert.False(t.Path.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase));
             Assert.False(string.IsNullOrWhiteSpace(t.ExePath));
         });
+        Assert.Equal(list.Count, list.Distinct().Count());
         Assert.False(store.Exists(@"\PcCleanerTests-does-not-exist-" + Guid.NewGuid().ToString("N")));
     }
 
@@ -32,7 +33,7 @@ public class SystemStoresTests : IDisposable
         Assert.All(list, s => Assert.False(string.IsNullOrWhiteSpace(s.Name)));
         Assert.False(store.Exists("PcCleanerTests-does-not-exist-" + Guid.NewGuid().ToString("N")));
         Assert.True(store.Exists("EventLog"));
-        Assert.False(store.IsStopped("EventLog") && !store.Exists("EventLog"));
+        Assert.False(store.IsStopped("EventLog"));
         Assert.False(store.IsStopped("PcCleanerTests-does-not-exist-" + Guid.NewGuid().ToString("N")));
     }
 

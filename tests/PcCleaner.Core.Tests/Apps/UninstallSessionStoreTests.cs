@@ -136,6 +136,68 @@ public class UninstallSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void SessionStore_IdWithTrailingNewline_Rejected()
+    {
+        var id = UninstallSessionStore.NewId();
+        Store().Save(Session(id, Now));
+        Assert.Null(Store().Load(id + "\n"));
+        Assert.Throws<ArgumentException>(() => Store().Save(Session(id + "\n", Now)));
+    }
+
+    [Fact]
+    public void SessionStore_FutureDated_TreatedAsCorrupt()
+    {
+        var store = Store();
+        var future = UninstallSessionStore.NewId();
+        var soon = UninstallSessionStore.NewId();
+        store.Save(Session(future, Now.AddDays(2)));
+        store.Save(Session(soon, Now.AddHours(12)));
+
+        Assert.Equal([soon], store.LoadAll().Select(s => s.Id));
+        Assert.False(File.Exists(Path.Combine(_dir, future + ".json")));
+    }
+
+    [Fact]
+    public void SessionStore_OversizedFile_NullAndDeleted()
+    {
+        var store = Store();
+        var id = UninstallSessionStore.NewId();
+        store.Save(Session(id, Now));
+        var file = Path.Combine(_dir, id + ".json");
+        File.AppendAllText(file, new string(' ', 1024 * 1024 + 1));
+
+        Assert.Null(store.Load(id));
+        Assert.False(File.Exists(file));
+    }
+
+    [Theory]
+    [InlineData("\"exePaths\": [", "\"exePaths\": null, \"x\": [")]
+    [InlineData("\"shortcuts\": [", "\"shortcuts\": null, \"x\": [")]
+    [InlineData("\"startupValues\": [", "\"startupValues\": null, \"x\": [")]
+    [InlineData("\"services\": [", "\"services\": null, \"x\": [")]
+    [InlineData("\"tasks\": [", "\"tasks\": null, \"x\": [")]
+    [InlineData("\"step\": \"Removed\"", "\"step\": 99")]
+    [InlineData("\"kind\": \"Classic\"", "\"kind\": 7")]
+    [InlineData("\"scope\": \"Machine\"", "\"scope\": 5")]
+    [InlineData("\"displayName\": \"Foo\"", "\"displayName\": \"\"")]
+    [InlineData("\"displayName\": \"Foo\"", "\"displayName\": null")]
+    [InlineData("\"productName\": \"Foo\"", "\"productName\": null")]
+    [InlineData("\"productName\": \"Foo\"", "\"productName\": \" \"")]
+    public void SessionStore_UntrustworthyContent_NullAndDeleted(string find, string replace)
+    {
+        var store = Store();
+        var id = UninstallSessionStore.NewId();
+        store.Save(Session(id, Now));
+        var file = Path.Combine(_dir, id + ".json");
+        var text = File.ReadAllText(file);
+        Assert.Contains(find, text);
+        File.WriteAllText(file, text.Replace(find, replace));
+
+        Assert.Null(store.Load(id));
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
     public void SessionStore_LoadAll_MissingDirectory_IsEmpty() => Assert.Empty(Store().LoadAll());
 
     [Fact]

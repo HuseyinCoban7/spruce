@@ -167,6 +167,7 @@ public sealed class WindowsServiceStore : IServiceStore
     private const uint ServiceDelete = 0x10000;
     private const uint ServiceStopped = 1;
     private const int ErrorServiceDoesNotExist = 1060;
+    private const int ErrorServiceMarkedForDelete = 1072;
 
     public IReadOnlyList<ServiceRef> ListWin32()
     {
@@ -226,10 +227,16 @@ public sealed class WindowsServiceStore : IServiceStore
     {
         using var scm = OpenManager(ScManagerConnect);
         var svc = OpenService(scm.DangerousGetHandle(), name, ServiceDelete);
-        if (svc == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (svc == IntPtr.Zero)
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error == ErrorServiceMarkedForDelete) return;
+            throw new Win32Exception(error);
+        }
         try
         {
-            if (!DeleteService(svc)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            // Already marked for deletion counts as success: it goes when its last handle closes.
+            if (!DeleteService(svc) && Marshal.GetLastWin32Error() is var e && e != ErrorServiceMarkedForDelete) throw new Win32Exception(e);
         }
         finally { CloseServiceHandle(svc); }
     }
@@ -303,7 +310,7 @@ public sealed class WindowsTaskStore : ITaskStore
         }
         catch (Exception) { /* scheduler unavailable: return what we have */ }
         finally { Release(service); }
-        return result;
+        return result.Distinct().ToList();
     }
 
     public bool Exists(string taskPath)

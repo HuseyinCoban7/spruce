@@ -22,6 +22,11 @@ public class SnapshotBuilderTests : IDisposable
         public string? TargetOf(string lnkPath) => map.TryGetValue(lnkPath, out var t) ? t : null;
     }
 
+    private sealed class NameShortcuts(string target) : IShortcutReader
+    {
+        public string? TargetOf(string lnkPath) => target;
+    }
+
     private sealed class FakeStartup(params StartupValueRef[] items) : IStartupEntries
     {
         public IReadOnlyList<StartupValueRef> List() => items;
@@ -150,10 +155,14 @@ public class SnapshotBuilderTests : IDisposable
     {
         var foo = Path.Combine(_tree.Root, "Foo");
         var fooExe = _tree.File(@"Foo\foo.exe", 1);
-        var real = _tree.File(@"Elsewhere\Foo.lnk", 1);
+        _tree.File(@"Elsewhere\Foo.lnk", 1);
         Directory.CreateDirectory(Path.Combine(_tree.Root, "Desktop"));
-        _tree.Junction("Desktop\\Linked", "Elsewhere");
-        var s = Builder(new FakeShortcuts(new() { [real] = fooExe })).Build(App(foo));
+        _tree.Junction(@"Desktop\Linked", "Elsewhere");
+        Assert.True(File.Exists(Path.Combine(_tree.Root, "Desktop", "Linked", "Foo.lnk")));
+
+        // Resolves by file name, so a shortcut reached through the junction would be a hit.
+        var s = Builder(new NameShortcuts(fooExe)).Build(App(foo));
+
         Assert.Empty(s.Shortcuts);
     }
 
