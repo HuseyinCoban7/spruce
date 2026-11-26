@@ -35,20 +35,27 @@ export function shortenPath(path: string, max = 60): string {
 
 const DAY = 86_400_000
 
-/** "bugün", "dün", "3 gün önce", "8 ay önce", "1 yıl 2 ay önce". Dates in the future read as "bugün". */
-export function relativeAge(iso: string, now: Date): string {
+export type Age =
+  | { kind: 'today' }
+  | { kind: 'yesterday' }
+  | { kind: 'days'; days: number }
+  | { kind: 'months'; months: number }
+  | { kind: 'years'; years: number; months: number }
+
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+
+/** How long ago, in calendar days (local time) and then whole months. Dates in the future count as today. */
+export function ageOf(iso: string, now: Date): Age {
   const then = new Date(iso)
-  const days = Math.floor((now.getTime() - then.getTime()) / DAY)
-  if (days < 1) return 'bugün'
-  if (days === 1) return 'dün'
+  const days = Math.round((startOfDay(now).getTime() - startOfDay(then).getTime()) / DAY)
+  if (days < 1) return { kind: 'today' }
+  if (days === 1) return { kind: 'yesterday' }
   // Whole calendar months, one less when the day of month has not been reached yet.
   let months = (now.getFullYear() - then.getFullYear()) * 12 + now.getMonth() - then.getMonth()
   if (now.getDate() < then.getDate()) months--
-  if (months < 1) return `${days} gün önce`
-  const y = Math.floor(months / 12)
-  const m = months % 12
-  if (y === 0) return `${m} ay önce`
-  return m === 0 ? `${y} yıl önce` : `${y} yıl ${m} ay önce`
+  if (months < 1) return { kind: 'days', days }
+  if (months < 12) return { kind: 'months', months }
+  return { kind: 'years', years: Math.floor(months / 12), months: months % 12 }
 }
 
 /** "12.03.2025" */

@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { formatBytes, relativeAge } from '../../format'
+import { ageOf, formatBytes } from '../../format'
 import { tr } from '../../strings/tr'
 import { isUnused, type AppRow } from './types'
 
@@ -35,6 +35,7 @@ export function AppList(props: {
             type="button"
             className={`ap-row${a.id === selectedId ? ' sel' : ''}`}
             data-name={a.name}
+            data-id={a.id}
             aria-pressed={a.id === selectedId}
             onClick={() => onSelect(a.id)}
           >
@@ -49,7 +50,7 @@ export function AppList(props: {
                 {isUnused(a, months, now) && <span className="ap-tag idle">{tr.apps.tagUnused(months)}</span>}
               </span>
               <span className="ap-sub">
-                {a.publisher ?? tr.apps.unknownPublisher} · {a.lastUsedOn ? relativeAge(a.lastUsedOn, now) : tr.apps.unknown}
+                {a.publisher ?? tr.apps.unknownPublisher} · {a.lastUsedOn ? tr.apps.age(ageOf(a.lastUsedOn, now)) : tr.apps.unknown}
               </span>
             </span>
             <span className="ap-size">{a.sizeBytes === null ? '—' : formatBytes(a.sizeBytes)}</span>

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { formatBytes, formatPercent, relativeAge, shortDate, shortenPath } from './format'
+import { ageOf, formatBytes, formatPercent, shortDate, shortenPath } from './format'
 
 describe('formatBytes', () => {
   test('formats with 1024 base and Turkish comma', () => {
@@ -29,16 +29,22 @@ test('shortenPath keeps start and end', () => {
   expect(s).toContain('…')
 })
 
-describe('relativeAge / shortDate', () => {
-  const now = new Date('2026-11-26T12:00:00Z')
-  test('relativeAge', () => {
-    expect(relativeAge('2026-11-26T08:00:00Z', now)).toBe('bugün')
-    expect(relativeAge('2026-11-25T08:00:00Z', now)).toBe('dün')
-    expect(relativeAge('2026-11-23T12:00:00Z', now)).toBe('3 gün önce')
-    expect(relativeAge('2026-03-20T12:00:00Z', now)).toBe('8 ay önce')
-    expect(relativeAge('2025-09-20T12:00:00Z', now)).toBe('1 yıl 2 ay önce')
-    expect(relativeAge('2024-11-20T12:00:00Z', now)).toBe('2 yıl önce')
-    expect(relativeAge('2027-01-01T12:00:00Z', now)).toBe('bugün')
+describe('ageOf / shortDate', () => {
+  const now = new Date(2026, 10, 26, 12, 0)
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).toISOString()
+  test('ageOf', () => {
+    expect(ageOf(at(2026, 11, 26, 8), now)).toEqual({ kind: 'today' })
+    expect(ageOf(at(2026, 11, 25, 8), now)).toEqual({ kind: 'yesterday' })
+    expect(ageOf(at(2026, 11, 23), now)).toEqual({ kind: 'days', days: 3 })
+    expect(ageOf(at(2026, 3, 20), now)).toEqual({ kind: 'months', months: 8 })
+    expect(ageOf(at(2025, 9, 20), now)).toEqual({ kind: 'years', years: 1, months: 2 })
+    expect(ageOf(at(2024, 11, 20), now)).toEqual({ kind: 'years', years: 2, months: 0 })
+    expect(ageOf(at(2027, 1, 1), now)).toEqual({ kind: 'today' })
+  })
+  test('counts calendar days, not 24-hour spans', () => {
+    // 23:00 last night is "yesterday" at 00:30, although only 90 minutes passed.
+    expect(ageOf(at(2026, 11, 25, 23), new Date(2026, 10, 26, 0, 30))).toEqual({ kind: 'yesterday' })
+    expect(ageOf(at(2026, 11, 26, 0), new Date(2026, 10, 26, 23, 59))).toEqual({ kind: 'today' })
   })
   test('shortDate', () => {
     expect(shortDate('2025-03-12T12:00:00Z')).toBe('12.03.2025')

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
 import type { UninstallApi } from '../../shell/useUninstall'
 import { tr } from '../../strings/tr'
@@ -29,6 +29,7 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
   const [sort, setSort] = useState<SortKey>('size')
   const [filter, setFilter] = useState<Filter>('all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const listBox = useRef<HTMLDivElement>(null)
   // Bumped to reload the list (retry, or a stale answer from the host); the effect below does the fetch.
   const [reloadKey, setReloadKey] = useState(0)
   const reload = useCallback(() => setReloadKey((k) => k + 1), [])
@@ -51,6 +52,13 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
       live = false
     }
   }, [bridge, scanDoneCount, reloadKey])
+
+  // Close the panel and put focus back on the row it was opened from.
+  function closePanel() {
+    const row = [...(listBox.current?.querySelectorAll<HTMLElement>('[data-id]') ?? [])].find((el) => el.dataset.id === selectedId)
+    setSelectedId(null)
+    row?.focus()
+  }
 
   async function openInExplorer(id: string) {
     setError(null)
@@ -131,8 +139,8 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
             </div>
           </div>
 
-          <div className={`ap-body${selected ? ' has-selection' : ''}`}>
-            <div className="ap-listbox">
+          <div className="ap-body">
+            <div className="ap-listbox" ref={listBox}>
               {visible.length === 0 ? (
                 <p className="muted">{apps.length === 0 ? tr.apps.noApps : tr.apps.noMatch}</p>
               ) : (
@@ -150,7 +158,7 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
               app={selected}
               elevated={loaded.result.elevated}
               now={now}
-              onBack={() => setSelectedId(null)}
+              onBack={closePanel}
               onUninstall={uninstall.begin}
               onElevate={onElevate}
               onOpen={(a) => void openInExplorer(a.id)}

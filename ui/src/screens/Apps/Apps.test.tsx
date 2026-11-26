@@ -93,7 +93,7 @@ describe('Apps screen', () => {
     expect(p.getByRole('heading', { name: 'Zoom' })).toBeInTheDocument()
     expect(p.getByText('Tahmini')).toBeInTheDocument()
     expect(p.getByText('420,0 MB')).toBeInTheDocument()
-    expect(p.getByText('8 ay önce')).toBeInTheDocument()
+    expect(p.getByText(tr.apps.age({ kind: 'months', months: 8 }))).toBeInTheDocument()
     expect(p.getByText('15.01.2024')).toBeInTheDocument()
     expect(p.getByText('6.2.0')).toBeInTheDocument()
     expect(p.getByText(ZOOM.installFolder!)).toBeInTheDocument()
@@ -184,6 +184,33 @@ describe('Apps screen', () => {
     const { user } = setup()
     await select(user, 'Discord')
     await user.click(within(panel()).getByRole('button', { name: tr.apps.back }))
+    expect(within(panel()).getByText(tr.apps.panelEmpty)).toBeInTheDocument()
+  })
+})
+
+describe('narrow overlay', () => {
+  const realMatchMedia = window.matchMedia
+  beforeEach(() => {
+    window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
+  })
+  afterEach(() => {
+    window.matchMedia = realMatchMedia
+  })
+
+  test('focus moves to the panel heading on open and back to the row on Listeye dön', async () => {
+    const { user } = setup()
+    await select(user, 'Discord')
+    expect(within(panel()).getByRole('heading', { name: 'Discord' })).toHaveFocus()
+    await user.click(within(panel()).getByRole('button', { name: tr.apps.back }))
+    expect(screen.getByRole('button', { name: new RegExp('^Discord') })).toHaveFocus()
+    expect(within(panel()).getByText(tr.apps.panelEmpty)).toBeInTheDocument()
+  })
+
+  test('Escape closes the panel and returns focus to the row', async () => {
+    const { user } = setup()
+    await select(user, 'Zoom')
+    await user.keyboard('{Escape}')
+    expect(screen.getByRole('button', { name: new RegExp('^Zoom') })).toHaveFocus()
     expect(within(panel()).getByText(tr.apps.panelEmpty)).toBeInTheDocument()
   })
 })

@@ -1,4 +1,5 @@
-import { formatBytes, relativeAge, shortDate } from '../../format'
+import { useEffect, useRef } from 'react'
+import { ageOf, formatBytes, shortDate } from '../../format'
 import { tr } from '../../strings/tr'
 import { AppIcon } from './AppList'
 import type { AppRow } from './types'
@@ -22,8 +23,21 @@ export function AppPanel(props: {
   onOpen(app: AppRow): void
 }) {
   const { app, elevated, now, onBack, onUninstall, onElevate, onOpen } = props
+  const heading = useRef<HTMLHeadingElement>(null)
+  const appId = app?.id
+  // In the narrow layout the panel covers the list: move focus into it when a program is opened.
+  useEffect(() => {
+    if (appId && window.matchMedia?.('(max-width: 900px)').matches) heading.current?.focus()
+  }, [appId])
+
   return (
-    <aside className={`ap-panel${app ? '' : ' empty'}`} aria-label={tr.apps.panelLabel}>
+    <aside
+      className={`ap-panel${app ? '' : ' empty'}`}
+      aria-label={tr.apps.panelLabel}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && app) onBack()
+      }}
+    >
       <button type="button" className="ap-back" onClick={onBack}>
         {tr.apps.back}
       </button>
@@ -34,7 +48,9 @@ export function AppPanel(props: {
           <div className="ap-head">
             <AppIcon name={app.name} large />
             <div>
-              <h2>{app.name}</h2>
+              <h2 ref={heading} tabIndex={-1}>
+                {app.name}
+              </h2>
               <div className="muted">{app.publisher ?? tr.apps.unknownPublisher}</div>
             </div>
           </div>
@@ -49,7 +65,7 @@ export function AppPanel(props: {
                 </>
               )}
             </Row>
-            <Row label={tr.apps.lastUsed}>{app.lastUsedOn ? relativeAge(app.lastUsedOn, now) : tr.apps.unknown}</Row>
+            <Row label={tr.apps.lastUsed}>{app.lastUsedOn ? tr.apps.age(ageOf(app.lastUsedOn, now)) : tr.apps.unknown}</Row>
             <Row label={tr.apps.installedOn}>{app.installedOn ? shortDate(app.installedOn) : tr.apps.unknown}</Row>
             <Row label={tr.apps.version}>{app.version ?? tr.apps.unknown}</Row>
             <Row label={tr.apps.location}>

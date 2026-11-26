@@ -1,5 +1,5 @@
 // Single home for every user-visible string in the UI.
-import { formatBytes } from '../format'
+import { formatBytes, type Age } from '../format'
 
 // Keyed by the exact ScanResult.ScannerName values sent by the host.
 const scannerNames: Record<string, string> = {
@@ -184,6 +184,21 @@ export const tr = {
     noMatch: 'Eşleşen program yok',
     noApps: 'Kurulu program bulunamadı',
     unknown: 'bilinmiyor',
+    // "bugün", "dün", "3 gün önce", "8 ay önce", "1 yıl 2 ay önce"
+    age: (a: Age) => {
+      switch (a.kind) {
+        case 'today':
+          return 'bugün'
+        case 'yesterday':
+          return 'dün'
+        case 'days':
+          return `${a.days} gün önce`
+        case 'months':
+          return `${a.months} ay önce`
+        case 'years':
+          return a.months === 0 ? `${a.years} yıl önce` : `${a.years} yıl ${a.months} ay önce`
+      }
+    },
     unknownPublisher: 'Yayıncı bilinmiyor',
     tagProtected: 'Korunan',
     tagOlder: 'eski sürüm',
@@ -211,7 +226,6 @@ export const tr = {
       NeedsAdmin: 'Kaldırmak için yönetici izni gerekir.',
       OtherAccount: 'Başka bir kullanıcı hesabına kurulu; o hesaptan kaldırılabilir.',
     } as Record<string, string>,
-    protectedTitle: 'Korunan geliştirici aracı',
     protectedReason: (reason: string) => `Korunan geliştirici aracı: ${reason}`,
     dependentsLabel: 'Bunlar bu programa bağlı:',
     protectedHint: 'Kaldırırsan ayrıca onay istenecek.',
