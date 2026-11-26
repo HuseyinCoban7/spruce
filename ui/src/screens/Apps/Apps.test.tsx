@@ -170,6 +170,25 @@ describe('Apps screen', () => {
     await waitFor(() => expect(fake.callsTo('apps.list')).toBe(2))
   })
 
+  test('a scan finishing during an uninstall reloads only once the flow is back to idle', async () => {
+    const fake = fakeBridge({ 'apps.list': () => listResult(APPS), 'settings.get': () => ({ staleThresholdMonths: 6 }) })
+    const idle = idleUninstall()
+    const running: UninstallApi = { ...idleUninstall(), state: { phase: 'running', app: DISCORD, sessionId: 's1', step: 'Uninstaller' } }
+    const ui = (u: UninstallApi, n: number) => <Apps bridge={fake.bridge} uninstall={u} onElevate={vi.fn()} scanDoneCount={n} />
+    const view = render(ui(idle, 0))
+    await screen.findByRole('list', { name: tr.apps.listLabel })
+
+    view.rerender(ui(running, 0))
+    view.rerender(ui(running, 1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(fake.callsTo('apps.list')).toBe(1)
+
+    view.rerender(ui(idle, 1))
+    await waitFor(() => expect(fake.callsTo('apps.list')).toBe(2))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(fake.callsTo('apps.list')).toBe(2)
+  })
+
   test('shows an error with retry when the list fails', async () => {
     let fail = true
     const { user, fake } = setup(APPS, { 'apps.list': () => (fail ? new BridgeError('internal', 'x') : listResult()) })

@@ -308,6 +308,7 @@ export const tr = {
     notes: {
       user_data: 'Kişisel veri; varsayılan olarak seçili gelmez.',
       running: 'Servis çalışıyor; temizlerken önce durdurulur, durmazsa atlanır.',
+      inventory_unavailable: 'Yüklü programlar listesi okunamadı; başka bir program kullanıyor olabilir.',
       suspicious: (other: string) => `Başka bir program kullanıyor olabilir: ${other}`,
       protectedBy: (rule: string) => `Korunuyor: ${rule}`,
     },

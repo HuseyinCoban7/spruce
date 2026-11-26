@@ -35,6 +35,17 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
   const [reloadKey, setReloadKey] = useState(0)
   const reload = useCallback(() => setReloadKey((k) => k + 1), [])
 
+  // Back to the list after a flow ended (the uninstalled program is gone): reload once. A scan that finished while the
+  // flow was open is applied then too, never under the flow. Both keys move in the same render, so one fetch runs.
+  const phase = uninstall.state.phase
+  const [lastPhase, setLastPhase] = useState(phase)
+  const [scanKey, setScanKey] = useState(scanDoneCount)
+  if (phase !== lastPhase) {
+    setLastPhase(phase)
+    if (phase === 'idle') setReloadKey((k) => k + 1)
+  }
+  if (phase === 'idle' && scanKey !== scanDoneCount) setScanKey(scanDoneCount)
+
   // Initial load, and again after every finished scan (sizes turn from estimated to measured).
   useEffect(() => {
     let live = true
@@ -52,15 +63,7 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
     return () => {
       live = false
     }
-  }, [bridge, scanDoneCount, reloadKey])
-
-  // Back to the list after a flow ended: the uninstalled program is gone, reload.
-  const phase = uninstall.state.phase
-  const lastPhase = useRef(phase)
-  useEffect(() => {
-    if (phase === 'idle' && lastPhase.current !== 'idle') reload()
-    lastPhase.current = phase
-  }, [phase, reload])
+  }, [bridge, scanKey, reloadKey])
 
   // Close the panel and put focus back on the row it was opened from.
   function closePanel() {

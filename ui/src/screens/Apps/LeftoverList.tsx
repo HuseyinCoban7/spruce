@@ -10,6 +10,7 @@ function noteLine(r: LeftoverRow): string | null {
   if (!n) return null
   if (n === 'user_data') return tr.uninstall.notes.user_data
   if (n === 'running') return tr.uninstall.notes.running
+  if (n === 'inventory_unavailable') return tr.uninstall.notes.inventory_unavailable
   return r.label === 'Protected' ? tr.uninstall.notes.protectedBy(n) : tr.uninstall.notes.suspicious(n)
 }
 

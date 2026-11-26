@@ -77,7 +77,7 @@ export interface LeftoverRow {
   defaultSelected: boolean
   requiresAdmin: boolean
   isPersonalFolder: boolean
-  /** "user_data", "running", or the name of a protection rule / another program. */
+  /** "user_data", "running", "inventory_unavailable", or the name of a protection rule / another program. */
   note: string | null
 }
 
