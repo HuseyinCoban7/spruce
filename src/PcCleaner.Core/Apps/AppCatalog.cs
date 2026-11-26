@@ -43,12 +43,13 @@ public sealed class AppCatalog(
     {
         lock (_gate)
         {
-            var generation = ++_generation;
-            var environment = env();
-            var usage = lastUsed();
-            var root = lastScan()?.Root;
-            var elevated = isElevated();
-            var other = isOtherAccount();
+            var generation = _generation + 1;
+            // A failing source degrades to "unknown" (no env vars, no tree, no dates, not elevated), never to a failed refresh.
+            var environment = Safe(env, null);
+            var usage = Safe(lastUsed, null);
+            var root = Safe(lastScan, null)?.Root;
+            var elevated = Safe(isElevated, false);
+            var other = Safe(isOtherAccount, false);
 
             var drafts = new List<AppRecord>();
             IReadOnlyList<UninstallEntry> entries;
@@ -76,11 +77,18 @@ public sealed class AppCatalog(
 
             var list = new AppList(generation, apps);
             _current = new Snapshot(list, apps.ToDictionary(a => a.Id));
+            _generation = generation;
             return list;
         }
     }
 
-    private AppRecord Classic(UninstallEntry e, IEnvironmentInfo environment, DirNode? root, LastUsedResolver usage, bool elevated, bool other)
+    private static T? Safe<T>(Func<T> f, T? fallback)
+    {
+        try { return f(); }
+        catch (Exception) { return fallback; }
+    }
+
+    private AppRecord Classic(UninstallEntry e, IEnvironmentInfo? environment, DirNode? root, LastUsedResolver? usage, bool elevated, bool other)
     {
         var folder = folders.Resolve(e);
         var exes = ExeFinder.Find(folder);
@@ -95,17 +103,17 @@ public sealed class AppCatalog(
             : BlockedOf(e.Scope, elevated, other);
 
         return new AppRecord("", AppKind.Classic, e.DisplayName, e.Publisher, e.DisplayVersion, e.Scope,
-            size, source, e.InstallDate, usage.Resolve(folder, exes), folder, exes,
-            ProtectionOf(e.DisplayName, folder, environment), false, blocked, e, null);
+            size, source, e.InstallDate, usage?.Resolve(folder, exes), folder, exes,
+            ProtectionOf(e.DisplayName, folder, environment, useRules: true), false, blocked, e, null);
     }
 
-    private AppRecord Store(StorePackageInfo p, IEnvironmentInfo environment, DirNode? root, LastUsedResolver usage, bool elevated, bool other)
+    private AppRecord Store(StorePackageInfo p, IEnvironmentInfo? environment, DirNode? root, LastUsedResolver? usage, bool elevated, bool other)
     {
         var folder = string.IsNullOrWhiteSpace(p.InstalledLocation) ? null : p.InstalledLocation;
         var exes = ExeFinder.Find(folder);
         long? size = null;
         var source = SizeSource.Unknown;
-        if (root is not null)
+        if (root is not null && environment is not null)
         {
             long total = 0;
             var found = false;
@@ -119,8 +127,8 @@ public sealed class AppCatalog(
         }
 
         return new AppRecord("", AppKind.Store, p.DisplayName, p.Publisher, p.Version, InstallScope.User,
-            size, source, p.InstalledOn, usage.Resolve(folder, exes), folder, exes,
-            ProtectionOf(p.DisplayName, folder, environment), false, BlockedOf(InstallScope.User, elevated, other), null, p);
+            size, source, p.InstalledOn, usage?.Resolve(folder, exes), folder, exes,
+            ProtectionOf(p.DisplayName, folder, environment, useRules: false), false, BlockedOf(InstallScope.User, elevated, other), null, p);
     }
 
     private static BlockedReason? BlockedOf(InstallScope scope, bool elevated, bool other) =>
@@ -128,15 +136,19 @@ public sealed class AppCatalog(
         : scope == InstallScope.Machine && !elevated ? BlockedReason.NeedsAdmin
         : null;
 
-    private AppProtection? ProtectionOf(string name, string? folder, IEnvironmentInfo environment)
+    /// <summary>
+    /// Store apps skip <see cref="ProtectionService"/> rules: every package sits under the protected WindowsApps tree, which
+    /// says nothing about the app itself. Their tags come only from the dev-tool name and env-variable dependents.
+    /// </summary>
+    private AppProtection? ProtectionOf(string name, string? folder, IEnvironmentInfo? environment, bool useRules)
     {
         ProtectionInfo? info = null;
-        if (folder is not null)
+        if (folder is not null && useRules)
         {
             try { info = protection.Check(folder); }
             catch (ArgumentException) { }
         }
-        var dependents = folder is null ? [] : DependentsOf(folder, environment);
+        var dependents = folder is null || environment is null ? [] : DependentsOf(folder, environment);
         if (info is not null) return new AppProtection(info.Reason, info.MatchedRule, dependents);
         if (DevToolMatcher.IsDevTool(name)) return new AppProtection(ProtectionReason.DevTool, "Dev tool", dependents);
         if (dependents.Count > 0)
@@ -204,7 +216,8 @@ public static partial class DevToolVersions
         // "Development Kit" alone also names the Windows SDK, so it counts only together with Java.
         if (Has("JDK") || Has("Temurin") || (Has("Development Kit") && Has("Java"))) return Family.Jdk;
         if (Has("Node.js")) return Family.Node;
-        if (Has(".NET") && Regex.IsMatch(name, @"\bSDK\b", RegexOptions.IgnoreCase)) return Family.DotNetSdk;
+        // Only "Microsoft .NET SDK 8" / ".NET Core SDK"; not ".NET Framework 4.x SDK".
+        if (Regex.IsMatch(name, @"\.NET\s+(Core\s+)?SDK\b", RegexOptions.IgnoreCase)) return Family.DotNetSdk;
         if (Regex.IsMatch(name, @"\bPython\b", RegexOptions.IgnoreCase)) return Family.Python;
         return Family.None;
     }

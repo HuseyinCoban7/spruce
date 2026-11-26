@@ -28,6 +28,14 @@ public class DevToolVersionsTests
         Assert.Equal(["id0"], Older(("Microsoft .NET SDK 6.0.400 (x64)", null), ("Microsoft .NET SDK 8.0.100 (x64)", null)));
 
     [Fact]
+    public void DotNetFrameworkSdk_NotInDotNetSdkFamily() =>
+        Assert.Empty(Older(("Microsoft .NET Framework 4.8 SDK", null), ("Microsoft .NET SDK 8.0.100 (x64)", null)));
+
+    [Fact]
+    public void DotNetCoreSdk_JoinsFamily() =>
+        Assert.Equal(["id0"], Older(("Microsoft .NET Core SDK 3.1.400", null), ("Microsoft .NET SDK 8.0.100 (x64)", null)));
+
+    [Fact]
     public void SingleVersion_Empty() => Assert.Empty(Older(("Node.js 20", null)));
 
     [Fact]

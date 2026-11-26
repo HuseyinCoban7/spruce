@@ -41,6 +41,11 @@ public class AppCatalogTests : IDisposable
         public IReadOnlyDictionary<string, DateTime> LastRunByPath() => new Dictionary<string, DateTime>();
     }
 
+    private sealed class ThrowingUsage : IUsageSource
+    {
+        public IReadOnlyDictionary<string, DateTime> LastRunByPath() => throw new IOException("boom");
+    }
+
     private string Dir(string rel)
     {
         var p = Path.Combine(_t.Root, rel);
@@ -54,12 +59,19 @@ public class AppCatalogTests : IDisposable
             new UninstallKeyRef(RegistryHive.CurrentUser, RegistryView.Default, @"SOFTWARE\x\" + name));
 
     private AppCatalog Make(IUninstallInventory inventory, IStorePackages? store = null, ScanResult? scan = null,
-        bool elevated = false, bool other = false, IReadOnlyDictionary<string, string>? vars = null)
+        bool elevated = false, bool other = false, IReadOnlyDictionary<string, string>? vars = null, string? programFiles = null,
+        Action<ProtectionService>? configure = null, Func<LastUsedResolver>? lastUsed = null)
     {
-        var env = new FakeEnvironmentInfo { EnvironmentVariables = vars ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) };
+        var env = new FakeEnvironmentInfo
+        {
+            EnvironmentVariables = vars ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
+            ProgramFiles = programFiles ?? @"C:\Program Files",
+        };
         var folders = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists);
-        return new AppCatalog(inventory, store ?? new FakeStore(), folders, () => new LastUsedResolver(new NoUsage(), null),
-            new ProtectionService(env, new SettingsStore(_settings)), () => env, () => scan, () => elevated, () => other);
+        var service = new ProtectionService(env, new SettingsStore(_settings));
+        configure?.Invoke(service);
+        return new AppCatalog(inventory, store ?? new FakeStore(), folders, lastUsed ?? (() => new LastUsedResolver(new NoUsage(), null)),
+            service, () => env, () => scan, () => elevated, () => other);
     }
 
     private static AppRecord Single(AppCatalog c) => Assert.Single(c.Refresh().Apps);
@@ -274,4 +286,87 @@ public class AppCatalogTests : IDisposable
     [Fact]
     public void Resolve_BeforeRefresh_Throws() =>
         Assert.Throws<StaleAppException>(() => Make(new FakeInventory()).Resolve("a1-1"));
+
+    [Fact]
+    public void Refresh_StoreApp_IgnoresProtectionRules()
+    {
+        var pf = Path.Combine(_t.Root, "Program Files");
+        var install = Dir(@"Program Files\WindowsApps\Fam.App_1.0_x64__abc");
+        var pkg = new StorePackageInfo("Fam.App_1.0_x64__abc", "Fam.App_abc", "Fam App", null, null, install, null);
+        var c = Make(new FakeInventory(), new FakeStore(pkg), programFiles: pf);
+
+        Assert.Null(Single(c).Protection);
+    }
+
+    [Fact]
+    public void Refresh_EnvironmentVariableDependent_TagsUnprotectedApp()
+    {
+        var foo = Dir(@"Program Files\Foo");
+        var vars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["JAVA_HOME"] = Path.Combine(foo, "jre") };
+
+        var p = Single(Make(new FakeInventory(Entry("Foo", foo)), vars: vars)).Protection;
+
+        Assert.Equal(ProtectionReason.EnvironmentVariable, p!.Reason);
+        Assert.Equal("%JAVA_HOME%", p.Rule);
+        Assert.Equal(["JAVA_HOME"], p.Dependents);
+    }
+
+    [Fact]
+    public void Refresh_ProtectionRule_PassedThrough()
+    {
+        var foo = Dir(@"Program Files\Foo");
+        ProtectionInfo? expected = null;
+        var c = Make(new FakeInventory(Entry("Foo", foo)), configure: s => { s.AddUserPath(foo); expected = s.Check(foo); });
+
+        var p = Single(c).Protection;
+
+        Assert.Equal(ProtectionReason.User, p!.Reason);
+        Assert.Equal(expected!.MatchedRule, p.Rule);
+    }
+
+    [Fact]
+    public void Refresh_ThrowingFactories_DegradeAndBumpGenerationOnce()
+    {
+        var foo = Dir(@"Program Files\Foo");
+        var env = new FakeEnvironmentInfo();
+        var folders = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists);
+        var c = new AppCatalog(new FakeInventory(Entry("Foo", foo, estimated: Mb, scope: InstallScope.Machine)), new FakeStore(), folders,
+            () => throw new InvalidOperationException(), new ProtectionService(env, new SettingsStore(_settings)),
+            () => throw new InvalidOperationException(), () => throw new InvalidOperationException(),
+            () => throw new InvalidOperationException(), () => throw new InvalidOperationException());
+
+        var first = c.Refresh();
+        var second = c.Refresh();
+
+        var app = Assert.Single(first.Apps);
+        Assert.Equal(SizeSource.Estimated, app.SizeSource);
+        Assert.Null(app.LastUsedUtc);
+        Assert.Equal(BlockedReason.NeedsAdmin, app.Blocked);
+        Assert.Equal(first.Generation + 1, second.Generation);
+    }
+
+    [Fact]
+    public void Refresh_BadEntry_IsSkipped()
+    {
+        var bad = Dir(@"Program Files\Bad");
+        File.WriteAllText(Path.Combine(bad, "bad.exe"), "x");
+        var good = Dir(@"Program Files\Good");
+
+        var apps = Make(new FakeInventory(Entry("Bad", bad), Entry("Good", good)),
+            lastUsed: () => new LastUsedResolver(new ThrowingUsage(), null)).Refresh().Apps;
+
+        Assert.Equal("Good", Assert.Single(apps).Name);
+    }
+
+    [Fact]
+    public void Refresh_LastUsedFactoryCalledOncePerRefresh()
+    {
+        var calls = 0;
+        var c = Make(new FakeInventory(Entry("A"), Entry("B"), Entry("C")), lastUsed: () => { calls++; return new LastUsedResolver(new NoUsage(), null); });
+
+        c.Refresh();
+        Assert.Equal(1, calls);
+        c.Refresh();
+        Assert.Equal(2, calls);
+    }
 }
