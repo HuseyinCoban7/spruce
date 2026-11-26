@@ -145,7 +145,7 @@ public sealed class LeftoverDetector
 
     private static bool IsSaveFile(string name) => name.EndsWith(".sav", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsWindowsName(string name) =>
+    internal static bool IsWindowsName(string name) =>
         WindowsNames.Contains(name) || name.StartsWith("regid.", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
