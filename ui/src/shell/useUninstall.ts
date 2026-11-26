@@ -153,7 +153,7 @@ export function useUninstall(bridge: Bridge): UninstallApi {
         throw e
       }
     },
-    [bridge, set],
+    [bridge, set, loadLeftovers],
   )
 
   const dismiss = useCallback(async () => {
