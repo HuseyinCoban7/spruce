@@ -358,6 +358,91 @@ public class BridgeRouterAppsTests : IDisposable
     }
 
     [Fact]
+    public async Task RestartElevated_WhileCleaning_CleanBusy()
+    {
+        _s.Leftover(_s.Roaming, "Postman");
+        _u.AddApp();
+        var r = Router();
+        await r.HandleAsync(Req("scan.start", null));
+        await WaitEvent("scan.done");
+        var sessionId = await Removed(r);
+        var own = (await Leftovers(r, sessionId)).Single(i => i.GetProperty("kind").GetString() == "Folder").GetProperty("id").GetString();
+
+        // Leftover clean running
+        _u.Bin.Gate = new ManualResetEventSlim(false);
+        var cleaning = r.HandleAsync(Req("apps.cleanLeftovers", new { sessionId, ids = new[] { own }, personalConfirmed = false }));
+        Assert.True(_u.Bin.Entered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("app.restartElevated", null))));
+        Assert.Equal("uninstall_busy", ErrCode(await r.HandleAsync(Req("apps.dismiss", new { sessionId }))));
+        _u.Bin.Gate.Set();
+        Result(await cleaning);
+        await WaitEvent("suggestions.ready");
+
+        // Suggestions clean running
+        var ids = Result(await r.HandleAsync(Req("suggestions.get", null))).GetProperty("items").EnumerateArray()
+            .Select(i => i.GetProperty("id").GetString()).ToArray();
+        _s.Bin.Gate = new ManualResetEventSlim(false);
+        Result(await r.HandleAsync(Req("suggestions.clean", new { ids, personalConfirmed = false })));
+        Assert.True(_s.Bin.Entered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("app.restartElevated", null))));
+        _s.Bin.Gate.Set();
+        await WaitEvent("clean.done");
+
+        // Recycle Bin being emptied
+        _s.BinInfo.EmptyGate = new ManualResetEventSlim(false);
+        var emptying = r.HandleAsync(Req("suggestions.emptyRecycleBin", null));
+        Assert.True(_s.BinInfo.EmptyEntered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("app.restartElevated", null))));
+        _s.BinInfo.EmptyGate.Set();
+        await emptying;
+
+        Assert.Equal(0, _host.RestartCalls);
+        Assert.True(Result(await r.HandleAsync(Req("app.restartElevated", null))).GetProperty("accepted").GetBoolean());
+        Assert.Equal(1, _host.RestartCalls);
+    }
+
+    [Fact]
+    public async Task Dismiss_WhileRunning_UninstallBusy()
+    {
+        _u.AddApp();
+        _u.Launcher.AutoComplete = false;
+        var r = Router();
+        var sessionId = Result(await r.HandleAsync(Req("apps.uninstall", new { id = await AppId(r, "Discord"), acknowledgedProtected = false })))
+            .GetProperty("sessionId").GetString()!;
+        await WaitEvent("uninstall.step");
+
+        Assert.Equal("uninstall_busy", ErrCode(await r.HandleAsync(Req("apps.dismiss", new { sessionId }))));
+
+        _u.Launcher.Release();
+        await WaitEvent("uninstall.done");
+    }
+
+    [Fact]
+    public async Task AppsList_SessionsUnreadable_EmptyPending()
+    {
+        _u.AddApp();
+        var r = Router();
+        await Removed(r);
+        _u.AddApp("Zoom");
+        _u.SessionClock = () => throw new IOException("sessions unreadable");
+
+        var result = Result(await r.HandleAsync(Req("apps.list", null)));
+
+        Assert.Equal(0, result.GetProperty("pending").GetArrayLength());
+        Assert.Single(result.GetProperty("apps").EnumerateArray().ToList());
+    }
+
+    [Fact]
+    public async Task AppsList_NonObjectParams_BadRequest()
+    {
+        var r = Router();
+        Assert.Equal("bad_request", ErrCode(await r.HandleAsync(Raw("apps.list", "[]"))));
+        Assert.Equal("bad_request", ErrCode(await r.HandleAsync(Raw("apps.list", "5"))));
+        Assert.Equal(JsonValueKind.Object, Result(await r.HandleAsync(Raw("apps.list", "{}"))).ValueKind);
+        Assert.Equal(JsonValueKind.Object, Result(await r.HandleAsync(Raw("apps.list", "null"))).ValueKind);
+    }
+
+    [Fact]
     public async Task Dismiss_RemovesPending()
     {
         _u.AddApp();

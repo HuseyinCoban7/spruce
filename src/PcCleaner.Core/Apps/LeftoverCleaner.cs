@@ -109,6 +109,8 @@ public sealed class LeftoverCleaner
     private static int Rank(LeftoverGroup g) => g switch { LeftoverGroup.Other => 0, LeftoverGroup.Registry => 1, _ => 2 };
 
     /// <summary>True unless the uninstall entry (Classic) or the package (Store) is confirmed gone. Errors count as installed.</summary>
+    public bool IsStillInstalled(UninstallSnapshot snap) => StillInstalled(snap);
+
     private bool StillInstalled(UninstallSnapshot? snap)
     {
         try

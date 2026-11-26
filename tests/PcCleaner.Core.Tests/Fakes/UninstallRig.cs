@@ -30,6 +30,10 @@ public sealed class UninstallRig : IDisposable
     public int ScannerCalls { get; private set; }
     public int ReloadCalls { get; private set; }
     public long? Budget { get; set; } = 123_456;
+    public bool ReloadThrows { get; set; }
+    public bool ScannerThrows { get; set; }
+    /// <summary>The session store's clock; a throwing clock makes every session read fail.</summary>
+    public Func<DateTime> SessionClock { get; set; } = () => DateTime.UtcNow;
     public string SessionsDir => P("sessions");
     public List<(string Name, object Data)> Events { get; } = [];
 
@@ -104,6 +108,7 @@ public sealed class UninstallRig : IDisposable
         LeftoverScanner ScannerFor(bool elevated)
         {
             ScannerCalls++;
+            if (ScannerThrows) throw new InvalidOperationException("scanner boom");
             var markers = new LiveMarkers(Tree.Root, new BroadMarkerRoots(Env));
             return new LeftoverScanner(Env, Protection, new BroadLocations(Env, markers), markers, personal, registry, services, tasks,
                 shortcuts, () => [], p => File.Exists(p) || Directory.Exists(p));
@@ -112,7 +117,8 @@ public sealed class UninstallRig : IDisposable
         var cleaner = new LeftoverCleaner(actions, registry, new NoExporter(), services, tasks,
             new LiveMarkers(Tree.Root, new BroadMarkerRoots(Env)), Inventory, Store, Bin, BinInfo, P("Backups"), @"C:\", () => DateTime.Now);
         var service = new UninstallService(catalog ?? Catalog(), snapshots, runner, ScannerFor, () => [], cleaner,
-            new UninstallSessionStore(SessionsDir, () => DateTime.UtcNow), () => ReloadCalls++, () => Elevated, () => Budget);
+            new UninstallSessionStore(SessionsDir, () => SessionClock()),
+            () => { ReloadCalls++; if (ReloadThrows) throw new InvalidOperationException("reload boom"); }, () => Elevated, () => Budget);
         service.EventRaised += (name, data) => { lock (Events) Events.Add((name, data)); };
         return service;
     }

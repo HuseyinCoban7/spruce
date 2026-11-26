@@ -86,9 +86,12 @@ public sealed class UninstallService
 
     public AppList List() => _catalog.Refresh();
 
-    /// <summary>Sessions whose leftovers are still open, oldest first (old and corrupt session files are dropped).</summary>
+    /// <summary>
+    /// Sessions whose leftovers are still open, oldest first (old and corrupt session files are dropped). A session whose
+    /// program is installed again (or whose state cannot be read) is not offered: no leftovers without a verified removal.
+    /// </summary>
     public IReadOnlyList<UninstallSession> Pending() =>
-        _sessions.LoadAll().Where(s => s.IsPending).OrderBy(s => s.CreatedUtc).ToList();
+        _sessions.LoadAll().Where(s => s.IsPending && !_cleaner.IsStillInstalled(s.Snapshot)).OrderBy(s => s.CreatedUtc).ToList();
 
     /// <summary>Validates, snapshots and saves the session, then runs the uninstaller in the background.</summary>
     public string Start(string appId, bool acknowledgedProtected)
@@ -233,6 +236,13 @@ public sealed class UninstallService
             var notSelected = current.Where(i => !wanted.Contains(i.Id)).ToList();
             var result = _cleaner.Clean(session.Snapshot, selected, notSelected, personalConfirmed, elevated, progress, CancellationToken.None);
 
+            // Installed again while cleaning: nothing more is listed (the next Leftovers call refuses too).
+            if (_cleaner.IsStillInstalled(session.Snapshot))
+            {
+                MarkStillInstalled(session with { BackupFolder = result.BackupFolder ?? session.BackupFolder });
+                return result;
+            }
+
             bool adminRemain;
             try
             {
@@ -300,11 +310,27 @@ public sealed class UninstallService
         return item.Target is FileTarget f ? f.Path : null;
     }
 
+    /// <summary>
+    /// The session, when its leftovers may be listed or cleaned: removal verified and the program still gone now (the
+    /// session file may be days old; a reinstalled program, or one whose state cannot be read, marks it StillInstalled).
+    /// </summary>
     private UninstallSession LoadReady(string sessionId)
     {
         var s = _sessions.Load(sessionId) ?? throw new SessionNotFoundException();
         if (s.Step is not (SessionStep.Removed or SessionStep.Cleaned)) throw new SessionNotReadyException(s.Step);
+        if (_cleaner.IsStillInstalled(s.Snapshot))
+        {
+            MarkStillInstalled(s);
+            throw new SessionNotReadyException(SessionStep.StillInstalled);
+        }
         return s;
+    }
+
+    private void MarkStillInstalled(UninstallSession s)
+    {
+        lock (_gate) _scans.Remove(s.Id);
+        try { _sessions.Save(s with { Step = SessionStep.StillInstalled, UpdatedUtc = DateTime.UtcNow }); }
+        catch (Exception e) { Debug.WriteLine($"Session save failed: {e.Message}"); }
     }
 
     /// <summary>Scans with a fresh scanner and caches the rows under ids no earlier scan used. Caller holds <see cref="_scanLock"/>.</summary>

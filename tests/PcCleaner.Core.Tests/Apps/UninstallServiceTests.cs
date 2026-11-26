@@ -279,6 +279,118 @@ public class UninstallServiceTests : IDisposable
         Assert.Throws<SessionNotFoundException>(() => s.BackupFolderOf("0123456789abcdef0123456789abcdef"));
     }
 
+    [Fact]
+    public async Task Pending_ReinstalledApp_NotPending_LeftoversRefused()
+    {
+        var entry = _rig.AddApp();
+        var (id, _) = await Uninstall(_rig.Service());
+        Assert.Equal(1, _rig.ScannerCalls);
+        _rig.Inventory.Add(entry); // installed again since
+
+        var fresh = _rig.Service();
+        Assert.Empty(fresh.Pending());
+        Assert.Equal(SessionStep.StillInstalled, Assert.Throws<SessionNotReadyException>(() => fresh.Leftovers(id)).Step);
+        Assert.Equal(1, _rig.ScannerCalls);
+        Assert.Equal(SessionStep.StillInstalled, new UninstallSessionStore(_rig.SessionsDir, () => DateTime.UtcNow).Load(id)!.Step);
+    }
+
+    [Fact]
+    public async Task Leftovers_Cached_AppReinstalled_Refused()
+    {
+        var entry = _rig.AddApp();
+        var s = _rig.Service();
+        var (id, _) = await Uninstall(s);
+        _rig.Inventory.Add(entry);
+
+        Assert.Equal(SessionStep.StillInstalled, Assert.Throws<SessionNotReadyException>(() => s.Leftovers(id)).Step);
+        Assert.Throws<SessionNotReadyException>(() => s.Clean(id, ["s1-L1"], false, null));
+        Assert.Empty(_rig.Bin.Sent);
+    }
+
+    [Fact]
+    public async Task Clean_AppReinstalledDuringClean_NoRescan_SessionStillInstalled()
+    {
+        var local = Path.Combine(_rig.Env.LocalAppData, "Discord");
+        var entry = _rig.AddApp();
+        var s = _rig.Service();
+        var (id, _) = await Uninstall(s);
+        var (items, _) = s.Leftovers(id);
+        var own = Assert.Single(items, i => i.Target is FileTarget f && f.Path.Equals(local, StringComparison.OrdinalIgnoreCase));
+        _rig.Bin.Gate = new ManualResetEventSlim(false);
+
+        var cleaning = Task.Run(() => s.Clean(id, [own.Id], false, null));
+        Assert.True(_rig.Bin.Entered.Wait(TimeSpan.FromSeconds(10)));
+        _rig.Inventory.Add(entry); // reinstalled while the clean runs
+        _rig.Bin.Gate.Set();
+        var r = await cleaning;
+
+        Assert.Equal(1, r.Cleaned);
+        Assert.Equal(1, _rig.ScannerCalls); // no rescan of an installed app
+        Assert.Empty(s.Pending());
+        Assert.Equal(SessionStep.StillInstalled, new UninstallSessionStore(_rig.SessionsDir, () => DateTime.UtcNow).Load(id)!.Step);
+        Assert.Throws<SessionNotReadyException>(() => s.Leftovers(id));
+    }
+
+    [Fact]
+    public async Task Start_ReloadThrows_StillRemoved()
+    {
+        _rig.AddApp();
+        _rig.ReloadThrows = true;
+        var s = _rig.Service();
+
+        var (id, done) = await Uninstall(s);
+
+        Assert.Equal(UninstallOutcome.Removed, done.Outcome);
+        Assert.Equal(1, _rig.ReloadCalls);
+        Assert.False(s.IsWaiting);
+        Assert.NotEmpty(s.Leftovers(id).Items);
+    }
+
+    [Fact]
+    public async Task Start_ScanThrows_StillRemoved_LeftoversScanAgain()
+    {
+        _rig.AddApp();
+        _rig.ScannerThrows = true;
+        var s = _rig.Service();
+
+        var (id, done) = await Uninstall(s);
+
+        Assert.Equal(UninstallOutcome.Removed, done.Outcome);
+        Assert.Equal(1, _rig.ScannerCalls);
+        Assert.False(s.IsWaiting);
+        Assert.Contains(s.Pending(), p => p.Id == id);
+        _rig.ScannerThrows = false;
+        Assert.NotEmpty(s.Leftovers(id).Items);
+        Assert.Equal(2, _rig.ScannerCalls);
+    }
+
+    [Fact]
+    public async Task Dismiss_WhileRunningOrCleaning_Busy()
+    {
+        _rig.AddApp("Discord");
+        _rig.AddApp("Zoom");
+        _rig.Launcher.AutoComplete = false;
+        var s = _rig.Service();
+        var list = s.List();
+
+        var running = s.Start(IdOf(list, "Discord"), false);
+        await _rig.WaitEvent("uninstall.step");
+        Assert.Throws<UninstallBusyException>(() => s.Dismiss(running));
+        _rig.Launcher.Release();
+        await _rig.WaitEvent("uninstall.done");
+        Assert.True(File.Exists(Path.Combine(_rig.SessionsDir, running + ".json")));
+
+        var (items, _) = s.Leftovers(running);
+        _rig.Bin.Gate = new ManualResetEventSlim(false);
+        var cleaning = Task.Run(() => s.Clean(running, [items.First(i => i.Target is FileTarget).Id], false, null));
+        Assert.True(_rig.Bin.Entered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Throws<UninstallBusyException>(() => s.Dismiss(running));
+        _rig.Bin.Gate.Set();
+        await cleaning;
+        s.Dismiss(running);
+        Assert.False(File.Exists(Path.Combine(_rig.SessionsDir, running + ".json")));
+    }
+
     private sealed class Recorder(List<string> names) : IProgress<(int Done, int Total, string Name)>
     {
         public void Report((int Done, int Total, string Name) value)

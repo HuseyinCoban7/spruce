@@ -14,8 +14,10 @@ public sealed partial class BridgeRouter
 
     private object RestartElevated()
     {
-        // Restarting would end this process while it waits for (and then verifies) an uninstaller.
+        // Restarting would end this process while it waits for (and then verifies) an uninstaller, or mid-clean.
         if (_apps?.IsWaiting == true) throw new BridgeException("uninstall_busy", "An uninstall is in progress");
+        lock (_stateGate)
+            if (_cleaning || _emptying || _leftoverCleaning) throw new BridgeException("clean_busy", "A clean is running");
         return new { accepted = _host.RestartElevated() };
     }
 
@@ -24,7 +26,14 @@ public sealed partial class BridgeRouter
         Only(p);
         var apps = Apps();
         var list = Mapped(apps.List);
-        var pending = Mapped(apps.Pending).Select(s => new PendingDto(s.Id, s.Snapshot.DisplayName, s.Step)).ToList();
+        List<PendingDto> pending;
+        try { pending = apps.Pending().Select(s => new PendingDto(s.Id, s.Snapshot.DisplayName, s.Step)).ToList(); }
+        catch (Exception e)
+        {
+            // Unreadable session folder: the list itself still works, only the "pending" strip is missing.
+            System.Diagnostics.Debug.WriteLine($"Pending sessions unreadable: {e.Message}");
+            pending = [];
+        }
         return new { generation = list.Generation, elevated = _host.IsElevated, apps = list.Apps.Select(Row).ToList(), pending };
     }
 
@@ -186,10 +195,11 @@ public sealed partial class BridgeRouter
 
     // ---- strict params ----
 
-    /// <summary>Any field not in <paramref name="allowed"/> is a bad request.</summary>
+    /// <summary>Params other than an object (or none), or any field not in <paramref name="allowed"/>, are a bad request.</summary>
     private static void Only(JsonElement p, params string[] allowed)
     {
-        if (p.ValueKind != JsonValueKind.Object) return;
+        if (p.ValueKind == JsonValueKind.Undefined) return;
+        if (p.ValueKind != JsonValueKind.Object) throw new BridgeException("bad_request", "'params' must be an object");
         foreach (var f in p.EnumerateObject())
             if (!allowed.Contains(f.Name, StringComparer.Ordinal)) throw new BridgeException("bad_request", $"Unknown field '{f.Name}'");
     }

@@ -4,7 +4,7 @@ namespace PcCleaner.Core.Hosting;
 
 public static partial class StartupArgs
 {
-    [GeneratedRegex(@"^S-1-\d+(-\d+)+\z")]
+    [GeneratedRegex(@"^S-1-[0-9]+(-[0-9]+)+\z")]
     private static partial Regex SidPattern();
 
     /// <summary>
