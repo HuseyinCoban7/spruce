@@ -30,7 +30,14 @@ public sealed class DiskActions
     /// as <see cref="DeleteOutcome.BinFull"/>: the shell would otherwise purge the oldest bin items (the user's earlier
     /// deletions) to make room. The per-item capacity check applies either way.
     /// </param>
-    public DeleteResult SendToRecycleBin(string path, long sizeBytes, bool personalConfirmed, long? budgetBytes = null)
+    public DeleteResult SendToRecycleBin(string path, long sizeBytes, bool personalConfirmed, long? budgetBytes = null) =>
+        SendToRecycleBin(path, sizeBytes, personalConfirmed, budgetBytes, ProtectionWaiver.None);
+
+    /// <summary>
+    /// As above, with one narrow <paramref name="waiver"/> applied to both protection checks (the path itself and protected
+    /// items inside a folder). <see cref="ProtectionWaiver.None"/> behaves exactly like the four-argument overload.
+    /// </summary>
+    public DeleteResult SendToRecycleBin(string path, long sizeBytes, bool personalConfirmed, long? budgetBytes, ProtectionWaiver waiver)
     {
         if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)
             || !Path.IsPathFullyQualified(path))
@@ -38,7 +45,9 @@ public sealed class DiskActions
 
         if (!_exists(path)) return new(DeleteOutcome.NotFound, null);
 
-        var hit = _protection.Check(path) ?? _protection.FindProtectedWithin(path);
+        var hit = waiver == ProtectionWaiver.None
+            ? _protection.Check(path) ?? _protection.FindProtectedWithin(path)
+            : _protection.CheckWaiving(path, waiver) ?? _protection.FindProtectedWithinWaiving(path, waiver);
         if (hit is not null) return new(DeleteOutcome.RefusedProtected, $"{hit.Reason}: {hit.MatchedRule}");
 
         if (!personalConfirmed && (_personal.IsPersonal(path) || _personal.ContainsPersonal(path)))

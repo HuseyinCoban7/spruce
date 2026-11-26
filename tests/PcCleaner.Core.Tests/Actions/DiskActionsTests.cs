@@ -47,6 +47,29 @@ public class DiskActionsTests : IDisposable
     [Fact] public void NoBudget_KeepsPerItemCheckOnly()             { var (a, bin) = Make(existing: @"C:\x", capacity: 1000, measure: _ => 900); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\x", 1, false).Outcome); Assert.Single(bin.Sent); }
     [Fact] public void PlainFile_IsRecycled()                       { var (a, bin) = Make(existing: @"C:\Games\x.bin"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\Games\x.bin", 1, false).Outcome); Assert.Equal([@"C:\Games\x.bin"], bin.Sent); }
 
+    private const string JetBrains = @"C:\Users\u\AppData\Roaming\JetBrains\IntelliJIdea2024.1";
+    private const string Shortcut = @"C:\Users\u\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Foo\Foo.lnk";
+
+    [Fact] public void Recycle_WaiveIdeConfig_JetBrainsRecycled()   { var (a, bin) = Make(existing: JetBrains); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(JetBrains, 1, true, null, ProtectionWaiver.IdeConfig).Outcome); Assert.Equal([JetBrains], bin.Sent); }
+    [Fact] public void Recycle_NoWaiver_JetBrainsRefused()          { var (a, bin) = Make(existing: JetBrains); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(JetBrains, 1, true, null, ProtectionWaiver.None).Outcome); Assert.Empty(bin.Sent); }
+    [Fact] public void Recycle_FourArgOverload_JetBrainsRefused()   { var (a, bin) = Make(existing: JetBrains); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(JetBrains, 1, true).Outcome); Assert.Empty(bin.Sent); }
+    [Fact] public void Recycle_WaiveIdeConfig_SshRefused()          { const string ssh = @"C:\Users\u\.ssh\id_ed25519"; var (a, bin) = Make(existing: ssh); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(ssh, 1, true, null, ProtectionWaiver.IdeConfig).Outcome); Assert.Empty(bin.Sent); }
+    [Fact] public void Recycle_WaiveStartMenu_ShortcutRecycled()    { var (a, bin) = Make(existing: Shortcut); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(Shortcut, 1, true, null, ProtectionWaiver.StartMenuEntry).Outcome); Assert.Equal([Shortcut], bin.Sent); }
+    [Fact] public void Recycle_NoWaiver_ShortcutRefused()           { var (a, bin) = Make(existing: Shortcut); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(Shortcut, 1, true, null, ProtectionWaiver.None).Outcome); Assert.Empty(bin.Sent); }
+    [Fact] public void Recycle_WaiveStartMenu_RecentShortcutRefused() { const string p = @"C:\Users\u\AppData\Roaming\Microsoft\Windows\Recent\x.lnk"; var (a, bin) = Make(existing: p); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(p, 1, true, null, ProtectionWaiver.StartMenuEntry).Outcome); Assert.Empty(bin.Sent); }
+
+    [Fact]
+    public void Recycle_WaiveIdeConfig_FolderHoldingSsh_Refused()
+    {
+        using var t = new TempTree();
+        var profile = Path.Combine(t.Root, "u");
+        Directory.CreateDirectory(Path.Combine(profile, ".ssh"));
+        Directory.CreateDirectory(Path.Combine(profile, ".vscode"));
+        var (a, bin) = MakeWithProfile(profile);
+        Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(profile, 1, true, null, ProtectionWaiver.IdeConfig).Outcome);
+        Assert.Empty(bin.Sent);
+    }
+
     [Fact]
     public void ParentOfProtectedRule_IsRefused()
     {

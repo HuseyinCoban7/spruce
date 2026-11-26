@@ -494,4 +494,183 @@ public class ProtectionServiceTests : IDisposable
         Assert.Null(s.CheckInWindowsTemp(@"D:\Win\Temp\a.log"));
         Assert.Equal(ProtectionReason.System, s.CheckInWindowsTemp(@"D:\Win\System32")!.Reason);
     }
+
+    // --- ReloadAutoRules ---------------------------------------------------------------------------------------
+
+    private static FakeEnvironmentInfo Env(string[]? dev = null, Dictionary<string, string>? vars = null) => new()
+    {
+        DevToolInstallDirs = dev ?? [],
+        EnvironmentVariables = new Dictionary<string, string>(vars ?? new(), StringComparer.OrdinalIgnoreCase),
+    };
+
+    [Fact]
+    public void ReloadAutoRules_DropsRemovedDevToolDir()
+    {
+        var s = new ProtectionService(Env(dev: [@"C:\Tools\jdk-11"]), new SettingsStore(TempFile()));
+        Assert.NotNull(s.Check(@"C:\Tools\jdk-11\bin"));
+        s.ReloadAutoRules(Env());
+        Assert.Null(s.Check(@"C:\Tools\jdk-11\bin"));
+    }
+
+    [Fact]
+    public void ReloadAutoRules_KeepsUserRules()
+    {
+        var s = new ProtectionService(Env(), new SettingsStore(TempFile()));
+        s.AddUserPath(@"C:\Mine");
+        s.ReloadAutoRules(Env());
+        Assert.Equal(ProtectionReason.User, s.Check(@"C:\Mine\a")!.Reason);
+    }
+
+    [Fact]
+    public void ReloadAutoRules_EnvVarStillProtects()
+    {
+        var s = new ProtectionService(Env(), new SettingsStore(TempFile()));
+        Assert.Null(s.Check(@"C:\Tools\jdk-11\bin"));
+        s.ReloadAutoRules(Env(vars: new() { ["JAVA_HOME"] = @"C:\Tools\jdk-11" }));
+        Assert.Equal(ProtectionReason.EnvironmentVariable, s.Check(@"C:\Tools\jdk-11\bin")!.Reason);
+    }
+
+    [Fact]
+    public void ReloadAutoRules_KeepsSystemRules()
+    {
+        var s = new ProtectionService(Env(), new SettingsStore(TempFile()));
+        s.ReloadAutoRules(Env());
+        Assert.Equal(ProtectionReason.System, s.Check(@"C:\Windows\System32\x.dll")!.Reason);
+        Assert.NotNull(s.Check(@"C:\Users\u\.ssh\id_ed25519"));
+    }
+
+    // --- IdeConfig waiver --------------------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(@"C:\Users\u\AppData\Roaming\JetBrains\IntelliJIdea2024.1")]
+    [InlineData(@"C:\Users\u\AppData\Roaming\Code\User\settings.json")]
+    [InlineData(@"C:\Users\u\.vscode\extensions")]
+    public void CheckWaivingIdeConfig_IdeConfig_IsNull(string path)
+    {
+        var s = Svc();
+        Assert.NotNull(s.Check(path));
+        Assert.Null(s.CheckWaiving(path, ProtectionWaiver.IdeConfig));
+        Assert.NotNull(s.CheckWaiving(path, ProtectionWaiver.None));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\u\.ssh")]
+    [InlineData(@"C:\Users\u\.gitconfig")]
+    [InlineData(@"C:\Users\u\.npmrc")]
+    [InlineData(@"C:\Users\u\.m2\settings.xml")]
+    [InlineData(@"C:\Users\u\.gradle\gradle.properties")]
+    [InlineData(@"C:\Users\u\.jdks\jdk-21")]
+    [InlineData(@"C:\Windows\System32")]
+    public void CheckWaivingIdeConfig_SshAndOtherRules_StillProtected(string path) =>
+        Assert.NotNull(Svc().CheckWaiving(path, ProtectionWaiver.IdeConfig));
+
+    [Fact]
+    public void CheckWaivingIdeConfig_UserRuleInsideJetBrains_StillProtected()
+    {
+        var s = Svc();
+        s.AddUserPath(@"C:\Users\u\AppData\Roaming\JetBrains\keep");
+        Assert.Equal(ProtectionReason.User, s.CheckWaiving(@"C:\Users\u\AppData\Roaming\JetBrains\keep\a", ProtectionWaiver.IdeConfig)!.Reason);
+    }
+
+    [Fact]
+    public void IsIdeConfigOnly_JetBrainsConfig_True() => Assert.True(Svc().IsIdeConfigOnly(@"C:\Users\u\AppData\Roaming\JetBrains\IntelliJIdea2024.1"));
+
+    [Fact]
+    public void IsIdeConfigOnly_FolderContainingSsh_False() => Assert.False(Svc().IsIdeConfigOnly(@"C:\Users\u"));
+
+    [Fact]
+    public void IsIdeConfigOnly_UnprotectedPath_False() => Assert.False(Svc().IsIdeConfigOnly(@"C:\Games\x"));
+
+    [Fact]
+    public void FindProtectedWithinWaiving_IdeConfig_SkipsIdeRoots_ButNotOtherConfig()
+    {
+        using var t = new TempTree();
+        var profile = Path.Combine(t.Root, "u");
+        var roaming = Path.Combine(t.Root, "Roaming");
+        Directory.CreateDirectory(Path.Combine(roaming, "Code", "User"));
+        Directory.CreateDirectory(Path.Combine(profile, ".m2"));
+        var s = new ProtectionService(new FakeEnvironmentInfo { UserProfile = profile, RoamingAppData = roaming }, new SettingsStore(TempFile()));
+
+        var code = Path.Combine(roaming, "Code");
+        Assert.NotNull(s.FindProtectedWithin(code));
+        Assert.Null(s.FindProtectedWithinWaiving(code, ProtectionWaiver.IdeConfig));
+        Assert.NotNull(s.FindProtectedWithinWaiving(code, ProtectionWaiver.None));
+
+        var m2 = Path.Combine(profile, ".m2");
+        Assert.NotNull(s.FindProtectedWithinWaiving(m2, ProtectionWaiver.IdeConfig));
+    }
+
+    // --- StartMenuEntry waiver ---------------------------------------------------------------------------------
+
+    private const string UserPrograms = @"C:\Users\u\AppData\Roaming\Microsoft\Windows\Start Menu\Programs";
+    private const string CommonPrograms = @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs";
+
+    [Theory]
+    [InlineData(UserPrograms + @"\Foo\Foo.lnk")]
+    [InlineData(CommonPrograms + @"\Foo.LNK")]
+    public void CheckWaivingStartMenu_LnkUnderPrograms_IsNull(string path)
+    {
+        var s = Svc();
+        Assert.NotNull(s.Check(path));
+        Assert.Null(s.CheckWaiving(path, ProtectionWaiver.StartMenuEntry));
+        Assert.NotNull(s.CheckWaiving(path, ProtectionWaiver.None));
+        Assert.NotNull(s.CheckWaiving(path, ProtectionWaiver.IdeConfig));
+    }
+
+    [Fact]
+    public void CheckWaivingStartMenu_FolderUnderPrograms_IsNull()
+    {
+        using var t = new TempTree();
+        var roaming = Path.Combine(t.Root, "Roaming");
+        var programData = Path.Combine(t.Root, "ProgramData");
+        var userFoo = Path.Combine(roaming, @"Microsoft\Windows\Start Menu\Programs\Foo");
+        var commonFoo = Path.Combine(programData, @"Microsoft\Windows\Start Menu\Programs\Foo");
+        Directory.CreateDirectory(userFoo);
+        Directory.CreateDirectory(commonFoo);
+        var s = new ProtectionService(new FakeEnvironmentInfo { RoamingAppData = roaming, ProgramData = programData }, new SettingsStore(TempFile()));
+        foreach (var d in new[] { userFoo, commonFoo })
+        {
+            Assert.NotNull(s.Check(d));
+            Assert.Null(s.CheckWaiving(d, ProtectionWaiver.StartMenuEntry));
+            Assert.Null(s.FindProtectedWithinWaiving(d, ProtectionWaiver.StartMenuEntry));
+            Assert.True(s.IsStartMenuEntry(d));
+        }
+    }
+
+    [Fact]
+    public void CheckWaivingStartMenu_OtherPathsStillProtected()
+    {
+        var s = Svc();
+        s.AddUserPath(@"C:\Mine\keep.lnk");
+        foreach (var path in new[]
+                 {
+                     UserPrograms, CommonPrograms,                                         // the Programs folders themselves
+                     UserPrograms + @"\Foo\x.exe",                                          // not a shortcut
+                     @"C:\Users\u\AppData\Roaming\Microsoft\Windows\Recent\x.lnk",          // not under Programs
+                     @"C:\Users\u\AppData\Roaming\Microsoft\Windows\Start Menu\x.lnk",      // Start Menu, not Programs
+                     @"C:\Users\u\AppData\Roaming\Microsoft\Credentials\x",
+                     @"C:\Users\u\AppData\Roaming\Microsoft\Credentials\x.lnk",
+                     @"C:\Mine\keep.lnk",                                                   // user rule
+                 })
+            Assert.True(s.CheckWaiving(path, ProtectionWaiver.StartMenuEntry) is not null, path);
+    }
+
+    [Fact]
+    public void CheckWaivingStartMenu_UserRuleOnShortcut_StillProtects()
+    {
+        var s = Svc();
+        s.AddUserPath(UserPrograms + @"\Foo\Foo.lnk");
+        Assert.Equal(ProtectionReason.User, s.CheckWaiving(UserPrograms + @"\Foo\Foo.lnk", ProtectionWaiver.StartMenuEntry)!.Reason);
+    }
+
+    [Fact]
+    public void IsStartMenuEntry_NonShortcutFileAndProgramsFolder_False()
+    {
+        var s = Svc();
+        Assert.False(s.IsStartMenuEntry(UserPrograms));
+        Assert.False(s.IsStartMenuEntry(CommonPrograms));
+        Assert.False(s.IsStartMenuEntry(UserPrograms + @"\Foo\x.exe"));
+        Assert.False(s.IsStartMenuEntry(@"C:\Users\u\AppData\Roaming\Microsoft\Windows\Recent\x.lnk"));
+        Assert.True(s.IsStartMenuEntry(UserPrograms + @"\Foo\Foo.lnk"));
+    }
 }
