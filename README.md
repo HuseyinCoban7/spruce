@@ -34,6 +34,7 @@ Yalnızca `http://localhost:<port>` ve `http://127.0.0.1:<port>` kabul edilir.
 - **Öneriler:** açılışta otomatik tarama başlar; tarama bitince temizlik önerileri üç kategoride listelenir (ayrıntılar aşağıda).
 - **Disk haritası:** salt okunur panel. Dosya türü halkası, en büyük klasörler/dosyalar ve son açılma yaşı grafiği;
   klasörlere girilebilir, öğeler Explorer'da açılabilir veya koruma listesine eklenebilir. Silme düğmesi yoktur.
+- **Uygulamalar:** kurulu programların listesi ve programı iz bırakmadan kaldırma (ayrıntılar aşağıda).
 - **Ayarlar:** eski dosya eşiği (3/6/12/24 ay) ve koruma listesi (girdileri listeden çıkarma).
 
 ## Öneriler ekranı
@@ -71,6 +72,73 @@ Notlar:
   ve diğer kategoriler `C:\Windows\Temp` klasörünü korumalı saymaya devam eder.
 - Uçtan uca doğrulama gerçek uygulamada, yalnızca bu iş için oluşturulmuş bir test klasörüyle yapıldı: kalıntı olarak bulundu,
   temizlenince diskten kalktı ve Geri Dönüşüm Kutusu'nda göründü.
+
+## Uygulamalar ekranı
+
+**Liste:** klasik programlar (`HKLM` ve `HKCU` kaldırma kayıtları, 32 ve 64 bit) ve yalnızca bu kullanıcıya kurulu
+Store uygulamaları. Arama, sıralama (boyut / son kullanım / kurulum) ve filtreler (Tümü / "6+ ay açılmayan" / Store) vardır.
+Sistem bileşenleri, güncellemeler, bir ürünün alt parçaları ve Windows'un framework / sistem paketleri gösterilmez.
+
+- **Boyut:** son taramada ölçülen kurulum klasörü ("Ölçüldü"); yoksa kaldırma kaydındaki tahmin ("Tahmini").
+- **Son kullanım:** UserAssist kayıtları ve (yalnızca yönetici olarak çalışırken) Prefetch dosyaları. Exe'lerin son erişim
+  zamanı kullanılmaz. Son kullanımı bilinmeyen programlar "6+ ay açılmayan" sayısına girmez; eşik Ayarlar'daki eski dosya
+  eşiğidir.
+- **Etiketler:** Korunan (geliştirici araçları ve ortam değişkenlerinin gösterdiği klasörler), eski sürüm (daha yenisi kurulu),
+  Store, Yönetici gerekir ve "N+ ay" (uzun süredir açılmamış).
+- Sağdaki panel boyut, son kullanım, kurulum tarihi, sürüm, konum ve kurulum türünü (kullanıcıya / makineye) gösterir;
+  "Kaldır…" ve "Explorer'da aç" düğmeleri buradadır. Kaldırıcısı olmayan programlar listede görünür ama kaldırılamaz.
+
+**Kaldırma akışı (4 adım):**
+
+1. **Onay:** ne olacağı anlatılır. Korunan bir geliştirici aracında bağımlılık uyarısı çıkar; ayrı onay kutusu
+   işaretlenmeden "Kaldırıcıyı başlat" etkin olmaz.
+2. **Kaldırıcı:** önce programın kimlik bilgileri (kurulum klasörü, exe'ler, kısayollar, açılış girdileri, görevler,
+   servisler) diske yazılır, sonra programın **kendi** kaldırıcısı etkileşimli çalışır (MSI programlarda
+   `msiexec /X{ÜrünKodu}`, Store uygulamalarında Windows'un paket kaldırma API'si). "Beklemeyi bırak" kaldırıcıyı
+   kapatmaz, yalnızca akışı bitirir; bu durumda kalıntı taraması yapılmaz.
+3. **Kalıntılar:** kaldırıcı bitince programın gerçekten gittiği 10 saniye boyunca saniyede bir denetlenir. Kaldırma kaydı
+   hâlâ duruyorsa "hâlâ kurulu, hiçbir şey silinmedi" yazar ve akış biter. Gittiyse geride kalanlar taranır ve üç grupta
+   listelenir (dosya ve klasörler; registry; kısayollar, açılış girdileri, görevler, servisler). Her satırda etiket ve gerekçe
+   bulunur: **Kesin** ve **Önbellek** seçili gelir; **🔒 Kişisel**, **Şüpheli** ve **Korunuyor** seçili gelmez
+   (Korunuyor hiç seçilemez). Başka kurulu bir programla da eşleşen öğe en fazla Şüpheli olur.
+4. **Sonuç:** temizlenen öğe sayısı, Geri Dönüşüm Kutusu'na taşınan boyut, yedeklenip silinen registry öğeleri,
+   atlananlar (nedeniyle) ve senin seçmediğin, yerinde kalanlar. "Yedek klasörünü aç" düğmesi buradadır.
+
+Akış yarıda kalırsa (ör. "Sonra bak" ya da uygulama kapandı) Uygulamalar ekranının üstünde şerit görünür:
+"İncele" kalıntıları yeniden tarar, "Unut" oturumu siler. Oturumlar `%LOCALAPPDATA%\PCCleaner\Kaldirma\` altında
+tutulur ve 30 gün sonra kendiliğinden silinir.
+
+**Kişisel veri kuralı:** programın ayarları da kişisel sayılır. `%APPDATA%` (Roaming) altındaki program klasörü,
+`HKCU\Software\<Ürün>` ayar anahtarı, LocalLow, Belgeler ve Kayıtlı Oyunlar altındaki klasörler ve kayıt dosyası
+(`Saves`, `Profiles`, `User Data`, `*.sav` …) taşıyan klasörler **🔒 Kişisel** etiketiyle seçili gelmez. Roaming klasörünün
+içindeki bilinen önbellek alt klasörleri (`Cache`, `Code Cache`, `GPUCache`, `ShaderCache`, `Crashpad`, `logs` …) ayrı satır
+olarak listelenir ve seçili gelir. Kişisel bir klasörün (Belgeler, Masaüstü gibi) içinden bir şey seçersen ayrıca onay istenir.
+Projeler (`C:\Claude Projects` dahil, proje işaretçisi taşıyan her yol) ve geliştirici önbellekleri hiç listelenmez.
+
+**Silme yolları ve yedek klasörü:**
+
+- Dosya, klasör ve kısayollar yalnızca Geri Dönüşüm Kutusu'na gider; kutuya sığmayan öğe kalıcı silinmez, atlanır.
+  Silmeden hemen önce her öğe yeniden denetlenir (koruma, proje işaretçisi, bağlantı değil, program hâlâ kaldırılmış).
+- Registry anahtarları, açılış girdileri, zamanlanmış görevler ve servisler **önce yedeklenir, sonra silinir**; yedek
+  alınamazsa silinmez. Yedekler `%LOCALAPPDATA%\PCCleaner\Yedekler\<yyyyMMdd-HHmmss>-<program adı>\` klasöründedir:
+  `.reg` / `.xml` dosyaları ve neyin nereden silindiğini gösteren `manifest.json`. Uygulama içinden geri yükleme yoktur;
+  `.reg` dosyasını çift tıklayarak geri yükleyebilirsin. Yedekler kendiliğinden silinmez.
+
+**Yönetici gereksinimi:** kullanıcıya kurulu programlar ve Store uygulamaları yetkisiz kaldırılabilir. Makineye kurulu bir
+program yalnızca uygulama yönetici olarak açıkken kaldırılabilir; yetkisizken panelde "Yönetici olarak yeniden başlat"
+görünür. Yetkisizken `HKLM`, `Program Files`, `ProgramData`, zamanlanmış görev ve servis kalıntıları "Yönetici gerekir"
+olarak seçilemez; oturum bu öğeler temizlenene kadar şeritte bekler. Kaldırıcı beklenirken ya da kalıntılar temizlenirken
+yeniden başlatma reddedilir.
+
+**Kapsam dışı izler:** dosya ilişkilendirmeleri, COM kayıtları (`HKCR`), güvenlik duvarı kuralları, `PATH` ve diğer ortam
+değişkenleri, sürücüler (çekirdek servisleri) ve paylaşılan DLL sayaçları temizlenmez; yanlış silinmeleri başka programları
+bozar, kazanılan yer de önemsizdir. Windows'un yerleşik ya da tüm kullanıcılara sağlanmış Store paketleri, sessiz kaldırma ve
+aynı anda birden fazla programı kaldırma da yoktur.
+
+Uçtan uca doğrulama gerçek uygulamada (yetkisiz), yalnızca testin kendi oluşturduğu sahte bir kullanıcı programıyla yapıldı
+(`HKCU` kaldırma kaydı, kurulum ve Roaming klasörü, ayar anahtarı, Başlat menüsü kısayolu, açılış girdisi): kaldırıcı çalıştı,
+kalıntılar beklenen etiketlerle listelendi, varsayılan seçimle temizlenince 4 öğe gitti (1'i açılış girdisi, yedeklenerek),
+ayarlar ve ayar anahtarı yerinde kaldı, dosyalar Geri Dönüşüm Kutusu'nda göründü.
 
 ## Uygulama ikonu
 
