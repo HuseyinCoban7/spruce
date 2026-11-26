@@ -20,7 +20,7 @@ public sealed class LeftoverDetector
     };
 
     /// <summary>Folder names that suggest saves or profiles (R20): such leftovers are never preselected.</summary>
-    private static readonly HashSet<string> UserDataFolderNames = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> UserDataFolderNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "Saved", "SaveGames", "Saves", "Profiles", "User Data",
     };

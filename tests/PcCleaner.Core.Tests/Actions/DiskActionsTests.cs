@@ -156,6 +156,10 @@ public class DiskActionsTests : IDisposable
     [Theory]
     [InlineData(@"\\?\C:\Windows\x")]
     [InlineData(@"\\.\C:\Windows\x")]
+    [InlineData(@"\\localhost\c$\Users\u\.ssh")]
+    [InlineData(@"\\server\share\x")]
+    [InlineData("//server/share/x")]
+    [InlineData(@"\/server\share\x")]
     [InlineData(@"relative\path")]
     [InlineData(@"C:foo")]
     public void UnsupportedPaths_AreRejected_WithoutThrowing(string path)

@@ -39,7 +39,9 @@ public sealed class DiskActions
     /// </summary>
     public DeleteResult SendToRecycleBin(string path, long sizeBytes, bool personalConfirmed, long? budgetBytes, ProtectionWaiver waiver)
     {
-        if (path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)
+        // UNC and device paths (\\server\share, \\localhost\c$, \\?\, \\.\, also with '/') can name a protected local folder
+        // under a spelling the protection rules do not recognise: only drive-letter paths are accepted.
+        if ((path.Length >= 2 && path[0] is ('\\' or '/') && path[1] is ('\\' or '/'))
             || !Path.IsPathFullyQualified(path))
             return new(DeleteOutcome.Failed, "unsupported path");
 

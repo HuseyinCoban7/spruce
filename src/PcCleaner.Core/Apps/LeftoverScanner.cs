@@ -27,7 +27,16 @@ public sealed class LeftoverScanner
     private static readonly string[] RunKeys =
         [@"Software\Microsoft\Windows\CurrentVersion\Run", @"Software\Microsoft\Windows\CurrentVersion\RunOnce"];
 
+    /// <summary>
+    /// Folder names that suggest saves, profiles or browser data (Plan 2 R20 list plus "Profile", ruling R44): a folder
+    /// holding one within three levels is capped at Personal.
+    /// </summary>
+    private static readonly HashSet<string> UserDataNames =
+        new(LeftoverDetector.UserDataFolderNames.Append("Profile"), StringComparer.OrdinalIgnoreCase);
+
+    private const int UserDataDepth = 3;
     private const string RunningNote = "running";
+    private const string UserDataNote = "user_data";
     private const string StartMenuPrograms = @"Microsoft\Windows\Start Menu\Programs";
 
     private readonly ProtectionService _protection;
@@ -37,6 +46,7 @@ public sealed class LeftoverScanner
     private readonly IRegistryAccess _registry;
     private readonly IServiceStore _services;
     private readonly ITaskStore _tasks;
+    private readonly IShortcutReader _shortcuts;
     private readonly Func<IEnumerable<string>> _excludedRoots;
     private readonly Func<string, bool> _pathExists;
 
@@ -51,9 +61,10 @@ public sealed class LeftoverScanner
     private readonly (string Path, LeftoverLabel Label, LeftoverReason Reason)[] _fileRoots;
 
     /// <param name="excludedRoots">Developer cache roots (R1): a leftover may neither be nor contain one.</param>
+    /// <param name="shortcuts">Reads a snapshot shortcut's live target: a shortcut is dangling only when that target is gone too.</param>
     /// <param name="pathExists">Whether an exe or shortcut target still exists.</param>
     public LeftoverScanner(IEnvironmentInfo env, ProtectionService protection, BroadLocations broad, LiveMarkers markers,
-        PersonalDataClassifier personal, IRegistryAccess registry, IServiceStore services, ITaskStore tasks,
+        PersonalDataClassifier personal, IRegistryAccess registry, IServiceStore services, ITaskStore tasks, IShortcutReader shortcuts,
         Func<IEnumerable<string>> excludedRoots, Func<string, bool> pathExists)
     {
         _protection = protection;
@@ -63,6 +74,7 @@ public sealed class LeftoverScanner
         _registry = registry;
         _services = services;
         _tasks = tasks;
+        _shortcuts = shortcuts;
         _excludedRoots = excludedRoots;
         _pathExists = pathExists;
 
@@ -150,8 +162,9 @@ public sealed class LeftoverScanner
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             _id = bare with { ExeNames = exes };
-            _others = (remaining ?? []).Where(p => p is not null
-                && !string.Equals(p.DisplayName?.Trim(), snap.DisplayName?.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
+            // R45: the inventory is read after the removal was verified, so an entry with the same name is another install
+            // (per-user and all-users) and caps what it may share like any other program.
+            _others = (remaining ?? []).Where(p => p is not null).ToArray();
             var excluded = Safe(() => s._excludedRoots().ToList());
             _excluded = excluded is null ? null : Distinct(excluded);
         }
@@ -293,8 +306,11 @@ public sealed class LeftoverScanner
                 string? note = null;
                 var other = owner is null ? null : OtherOwner(owner, path);
                 if (other is not null) (label, note) = (LeftoverLabel.Suspicious, other);
-                var inPersonalFolder = _s._personal.IsPersonal(path);
+                var inPersonalFolder = _s._personal.IsPersonal(path) || (isDir && _s._personal.ContainsPersonal(path));
                 if (isDir && inPersonalFolder && label is LeftoverLabel.Certain or LeftoverLabel.Cache) label = LeftoverLabel.Personal;
+                // R44: settings are personal. A folder that may hold saves, profiles or browser data is never preselected.
+                if (isDir && label is LeftoverLabel.Certain or LeftoverLabel.Cache && MayHoldUserData(path))
+                    (label, note) = (LeftoverLabel.Personal, UserDataNote);
 
                 var waiver = ProtectionWaiver.None;
                 var hit = _s._protection.Check(path) ?? (isDir ? _s._protection.FindRuleRootWithin(path) : null);
@@ -312,6 +328,34 @@ public sealed class LeftoverScanner
                     waiver, note, Blocked: false, new FileTarget(path)));
             }
             catch (Exception) { /* cannot be judged: not listed */ }
+        }
+
+        /// <summary>
+        /// True when, within three levels, the folder holds a folder named like user data or a <c>*.sav</c> file, or cannot be
+        /// read. Links are not entered. Same walk as <see cref="LeftoverDetector"/>'s on-disk check (R20), plus "Profile".
+        /// </summary>
+        private static bool MayHoldUserData(string path)
+        {
+            try
+            {
+                var stack = new Stack<(DirectoryInfo Dir, int Depth)>();
+                stack.Push((new DirectoryInfo(path), 0));
+                while (stack.Count > 0)
+                {
+                    var (d, depth) = stack.Pop();
+                    foreach (var c in d.EnumerateFileSystemInfos("*", CacheDetector.ListAll))
+                    {
+                        if (c is DirectoryInfo sub)
+                        {
+                            if (UserDataNames.Contains(sub.Name)) return true;
+                            if (depth + 1 < UserDataDepth && !CacheDetector.IsReparse(sub)) stack.Push((sub, depth + 1));
+                        }
+                        else if (c.Name.EndsWith(".sav", StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                }
+                return false;
+            }
+            catch (Exception) { return true; }
         }
 
         private bool StartMenuWaivable(string path, bool isDir) =>
@@ -409,7 +453,8 @@ public sealed class LeftoverScanner
                 if (s is null || Absolute(s.LnkPath) is not { } lnk || !lnk.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
                 var inStartMenu = _s._startMenuRoots.Any(r => StrictlyUnder(lnk, r));
                 if (!inStartMenu && !_s._desktopRoots.Any(r => StrictlyUnder(lnk, r))) continue;
-                if (!IsGone(s.TargetPath) || !File.Exists(lnk)) continue;
+                // The snapshot's target is not trusted alone: the live .lnk must point at a missing target too (unreadable: kept).
+                if (!IsGone(s.TargetPath) || !File.Exists(lnk) || !IsGone(Safe(() => _s._shortcuts.TargetOf(lnk)))) continue;
                 dangling.Add(lnk);
                 TryFile(lnk, isDir: false, LeftoverLabel.Certain, LeftoverReason.DanglingShortcut, LeftoverGroup.Other, LeftoverKind.Shortcut,
                     owner: null, checkWindowsName: false, startMenu: inStartMenu);
@@ -428,7 +473,7 @@ public sealed class LeftoverScanner
                 }
                 if (top is not null)
                     TryFile(top, isDir: true, LeftoverLabel.Certain, LeftoverReason.DanglingShortcut, LeftoverGroup.Other, LeftoverKind.Folder,
-                        owner: null, checkWindowsName: false, startMenu: true);
+                        owner: Path.GetFileName(top), checkWindowsName: false, startMenu: true);
             }
         }
 
@@ -516,8 +561,7 @@ public sealed class LeftoverScanner
         }
 
         /// <summary>True when the path is absolute and nothing exists there now. Anything else cannot prove the item dangling.</summary>
-        private bool IsGone(string? path) =>
-            !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path) && !_s._pathExists(path);
+        private bool IsGone(string? path) => IsDriveRooted(path) && !_s._pathExists(path!);
     }
 
     // ---------------- helpers ----------------
@@ -540,19 +584,28 @@ public sealed class LeftoverScanner
 
     private static string? Sub(string? parent, string rel) => string.IsNullOrWhiteSpace(parent) ? null : Path.Combine(parent, rel);
 
-    private static T? Safe<T>(Func<T> f) where T : class
+    private static T? Safe<T>(Func<T?> f) where T : class
     {
         try { return f(); }
         catch (Exception) { return null; }
     }
 
-    /// <summary>Normalized absolute path, or null when empty, relative or malformed.</summary>
+    /// <summary>
+    /// Normalized absolute path, or null when empty, relative, malformed, or not rooted at a drive letter. UNC and device
+    /// paths (<c>\\server\share</c>, <c>\\localhost\c$</c>, <c>\\?\</c>, <c>\\.\</c>) are refused: they would name a protected
+    /// folder under a spelling the protection, Windows, broad-location and admin checks do not recognise.
+    /// </summary>
     private static string? Absolute(string? p)
     {
-        if (string.IsNullOrWhiteSpace(p)) return null;
-        try { return Path.IsPathFullyQualified(p) ? PathUtil.Normalize(p) : null; }
+        if (!IsDriveRooted(p)) return null;
+        try { return PathUtil.Normalize(p!); }
         catch (Exception) { return null; }
     }
+
+    /// <summary><c>X:\…</c> (or <c>X:/…</c>) and fully qualified; nothing starting with two separators.</summary>
+    private static bool IsDriveRooted(string? p) =>
+        !string.IsNullOrWhiteSpace(p) && p.Length >= 3 && char.IsAsciiLetter(p[0]) && p[1] == ':' && p[2] is ('\\' or '/')
+        && Path.IsPathFullyQualified(p);
 
     private static string[] Distinct(IEnumerable<string?> paths) =>
         paths.Select(Absolute).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

@@ -73,13 +73,23 @@ public class LeftoverScannerTests : IDisposable
         return path;
     }
 
-    private LeftoverScanner Scanner()
+    /// <summary>Live .lnk targets the fake shortcut reader returns; a .lnk not in here is unreadable.</summary>
+    private readonly Dictionary<string, string?> _lnkTargets = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A snapshot shortcut whose live .lnk still points at the same target.</summary>
+    private ShortcutRef Ref(string lnk, string target)
+    {
+        _lnkTargets[lnk] = target;
+        return new ShortcutRef(lnk, target);
+    }
+
+    private LeftoverScanner Scanner(PersonalDataClassifier? personal = null)
     {
         var protection = new ProtectionService(_env, new SettingsStore(P("settings.json")));
         foreach (var u in _userProtected) protection.AddUserPath(u);
         var markers = new LiveMarkers(_t.Root, new BroadMarkerRoots(_env));
-        return new LeftoverScanner(_env, protection, new BroadLocations(_env, markers), markers, new PersonalDataClassifier(_env),
-            _reg, _services, _tasks, () => _excludedUnreadable ? throw new IOException("unreadable") : _excluded, p => !_missing.Contains(p) && (File.Exists(p) || Directory.Exists(p)));
+        return new LeftoverScanner(_env, protection, new BroadLocations(_env, markers), markers, personal ?? new PersonalDataClassifier(_env),
+            _reg, _services, _tasks, new FakeShortcuts(_lnkTargets), () => _excludedUnreadable ? throw new IOException("unreadable") : _excluded, p => !_missing.Contains(p) && (File.Exists(p) || Directory.Exists(p)));
     }
 
     private UninstallSnapshot Snap(string? installFolder = null, string display = "Discord", string? publisher = "Discord Inc.",
@@ -204,7 +214,7 @@ public class LeftoverScannerTests : IDisposable
         var roaming = Dir(Path.Combine(Roaming, "discord"));
         Dir(Path.Combine(roaming, "Cache"));
         _reg.AddKey(RegistryHive.LocalMachine, @"SOFTWARE\Discord");
-        var remaining = new[] { new InstalledProgram("Discord", null, null), new InstalledProgram("Discord Canary", "Discord Inc.", null) };
+        var remaining = new[] { new InstalledProgram("Discord Canary", "Discord Inc.", null) };
 
         var items = Scan(Snap(folder), remaining);
 
@@ -485,7 +495,7 @@ public class LeftoverScannerTests : IDisposable
     {
         var lnk = FileAt(Path.Combine(StartMenu, "Discord Inc", "Discord.lnk"));
         FileAt(Path.Combine(StartMenu, "Discord Inc", "desktop.ini"));
-        var snap = Snap(shortcuts: [new ShortcutRef(lnk, Path.Combine(Local, "Discord", "Update.exe"))]);
+        var snap = Snap(shortcuts: [Ref(lnk, Path.Combine(Local, "Discord", "Update.exe"))]);
 
         var items = Scan(snap);
 
@@ -508,7 +518,7 @@ public class LeftoverScannerTests : IDisposable
     {
         var lnk = FileAt(Path.Combine(StartMenu, "Discord Inc", "Discord.lnk"));
         FileAt(Path.Combine(StartMenu, "Discord Inc", "Other.lnk"));
-        var snap = Snap(shortcuts: [new ShortcutRef(lnk, Path.Combine(Local, "Discord", "Update.exe"))]);
+        var snap = Snap(shortcuts: [Ref(lnk, Path.Combine(Local, "Discord", "Update.exe"))]);
 
         var items = Scan(snap);
 
@@ -523,7 +533,7 @@ public class LeftoverScannerTests : IDisposable
         var pub = FileAt(Path.Combine(PublicDesktop, "Discord.lnk"));
         var target = Path.Combine(Local, "Discord", "Update.exe");
 
-        var items = Scan(Snap(shortcuts: [new ShortcutRef(user, target), new ShortcutRef(pub, target)]));
+        var items = Scan(Snap(shortcuts: [Ref(user, target), Ref(pub, target)]));
 
         Assert.True(At(items, user).IsPersonalFolder);
         Assert.True(At(items, pub).IsPersonalFolder);
@@ -537,7 +547,7 @@ public class LeftoverScannerTests : IDisposable
         var notLnk = FileAt(Path.Combine(Desktop, "notes.txt"));
         var target = Path.Combine(Local, "Discord", "Update.exe");
 
-        var items = Scan(Snap(shortcuts: [new ShortcutRef(lnk, target), new ShortcutRef(notLnk, target)]));
+        var items = Scan(Snap(shortcuts: [Ref(lnk, target), Ref(notLnk, target)]));
 
         Assert.False(Has(items, lnk));
         Assert.False(Has(items, notLnk));
@@ -678,7 +688,7 @@ public class LeftoverScannerTests : IDisposable
         _tasks.Actions[task.Path] = [exe];
         var service = new ServiceRef("DiscordSvc", $"\"{exe}\"", exe);
         _services.Images[service.Name] = service.ImagePath;
-        return (new ShortcutRef(lnk, exe), run, task, service);
+        return (Ref(lnk, exe), run, task, service);
     }
 
     [Fact]
@@ -861,7 +871,138 @@ public class LeftoverScannerTests : IDisposable
         Assert.Equal(LeftoverReason.InstallFolder, a[0].Reason);
     }
 
+    // ---------------- fix round 1 ----------------
+
+    private static string Unc(string path) => @"\\localhost\" + path[0] + "$" + path[2..];
+
+    [Fact]
+    public void Scan_UncOrDevicePaths_NeverListed()
+    {
+        var ssh = Dir(Path.Combine(_env.UserProfile, ".ssh"));
+        var folder = Dir(Path.Combine(Local, "Discord"));
+        var gone = Path.Combine(Local, "Discord", "Update.exe");
+        foreach (var raw in new[] { Unc(ssh), @"\\?\" + ssh, "//?/" + ssh.Replace('\\', '/'), @"\\.\" + folder, Unc(folder) })
+            Assert.DoesNotContain(Scan(Snap(raw)), i => i.Reason == LeftoverReason.InstallFolder);
+
+        var lnk = FileAt(Path.Combine(StartMenu, "Discord.lnk"));
+        var uncTarget = @"\\localhost\nope$\Update.exe";
+        _lnkTargets[@"\\?\" + lnk] = gone;
+        _lnkTargets[lnk] = uncTarget;
+        const string runKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        _reg.AddKey(RegistryHive.CurrentUser, runKey, ("Discord", $"\"{uncTarget}\""));
+        _tasks.Actions[@"\DiscordUpdate"] = [uncTarget];
+        _services.Images["DiscordSvc"] = $"\"{uncTarget}\"";
+        var snap = Snap(
+            shortcuts: [new ShortcutRef(@"\\?\" + lnk, gone), new ShortcutRef(lnk, uncTarget)],
+            startup: [new StartupValueRef(RegistryHive.CurrentUser, RegistryView.Registry64, runKey, "Discord", $"\"{uncTarget}\"", uncTarget)],
+            services: [new ServiceRef("DiscordSvc", $"\"{uncTarget}\"", uncTarget)],
+            tasks: [new TaskRef(@"\DiscordUpdate", uncTarget)]);
+
+        Assert.DoesNotContain(Scan(snap), i => i.Group == LeftoverGroup.Other);
+    }
+
+    [Fact]
+    public void Scan_FolderContainingPersonalFolder_PersonalNotPreselected()
+    {
+        var data = Dir(P(@"Drive\Data"));
+        var docs = Dir(Path.Combine(data, "Documents"));
+        var env = new FakeEnvironmentInfo
+        {
+            UserProfile = _env.UserProfile, OneDriveDir = docs,
+            KnownFolders = new Dictionary<KnownFolder, string>(_env.KnownFolders),
+        };
+
+        // The classifier knows the relocated folder, the protection rules do not: still never preselected.
+        var item = At(Scanner(new PersonalDataClassifier(env)).Scan(Snap(data), [], true), data);
+        Assert.Equal(LeftoverLabel.Personal, item.Label);
+        Assert.True(item.IsPersonalFolder);
+        Assert.False(item.DefaultSelected);
+    }
+
+    [Theory]
+    [InlineData(@"User Data\Default\Preferences")]
+    [InlineData(@"Profile\prefs.js")]
+    [InlineData(@"a\Profiles\x")]
+    [InlineData(@"a\b\Saves\slot1")]
+    [InlineData(@"a\b\game.sav")]
+    public void Scan_FolderHoldingUserData_CappedAtPersonal(string inside)
+    {
+        var folder = Dir(Path.Combine(Local, "Discord"));
+        FileAt(Path.Combine(folder, inside));
+        var roaming = Dir(Path.Combine(Roaming, "discord"));
+        FileAt(Path.Combine(roaming, "Cache", inside));
+
+        var items = Scan(Snap(folder));
+
+        foreach (var i in new[] { At(items, folder), At(items, Path.Combine(roaming, "Cache")) })
+        {
+            Assert.Equal(LeftoverLabel.Personal, i.Label);
+            Assert.True(i.Selectable);
+            Assert.False(i.DefaultSelected);
+            Assert.Equal("user_data", i.Note);
+        }
+    }
+
+    [Fact]
+    public void Scan_UserDataDeeperThanThreeLevels_NotCapped()
+    {
+        var folder = Dir(Path.Combine(Local, "Discord"));
+        FileAt(Path.Combine(folder, @"a\b\c\Profile\x"));
+        FileAt(Path.Combine(folder, @"a\b\c\game.sav"));
+
+        var item = At(Scan(Snap(folder)), folder);
+
+        Assert.Equal(LeftoverLabel.Certain, item.Label);
+        Assert.True(item.DefaultSelected);
+    }
+
+    [Fact]
+    public void Scan_RemainingWithSameDisplayName_IsSuspicious()
+    {
+        _reg.AddKey(RegistryHive.LocalMachine, @"SOFTWARE\Python");
+        var snap = Snap(display: "Python 3.12", publisher: "Python Software Foundation", exes: ["python"]);
+
+        var item = Assert.Single(Scan(snap, [new InstalledProgram("Python 3.12", "Python Software Foundation", null)]),
+            i => i.Kind == LeftoverKind.RegKey);
+
+        Assert.Equal(LeftoverLabel.Suspicious, item.Label);
+        Assert.False(item.DefaultSelected);
+        Assert.Equal("Python 3.12", item.Note);
+    }
+
+    [Fact]
+    public void Scan_EmptyStartMenuFolderOfRemainingProgram_Suspicious()
+    {
+        var lnk = FileAt(Path.Combine(StartMenu, "Discord Inc", "Discord.lnk"));
+        var snap = Snap(shortcuts: [Ref(lnk, Path.Combine(Local, "Discord", "Update.exe"))]);
+
+        var folder = At(Scan(snap, [new InstalledProgram("Discord Canary", null, null)]), Path.Combine(StartMenu, "Discord Inc"));
+
+        Assert.Equal(LeftoverLabel.Suspicious, folder.Label);
+        Assert.False(folder.DefaultSelected);
+        Assert.Equal("Discord Canary", folder.Note);
+    }
+
+    [Fact]
+    public void Scan_ShortcutLiveTargetExistsOrUnreadable_NotListed()
+    {
+        var live = FileAt(P(@"tools\Discord.exe"));
+        var gone = Path.Combine(Local, "Discord", "Update.exe");
+        var retargeted = FileAt(Path.Combine(StartMenu, "Retargeted.lnk"));
+        _lnkTargets[retargeted] = live;
+        var unreadable = FileAt(Path.Combine(StartMenu, "Unreadable.lnk"));
+
+        var items = Scan(Snap(shortcuts: [new ShortcutRef(retargeted, gone), new ShortcutRef(unreadable, gone)]));
+
+        Assert.DoesNotContain(items, i => i.Group == LeftoverGroup.Other);
+    }
+
     // ---------------- fakes ----------------
+
+    private sealed class FakeShortcuts(Dictionary<string, string?> targets) : IShortcutReader
+    {
+        public string? TargetOf(string lnkPath) => targets.GetValueOrDefault(lnkPath);
+    }
 
     private sealed class FakeRegistry : IRegistryAccess
     {
