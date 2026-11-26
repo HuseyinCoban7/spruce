@@ -29,7 +29,6 @@ public sealed class JobProcessLauncher : IProcessLauncher
     private const uint CreateUnicodeEnvironment = 0x400;
     private const int ErrorElevationRequired = 740;
     private const int JobObjectBasicAccountingInformation = 1;
-    private const uint StillActive = 259;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
 
     public IJobHandle Start(string exePath, string arguments)
@@ -52,25 +51,24 @@ public sealed class JobProcessLauncher : IProcessLauncher
         var thread = new SafeFileHandle(info.hThread, true);
         try
         {
-            if (!AssignProcessToJobObject(job.DangerousGetHandle(), process.DangerousGetHandle()))
-            {
-                var error = Marshal.GetLastWin32Error();
-                TerminateProcess(process.DangerousGetHandle(), 1);
-                throw new Win32Exception(error);
-            }
-            if (ResumeThread(thread.DangerousGetHandle()) == uint.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (!AssignProcessToJobObject(job, process)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            if (ResumeThread(thread) == uint.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error());
         }
         catch
         {
+            TerminateProcess(process, 1);
             job.Dispose(); process.Dispose();
             throw;
         }
         finally { thread.Dispose(); }
-        return new JobHandle(job, process);
+        return new JobHandle(job, process, (int)info.dwProcessId);
     }
 
-    private sealed class JobHandle(SafeFileHandle job, SafeFileHandle process) : IJobHandle
+    internal sealed class JobHandle(SafeFileHandle job, SafeFileHandle process, int processId) : IJobHandle
     {
+        /// <summary>The first process of the job (for tests that must end only their own process).</summary>
+        internal int ProcessId { get; } = processId;
+
         public async Task<int?> WaitForEmptyAsync(CancellationToken ct)
         {
             while (true)
@@ -83,14 +81,13 @@ public sealed class JobProcessLauncher : IProcessLauncher
 
         private uint ActiveProcesses()
         {
-            if (!QueryInformationJobObject(job.DangerousGetHandle(), JobObjectBasicAccountingInformation, out var info,
+            if (!QueryInformationJobObject(job, JobObjectBasicAccountingInformation, out var info,
                     (uint)Marshal.SizeOf<BasicAccounting>(), IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             return info.ActiveProcesses;
         }
 
-        private int? ExitCode() =>
-            GetExitCodeProcess(process.DangerousGetHandle(), out var code) && code != StillActive ? unchecked((int)code) : null;
+        private int? ExitCode() => GetExitCodeProcess(process, out var code) ? unchecked((int)code) : null;
 
         public void Dispose()
         {
@@ -134,21 +131,21 @@ public sealed class JobProcessLauncher : IProcessLauncher
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeFileHandle process);
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint ResumeThread(IntPtr thread);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+    private static extern uint ResumeThread(SafeFileHandle thread);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+    private static extern bool TerminateProcess(SafeFileHandle process, uint exitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryInformationJobObject(IntPtr job, int infoClass, out BasicAccounting info,
+    private static extern bool GetExitCodeProcess(SafeFileHandle process, out uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryInformationJobObject(SafeFileHandle job, int infoClass, out BasicAccounting info,
         uint length, IntPtr returnLength);
 }

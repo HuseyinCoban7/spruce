@@ -19,30 +19,41 @@ public sealed class UninstallerRunner(IProcessLauncher launcher, IUninstallInven
         {
             return snap.Kind == AppKind.Store ? await RunStoreAsync(snap, stopWaiting) : await RunClassicAsync(snap, entry, stopWaiting);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stopWaiting.IsCancellationRequested)
         {
             return new UninstallRunResult(UninstallOutcome.StoppedWaiting, false, null);
+        }
+        catch (Exception e)
+        {
+            return new UninstallRunResult(UninstallOutcome.Failed, false, e.Message);
         }
     }
 
     private async Task<UninstallRunResult> RunClassicAsync(UninstallSnapshot snap, UninstallEntry? entry, CancellationToken stopWaiting)
     {
+        if (snap.Key is not { } key)
+            return new UninstallRunResult(UninstallOutcome.Failed, false, "The uninstall registry key is unknown, so removal cannot be verified");
         var command = entry is null ? null : UninstallCommandParser.Parse(entry, windowsDir, fileExists);
         if (command is null) return new UninstallRunResult(UninstallOutcome.UninstallerMissing, false, null);
 
         IJobHandle job;
         try { job = launcher.Start(command.ExePath, command.Arguments); }
         catch (ElevationRequiredException) { return new UninstallRunResult(UninstallOutcome.NeedsAdmin, false, null); }
-        catch (Win32Exception e) { return new UninstallRunResult(UninstallOutcome.Failed, false, e.Message); }
+        catch (Exception e) when (e is not OperationCanceledException) { return new UninstallRunResult(UninstallOutcome.Failed, false, e.Message); }
 
         int? exitCode;
-        using (job) exitCode = await job.WaitForEmptyAsync(stopWaiting);
+        using (job)
+        {
+            try { exitCode = await job.WaitForEmptyAsync(stopWaiting); }
+            catch (Win32Exception e) { return new UninstallRunResult(UninstallOutcome.Failed, false, e.Message); }
+        }
 
         var reboot = exitCode is 3010 or 1641;
-        if (snap.Key is null)
-            return new UninstallRunResult(UninstallOutcome.Failed, reboot, "The uninstall registry key is unknown, so removal cannot be verified");
-        var key = snap.Key;
-        return await VerifyAsync(() => inventory.Exists(key), reboot, stopWaiting);
+        try { return await VerifyAsync(() => inventory.Exists(key), reboot, stopWaiting); }
+        catch (OperationCanceledException) when (stopWaiting.IsCancellationRequested)
+        {
+            return new UninstallRunResult(UninstallOutcome.StoppedWaiting, reboot, null);
+        }
     }
 
     private async Task<UninstallRunResult> RunStoreAsync(UninstallSnapshot snap, CancellationToken stopWaiting)

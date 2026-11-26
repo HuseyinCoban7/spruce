@@ -189,4 +189,59 @@ public class UninstallerRunnerTests
         Assert.Equal(10, store.Checks);
         Assert.Equal(10, delays.Count);
     }
+
+    [Fact]
+    public async Task Run_ClassicWithoutKey_FailsBeforeLaunch()
+    {
+        var (r, l, _, _, _) = Make(() => new FakeJob(0), _ => false);
+        var res = await r.RunAsync(Snap() with { Key = null }, Entry(), CancellationToken.None);
+        Assert.Equal(UninstallOutcome.Failed, res.Outcome);
+        Assert.Equal(0, l.Starts);
+    }
+
+    [Fact]
+    public async Task Run_StoreWithoutPackage_FailsBeforeRemove()
+    {
+        var store = new FakeStore();
+        var (r, _, _, _, _) = Make(() => new FakeJob(0), _ => false, store);
+        var res = await r.RunAsync(Snap(AppKind.Store) with { PackageFullName = null }, null, CancellationToken.None);
+        Assert.Equal(UninstallOutcome.Failed, res.Outcome);
+        Assert.Null(store.Removed);
+    }
+
+    [Fact]
+    public async Task Run_LaunchThrowsOther_Failed()
+    {
+        var (r, _, _, _, _) = Make(() => throw new InvalidOperationException("nope"), _ => false);
+        var res = await r.RunAsync(Snap(), Entry(), CancellationToken.None);
+        Assert.Equal(UninstallOutcome.Failed, res.Outcome);
+        Assert.Equal("nope", res.Detail);
+    }
+
+    [Fact]
+    public async Task Run_WaitThrowsWin32_Failed()
+    {
+        var (r, _, inv, _, _) = Make(() => new ThrowingJob(), _ => false);
+        var res = await r.RunAsync(Snap(), Entry(), CancellationToken.None);
+        Assert.Equal(UninstallOutcome.Failed, res.Outcome);
+        Assert.Equal(0, inv.Calls);
+    }
+
+    [Fact]
+    public async Task Run_StopWaitingDuringVerify_KeepsRebootPending()
+    {
+        using var cts = new CancellationTokenSource();
+        var l = new FakeLauncher(() => new FakeJob(3010));
+        var r = new UninstallerRunner(l, new FakeInventory(_ => true), new FakeStore(), @"C:\Windows", p => p == Exe,
+            (_, ct) => { cts.Cancel(); ct.ThrowIfCancellationRequested(); return Task.CompletedTask; });
+        var res = await r.RunAsync(Snap(), Entry(), cts.Token);
+        Assert.Equal(UninstallOutcome.StoppedWaiting, res.Outcome);
+        Assert.True(res.RebootPending);
+    }
+
+    private sealed class ThrowingJob : IJobHandle
+    {
+        public Task<int?> WaitForEmptyAsync(CancellationToken ct) => throw new System.ComponentModel.Win32Exception(5, "denied");
+        public void Dispose() { }
+    }
 }
