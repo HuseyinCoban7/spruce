@@ -46,3 +46,18 @@ test('sidebar shows elevate button only when not elevated', async () => {
   expect(screen.queryByRole('button', { name: tr.shell.elevate })).not.toBeInTheDocument()
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
 })
+
+test('sidebar lists Uygulamalar between Disk haritası and Ayarlar', async () => {
+  const user = userEvent.setup()
+  const onNavigate = vi.fn()
+  render(<Sidebar screen="suggestions" onNavigate={onNavigate} info={INFO} onElevate={() => {}} />)
+  const nav = screen.getByRole('navigation', { name: tr.nav.label })
+  expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual([
+    tr.nav.suggestions,
+    tr.nav.diskMap,
+    tr.nav.apps,
+    tr.nav.settings,
+  ])
+  await user.click(within(nav).getByRole('button', { name: tr.nav.apps }))
+  expect(onNavigate).toHaveBeenCalledWith('apps')
+})

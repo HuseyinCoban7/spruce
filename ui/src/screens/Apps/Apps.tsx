@@ -1,0 +1,163 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
+import type { UninstallApi } from '../../shell/useUninstall'
+import { tr } from '../../strings/tr'
+import { AppList } from './AppList'
+import { AppPanel } from './AppPanel'
+import { isUnused, sortApps, type AppsListResult, type Filter, type SortKey } from './types'
+
+const DEFAULT_MONTHS = 6
+const NEVER = new Date(0) // placeholder before the first load, when there is nothing to age
+const SORTS: SortKey[] = ['size', 'lastUsed', 'installed']
+const FILTERS: Filter[] = ['all', 'unused', 'store']
+
+const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
+
+interface Loaded {
+  result: AppsListResult
+  months: number
+  now: Date
+}
+
+/** Uygulamalar: installed programs with search, sort and filter, and a detail panel on the right. */
+export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevate(): void; scanDoneCount: number }) {
+  const { bridge = defaultBridge, uninstall, onElevate, scanDoneCount } = props
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [sort, setSort] = useState<SortKey>('size')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Bumped to reload the list (retry, or a stale answer from the host); the effect below does the fetch.
+  const [reloadKey, setReloadKey] = useState(0)
+  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
+
+  // Initial load, and again after every finished scan (sizes turn from estimated to measured).
+  useEffect(() => {
+    let live = true
+    Promise.all([
+      bridge.call<AppsListResult>('apps.list'),
+      bridge.call<{ staleThresholdMonths: number }>('settings.get').catch(() => null),
+    ]).then(
+      ([result, settings]) => {
+        if (!live) return
+        setLoaded({ result, months: settings?.staleThresholdMonths ?? DEFAULT_MONTHS, now: new Date() })
+        setFailed(false)
+      },
+      () => live && setFailed(true),
+    )
+    return () => {
+      live = false
+    }
+  }, [bridge, scanDoneCount, reloadKey])
+
+  async function openInExplorer(id: string) {
+    setError(null)
+    try {
+      await bridge.call('apps.openInExplorer', { id })
+    } catch (e) {
+      if (e instanceof BridgeError && e.code === 'stale') reload()
+      else setError(errorText(e))
+    }
+  }
+
+  const apps = useMemo(() => loaded?.result.apps ?? [], [loaded])
+  const months = loaded?.months ?? DEFAULT_MONTHS
+  const now = loaded?.now ?? NEVER
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const matches = apps.filter(
+      (a) =>
+        (filter === 'all' || (filter === 'store' ? a.kind === 'Store' : isUnused(a, months, now))) &&
+        (!q || a.name.toLowerCase().includes(q) || (a.publisher ?? '').toLowerCase().includes(q)),
+    )
+    return sortApps(matches, sort)
+  }, [apps, query, filter, sort, months, now])
+
+  const summary = useMemo(() => {
+    const idle = apps.filter((a) => isUnused(a, months, now))
+    return tr.apps.summary(apps.length, idle.length, idle.reduce((sum, a) => sum + (a.sizeBytes ?? 0), 0), months)
+  }, [apps, months, now])
+
+  // A reload may drop the selected program (uninstalled elsewhere): the panel then shows nothing.
+  const selected = apps.find((a) => a.id === selectedId) ?? null
+
+  return (
+    <main className="screen apps">
+      <div className="ap-top">
+        <h1>{tr.apps.heading}</h1>
+        {loaded && <span className="muted">{summary}</span>}
+      </div>
+
+      {(error || failed) && (
+        <div className="toast error" role="alert">
+          <span>{failed ? tr.apps.loadFailed : error}</span>
+          {failed && (
+            <button type="button" className="link" onClick={reload}>
+              {tr.apps.retry}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!loaded ? (
+        !failed && <p className="muted">{tr.apps.loading}</p>
+      ) : (
+        <>
+          <input
+            type="search"
+            className="ap-search"
+            aria-label={tr.apps.searchLabel}
+            placeholder={tr.apps.searchPlaceholder}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <div className="ap-chips">
+            <div className="chips" role="group" aria-label={tr.apps.sortLabel}>
+              {SORTS.map((k) => (
+                <button key={k} type="button" className="chip" aria-pressed={sort === k} onClick={() => setSort(k)}>
+                  {tr.apps.sort[k]}
+                </button>
+              ))}
+            </div>
+            <div className="chips" role="group" aria-label={tr.apps.filterLabel}>
+              {FILTERS.map((f) => (
+                <button key={f} type="button" className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
+                  {f === 'unused' ? tr.apps.filter.unused(months) : tr.apps.filter[f]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className={`ap-body${selected ? ' has-selection' : ''}`}>
+            <div className="ap-listbox">
+              {visible.length === 0 ? (
+                <p className="muted">{apps.length === 0 ? tr.apps.noApps : tr.apps.noMatch}</p>
+              ) : (
+                <AppList
+                  apps={visible}
+                  selectedId={selected?.id ?? null}
+                  months={months}
+                  now={now}
+                  elevated={loaded.result.elevated}
+                  onSelect={setSelectedId}
+                />
+              )}
+            </div>
+            <AppPanel
+              app={selected}
+              elevated={loaded.result.elevated}
+              now={now}
+              onBack={() => setSelectedId(null)}
+              onUninstall={uninstall.begin}
+              onElevate={onElevate}
+              onOpen={(a) => void openInExplorer(a.id)}
+            />
+          </div>
+        </>
+      )}
+    </main>
+  )
+}

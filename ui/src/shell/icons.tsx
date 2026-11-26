@@ -97,3 +97,12 @@ export const FolderIcon = () => (
     <path d="M2 4.2c0-.6.4-1 1-1h3l1.3 1.4H13c.6 0 1 .4 1 1v6.2c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1Z" />
   </Icon>
 )
+
+export const AppsIcon = () => (
+  <Icon>
+    <rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1.2" fill="currentColor" fillOpacity=".25" />
+    <rect x="9" y="2.4" width="4.6" height="4.6" rx="1.2" />
+    <rect x="2.4" y="9" width="4.6" height="4.6" rx="1.2" />
+    <rect x="9" y="9" width="4.6" height="4.6" rx="1.2" />
+  </Icon>
+)

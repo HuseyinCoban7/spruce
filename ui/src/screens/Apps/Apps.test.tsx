@@ -1,0 +1,205 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { BridgeError } from '../../bridge'
+import type { UninstallApi } from '../../shell/useUninstall'
+import { tr } from '../../strings/tr'
+import { fakeBridge } from '../../testing/fakeBridge'
+import { Apps } from './Apps'
+import { APPS, app, DISCORD, JAVA, listResult, MB, NOW, SEVENZIP, SPOTIFY, ZOOM } from './fixtures'
+import { isUnused, sortApps } from './types'
+
+// Only Date is faked: timers and promises stay real so userEvent and findBy* keep working.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+afterEach(() => vi.useRealTimers())
+
+function setup(
+  apps = APPS,
+  extra: Record<string, (p: any) => unknown> = {}, // eslint-disable-line @typescript-eslint/no-explicit-any
+  opts: { elevated?: boolean; scanDoneCount?: number } = {},
+) {
+  const fake = fakeBridge({
+    'apps.list': () => listResult(apps, { elevated: opts.elevated ?? false }),
+    'settings.get': () => ({ staleThresholdMonths: 6 }),
+    'apps.openInExplorer': () => ({ opened: true }),
+    ...extra,
+  })
+  const uninstall: UninstallApi = { state: { phase: 'idle' }, begin: vi.fn(), cancel: vi.fn() }
+  const onElevate = vi.fn()
+  const ui = (count: number) => <Apps bridge={fake.bridge} uninstall={uninstall} onElevate={onElevate} scanDoneCount={count} />
+  const view = render(ui(opts.scanDoneCount ?? 0))
+  return { fake, uninstall, onElevate, user: userEvent.setup(), rerenderWith: (n: number) => view.rerender(ui(n)) }
+}
+
+const rows = () => within(screen.getByRole('list', { name: tr.apps.listLabel })).getAllByRole('listitem')
+const rowNames = () => rows().map((r) => within(r).getByRole('button').getAttribute('data-name'))
+const panel = () => screen.getByRole('complementary', { name: tr.apps.panelLabel })
+async function select(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }))
+}
+
+describe('Apps screen', () => {
+  test('renders header summary', async () => {
+    setup()
+    expect(await screen.findByText(tr.apps.summary(6, 1, 420 * MB, 6))).toBeInTheDocument()
+    expect(screen.getByText("6 program · 1'i 6 aydır açılmadı (420,0 MB)")).toBeInTheDocument()
+  })
+
+  test('search filters by name and publisher', async () => {
+    const { user } = setup()
+    const search = await screen.findByRole('searchbox', { name: tr.apps.searchLabel })
+    await user.type(search, 'disc')
+    expect(rowNames()).toEqual(['Discord'])
+    await user.clear(search)
+    await user.type(search, 'spotify ab')
+    expect(rowNames()).toEqual(['Spotify'])
+    await user.clear(search)
+    await user.type(search, 'zzz')
+    expect(screen.getByText(tr.apps.noMatch)).toBeInTheDocument()
+  })
+
+  test('sort chips reorder', async () => {
+    const { user } = setup()
+    await screen.findByRole('list', { name: tr.apps.listLabel })
+    expect(rowNames()[0]).toBe('Discord')
+    await user.click(screen.getByRole('button', { name: tr.apps.sort.lastUsed }))
+    // Oldest first, unknown (Java) last.
+    expect(rowNames()[0]).toBe('Zoom')
+    expect(rowNames().at(-1)).toBe('Java 11 (JDK)')
+    await user.click(screen.getByRole('button', { name: tr.apps.sort.installed }))
+    expect(rowNames()[0]).toBe('Spotify')
+    await user.click(screen.getByRole('button', { name: tr.apps.sort.size }))
+    expect(rowNames()[0]).toBe('Discord')
+  })
+
+  test('filter unused and store', async () => {
+    const { user } = setup()
+    await screen.findByRole('list', { name: tr.apps.listLabel })
+    await user.click(screen.getByRole('button', { name: tr.apps.filter.unused(6) }))
+    expect(rowNames()).toEqual(['Zoom'])
+    await user.click(screen.getByRole('button', { name: tr.apps.filter.store }))
+    expect(rowNames()).toEqual(['Spotify'])
+    await user.click(screen.getByRole('button', { name: tr.apps.filter.all }))
+    expect(rowNames()).toHaveLength(6)
+  })
+
+  test('selecting a row shows panel details', async () => {
+    const { user } = setup()
+    await select(user, 'Zoom')
+    const p = within(panel())
+    expect(p.getByRole('heading', { name: 'Zoom' })).toBeInTheDocument()
+    expect(p.getByText('Tahmini')).toBeInTheDocument()
+    expect(p.getByText('420,0 MB')).toBeInTheDocument()
+    expect(p.getByText('8 ay önce')).toBeInTheDocument()
+    expect(p.getByText('15.01.2024')).toBeInTheDocument()
+    expect(p.getByText('6.2.0')).toBeInTheDocument()
+    expect(p.getByText(ZOOM.installFolder!)).toBeInTheDocument()
+    expect(p.getByText(tr.apps.installKind.User)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: new RegExp('^Discord') }))
+    expect(within(panel()).getByText('Ölçüldü')).toBeInTheDocument()
+  })
+
+  test('protected app panel shows warning with dependents', async () => {
+    const { user } = setup()
+    await select(user, 'Java 11')
+    const p = within(panel())
+    expect(p.getByText('JAVA_HOME')).toBeInTheDocument()
+    expect(p.getByText('PATH')).toBeInTheDocument()
+    expect(p.getByText(tr.apps.olderVersionHint)).toBeInTheDocument()
+    expect(p.getByText(tr.apps.unknown)).toBeInTheDocument() // last used unknown
+    // Still uninstallable, with the confirmation to come.
+    expect(p.getByRole('button', { name: tr.apps.uninstall })).toBeInTheDocument()
+  })
+
+  test('uninstall button begins the flow for that app', async () => {
+    const { user, uninstall } = setup()
+    await select(user, 'Discord')
+    await user.click(within(panel()).getByRole('button', { name: tr.apps.uninstall }))
+    expect(uninstall.begin).toHaveBeenCalledWith(DISCORD)
+  })
+
+  test('machine app not elevated shows elevate button instead of uninstall', async () => {
+    const { user, onElevate } = setup()
+    await select(user, '7-Zip')
+    const p = within(panel())
+    expect(p.queryByRole('button', { name: tr.apps.uninstall })).not.toBeInTheDocument()
+    await user.click(p.getByRole('button', { name: tr.apps.elevate }))
+    expect(onElevate).toHaveBeenCalledOnce()
+  })
+
+  test('no uninstaller shows text, no button', async () => {
+    const { user } = setup([app('x', 'Odd Tool', { canUninstall: false, blockedReason: 'NoUninstaller' })])
+    await select(user, 'Odd Tool')
+    const p = within(panel())
+    expect(p.getByText(tr.apps.blocked.NoUninstaller)).toBeInTheDocument()
+    expect(p.queryByRole('button', { name: tr.apps.uninstall })).not.toBeInTheDocument()
+    expect(p.queryByRole('button', { name: tr.apps.elevate })).not.toBeInTheDocument()
+  })
+
+  test('other account shows text', async () => {
+    const { user } = setup([app('x', 'Their App', { canUninstall: false, blockedReason: 'OtherAccount' })])
+    await select(user, 'Their App')
+    const p = within(panel())
+    expect(p.getByText(tr.apps.blocked.OtherAccount)).toBeInTheDocument()
+    expect(p.queryByRole('button', { name: tr.apps.uninstall })).not.toBeInTheDocument()
+  })
+
+  test('opens the install folder in Explorer', async () => {
+    const { user, fake } = setup()
+    await select(user, 'Discord')
+    await user.click(within(panel()).getByRole('button', { name: tr.apps.openInExplorer }))
+    expect(fake.calls).toContainEqual(['apps.openInExplorer', { id: 'discord' }])
+  })
+
+  test('stale error reloads list', async () => {
+    const { user, fake } = setup(APPS, { 'apps.openInExplorer': () => new BridgeError('stale', 'x') })
+    await select(user, 'Discord')
+    expect(fake.callsTo('apps.list')).toBe(1)
+    await user.click(within(panel()).getByRole('button', { name: tr.apps.openInExplorer }))
+    await waitFor(() => expect(fake.callsTo('apps.list')).toBe(2))
+  })
+
+  test('reloads when a scan finishes', async () => {
+    const { fake, rerenderWith } = setup()
+    await screen.findByRole('list', { name: tr.apps.listLabel })
+    rerenderWith(1)
+    await waitFor(() => expect(fake.callsTo('apps.list')).toBe(2))
+  })
+
+  test('shows an error with retry when the list fails', async () => {
+    let fail = true
+    const { user, fake } = setup(APPS, { 'apps.list': () => (fail ? new BridgeError('internal', 'x') : listResult()) })
+    expect(await screen.findByRole('alert')).toHaveTextContent(tr.apps.loadFailed)
+    fail = false
+    await user.click(screen.getByRole('button', { name: tr.apps.retry }))
+    expect(await screen.findByRole('list', { name: tr.apps.listLabel })).toBeInTheDocument()
+    expect(fake.callsTo('apps.list')).toBe(2)
+  })
+
+  test('back button clears the selection', async () => {
+    const { user } = setup()
+    await select(user, 'Discord')
+    await user.click(within(panel()).getByRole('button', { name: tr.apps.back }))
+    expect(within(panel()).getByText(tr.apps.panelEmpty)).toBeInTheDocument()
+  })
+})
+
+describe('sortApps / isUnused', () => {
+  test('orders by key with unknowns last', () => {
+    expect(sortApps(APPS, 'size').map((a) => a.id)).toEqual(['discord', 'zoom', 'postman', 'java11', 'spotify', '7zip'])
+    expect(sortApps(APPS, 'lastUsed').map((a) => a.id)).toEqual(['zoom', '7zip', 'discord', 'postman', 'spotify', 'java11'])
+    expect(sortApps(APPS, 'installed').map((a) => a.id)).toEqual(['spotify', 'discord', '7zip', 'postman', 'zoom', 'java11'])
+    expect(sortApps([SPOTIFY, JAVA, DISCORD], 'lastUsed').at(-1)).toBe(JAVA)
+  })
+
+  test('unknown last use is never unused', () => {
+    expect(isUnused(JAVA, 6, NOW)).toBe(false)
+    expect(isUnused(ZOOM, 6, NOW)).toBe(true)
+    expect(isUnused(ZOOM, 12, NOW)).toBe(false)
+    expect(isUnused(SEVENZIP, 6, NOW)).toBe(false)
+  })
+})

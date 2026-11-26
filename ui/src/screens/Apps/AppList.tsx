@@ -1,0 +1,61 @@
+import type { CSSProperties } from 'react'
+import { formatBytes, relativeAge } from '../../format'
+import { tr } from '../../strings/tr'
+import { isUnused, type AppRow } from './types'
+
+/** Stable tone per name, so a program keeps its colour across sorts and reloads. */
+function toneOf(name: string): string {
+  let h = 0
+  for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) % 360
+  return `hsl(${h} 48% 40%)`
+}
+
+export function AppIcon({ name, large }: { name: string; large?: boolean }) {
+  return (
+    <span className={`ap-ico${large ? ' large' : ''}`} style={{ background: toneOf(name) } as CSSProperties} aria-hidden="true">
+      {[...name.trim()][0]?.toLocaleUpperCase('tr-TR') ?? '?'}
+    </span>
+  )
+}
+
+export function AppList(props: {
+  apps: AppRow[]
+  selectedId: string | null
+  months: number
+  now: Date
+  elevated: boolean
+  onSelect(id: string): void
+}) {
+  const { apps, selectedId, months, now, elevated, onSelect } = props
+  return (
+    <ul className="ap-list" aria-label={tr.apps.listLabel}>
+      {apps.map((a) => (
+        <li key={a.id}>
+          <button
+            type="button"
+            className={`ap-row${a.id === selectedId ? ' sel' : ''}`}
+            data-name={a.name}
+            aria-pressed={a.id === selectedId}
+            onClick={() => onSelect(a.id)}
+          >
+            <AppIcon name={a.name} />
+            <span className="ap-main">
+              <span className="ap-name">
+                <span className="ap-title">{a.name}</span>
+                {a.protection && <span className="ap-tag lock">{tr.apps.tagProtected}</span>}
+                {a.olderVersion && <span className="ap-tag old">{tr.apps.tagOlder}</span>}
+                {a.kind === 'Store' && <span className="ap-tag info">{tr.apps.tagStore}</span>}
+                {a.blockedReason === 'NeedsAdmin' && !elevated && <span className="ap-tag info">{tr.apps.tagAdmin}</span>}
+                {isUnused(a, months, now) && <span className="ap-tag idle">{tr.apps.tagUnused(months)}</span>}
+              </span>
+              <span className="ap-sub">
+                {a.publisher ?? tr.apps.unknownPublisher} · {a.lastUsedOn ? relativeAge(a.lastUsedOn, now) : tr.apps.unknown}
+              </span>
+            </span>
+            <span className="ap-size">{a.sizeBytes === null ? '—' : formatBytes(a.sizeBytes)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}

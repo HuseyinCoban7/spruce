@@ -14,12 +14,18 @@ const seconds = (s: number) => s.toFixed(1).replace('.', ',')
 const usage = (volume: string, usedBytes: number, totalBytes: number) =>
   `${volume.replace(/\\$/, '')} ${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}`
 
+// Turkish accusative suffix after an apostrophe, by the last spoken digit: 1'i, 3'ü, 6'yı, 34'ü.
+const ACC_DIGIT = ['ü', 'i', 'yi', 'ü', 'ü', 'i', 'yı', 'yi', 'i', 'u']
+const ACC_TENS = ['', 'u', 'yi', 'u', 'ı', 'yi', 'ı', 'i', 'i', 'ı']
+const accusative = (n: number) => (n % 10 ? ACC_DIGIT[n % 10] : n % 100 ? ACC_TENS[Math.floor(n / 10) % 10] : 'ü')
+
 export const tr = {
   app: { title: 'PC Cleaner' },
   nav: {
     label: 'Ana menü',
     suggestions: 'Öneriler',
     diskMap: 'Disk haritası',
+    apps: 'Uygulamalar',
     settings: 'Ayarlar',
   },
   shell: {
@@ -157,6 +163,59 @@ export const tr = {
     emptying: 'Geri Dönüşüm Kutusu boşaltılıyor… Bitene kadar tarama ve temizlik bekler.',
     emptied: 'Geri Dönüşüm Kutusu boşaltıldı.',
     failed: 'Geri Dönüşüm Kutusu boşaltılamadı.',
+  },
+  apps: {
+    heading: 'Uygulamalar',
+    loading: 'Uygulamalar yükleniyor…',
+    loadFailed: 'Uygulama listesi yüklenemedi',
+    retry: 'Tekrar dene',
+    // "6 program · 1'i 6 aydır açılmadı (420 MB)"; the apostrophe suffix follows Turkish vowel harmony.
+    summary: (count: number, unused: number, bytes: number, months: number) =>
+      unused > 0
+        ? `${count.toLocaleString('tr-TR')} program · ${unused.toLocaleString('tr-TR')}'${accusative(unused)} ${months} aydır açılmadı (${formatBytes(bytes)})`
+        : `${count.toLocaleString('tr-TR')} program`,
+    searchLabel: 'Program ara',
+    searchPlaceholder: 'Ara…',
+    sortLabel: 'Sıralama',
+    sort: { size: 'Boyut ↓', lastUsed: 'Son kullanım', installed: 'Kurulum' },
+    filterLabel: 'Filtre',
+    filter: { all: 'Tümü', unused: (months: number) => `${months}+ ay açılmayan`, store: 'Store' },
+    listLabel: 'Program listesi',
+    noMatch: 'Eşleşen program yok',
+    noApps: 'Kurulu program bulunamadı',
+    unknown: 'bilinmiyor',
+    unknownPublisher: 'Yayıncı bilinmiyor',
+    tagProtected: 'Korunan',
+    tagOlder: 'eski sürüm',
+    tagStore: 'Store',
+    tagAdmin: 'Yönetici gerekir',
+    tagUnused: (months: number) => `${months}+ ay`,
+    panelLabel: 'Program ayrıntıları',
+    panelEmpty: 'Ayrıntıları görmek için listeden bir program seç.',
+    back: 'Listeye dön',
+    size: 'Boyut',
+    sizeSource: { Measured: 'Ölçüldü', Estimated: 'Tahmini', Unknown: 'Boyut bilinmiyor' } as Record<string, string>,
+    lastUsed: 'Son kullanım',
+    installedOn: 'Kurulum',
+    version: 'Sürüm',
+    location: 'Konum',
+    installKindLabel: 'Kurulum türü',
+    installKind: { User: 'Kullanıcıya', Machine: 'Makineye (tüm kullanıcılar)', Store: 'Microsoft Store' } as Record<string, string>,
+    uninstall: 'Kaldır…',
+    uninstallHint: 'Kaldırınca kalıntılar taranır; ayarlar ve kişisel veri seçili gelmez.',
+    openInExplorer: "Explorer'da aç",
+    elevate: 'Yönetici olarak yeniden başlat',
+    elevateHint: 'Makineye kurulu; kaldırmak için yönetici izni gerekir.',
+    blocked: {
+      NoUninstaller: 'Bu programın kaldırıcısı yok; buradan kaldırılamaz.',
+      NeedsAdmin: 'Kaldırmak için yönetici izni gerekir.',
+      OtherAccount: 'Başka bir kullanıcı hesabına kurulu; o hesaptan kaldırılabilir.',
+    } as Record<string, string>,
+    protectedTitle: 'Korunan geliştirici aracı',
+    protectedReason: (reason: string) => `Korunan geliştirici aracı: ${reason}`,
+    dependentsLabel: 'Bunlar bu programa bağlı:',
+    protectedHint: 'Kaldırırsan ayrıca onay istenecek.',
+    olderVersionHint: 'Aynı programın daha yeni bir sürümü kurulu.',
   },
   settings: {
     heading: 'Ayarlar',

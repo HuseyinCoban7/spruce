@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from './bridge'
+import { Apps } from './screens/Apps/Apps'
 import DiskMap from './screens/DiskMap/DiskMap'
 import type { AppInfo } from './types'
 import Settings from './screens/Settings/Settings'
@@ -7,6 +8,7 @@ import { Suggestions } from './screens/Suggestions/Suggestions'
 import { Sidebar, type Screen } from './shell/Sidebar'
 import { useClean } from './shell/useClean'
 import { useScan } from './shell/useScan'
+import { useUninstall } from './shell/useUninstall'
 import { tr } from './strings/tr'
 
 const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
@@ -18,6 +20,14 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
   const scan = useScan(bridge)
   // App-level, like the scan: a clean's progress and result survive switching screens.
   const clean = useClean(bridge)
+  const uninstall = useUninstall()
+  // Counts finished scans, so the app list reloads (sizes become measured) after each one.
+  const [scanDoneCount, setScanDoneCount] = useState(0)
+  const [lastPhase, setLastPhase] = useState(scan.state.phase)
+  if (scan.state.phase !== lastPhase) {
+    setLastPhase(scan.state.phase)
+    if (scan.state.phase === 'done') setScanDoneCount((n) => n + 1)
+  }
 
   useEffect(() => {
     let live = true
@@ -48,6 +58,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
         )}
         {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} onRescan={scan.start} />}
         {screen === 'diskmap' && <DiskMap bridge={bridge} scan={scan.state} />}
+        {screen === 'apps' && <Apps bridge={bridge} uninstall={uninstall} onElevate={elevate} scanDoneCount={scanDoneCount} />}
         {screen === 'settings' && <Settings bridge={bridge} />}
       </div>
     </div>

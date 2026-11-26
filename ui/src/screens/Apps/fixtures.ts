@@ -1,0 +1,97 @@
+import type { AppRow, AppsListResult } from './types'
+
+export const MB = 1024 ** 2
+export const GB = 1024 ** 3
+
+// Tests pin the clock to this day.
+export const NOW = new Date('2026-11-26T12:00:00Z')
+
+export function app(id: string, name: string, extra: Partial<AppRow> = {}): AppRow {
+  return {
+    id,
+    name,
+    publisher: null,
+    version: null,
+    sizeBytes: null,
+    sizeSource: 'Measured',
+    installedOn: null,
+    lastUsedOn: null,
+    kind: 'Classic',
+    scope: 'User',
+    installFolder: null,
+    protection: null,
+    olderVersion: false,
+    canUninstall: true,
+    blockedReason: null,
+    ...extra,
+  }
+}
+
+export const DISCORD = app('discord', 'Discord', {
+  publisher: 'Discord Inc.',
+  version: '1.0.9172',
+  sizeBytes: 1.9 * GB,
+  installedOn: '2025-03-12T09:00:00Z',
+  lastUsedOn: '2026-11-23T09:00:00Z',
+  installFolder: 'C:\\Users\\test\\AppData\\Local\\Discord',
+})
+
+export const JAVA = app('java11', 'Java 11 (JDK)', {
+  publisher: 'Eclipse Adoptium',
+  version: '11.0.21',
+  sizeBytes: 310 * MB,
+  installedOn: '2023-06-10T09:00:00Z',
+  scope: 'Machine',
+  installFolder: 'C:\\Program Files\\Eclipse Adoptium\\jdk-11',
+  protection: { reason: 'JDK', rule: 'DevTool', dependents: ['JAVA_HOME', 'PATH'] },
+  olderVersion: true,
+})
+
+export const ZOOM = app('zoom', 'Zoom', {
+  publisher: 'Zoom Video',
+  version: '6.2.0',
+  sizeBytes: 420 * MB,
+  sizeSource: 'Estimated',
+  installedOn: '2024-01-15T09:00:00Z',
+  lastUsedOn: '2026-03-20T09:00:00Z', // 8 months before NOW
+  installFolder: 'C:\\Users\\test\\AppData\\Roaming\\Zoom',
+})
+
+export const POSTMAN = app('postman', 'Postman', {
+  publisher: 'Postman Inc.',
+  version: '11.1.0',
+  sizeBytes: 380 * MB,
+  installedOn: '2024-09-05T09:00:00Z',
+  lastUsedOn: '2026-11-23T09:00:00Z',
+})
+
+export const SPOTIFY = app('spotify', 'Spotify', {
+  publisher: 'Spotify AB',
+  version: '1.2.40',
+  sizeBytes: 290 * MB,
+  installedOn: '2025-05-20T09:00:00Z',
+  lastUsedOn: '2026-11-25T09:00:00Z',
+  kind: 'Store',
+})
+
+export const SEVENZIP = app('7zip', '7-Zip', {
+  publisher: 'Igor Pavlov',
+  version: '24.08',
+  sizeBytes: 5 * MB,
+  installedOn: '2025-01-02T09:00:00Z',
+  lastUsedOn: '2026-11-01T09:00:00Z',
+  scope: 'Machine',
+  installFolder: 'C:\\Program Files\\7-Zip',
+  canUninstall: false,
+  blockedReason: 'NeedsAdmin',
+})
+
+export const APPS = [DISCORD, JAVA, ZOOM, POSTMAN, SPOTIFY, SEVENZIP]
+
+export const listResult = (apps: AppRow[] = APPS, extra: Partial<AppsListResult> = {}): AppsListResult => ({
+  generation: 1,
+  elevated: false,
+  apps,
+  pending: [],
+  ...extra,
+})
