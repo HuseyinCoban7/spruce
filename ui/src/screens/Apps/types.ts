@@ -91,7 +91,12 @@ export interface LeftoversDone {
   kept: { name: string; sizeBytes: number | null }[]
 }
 
-/** A row can be ticked unless the host locks it or it needs administrator rights the app does not have. */
-export const canSelectLeftover = (r: LeftoverRow, elevated: boolean) => r.selectable && (!r.requiresAdmin || elevated)
+/** A row can be ticked unless the host locks it, it is protected or it needs administrator rights the app does not have. */
+export const canSelectLeftover = (r: LeftoverRow, elevated: boolean) =>
+  r.selectable && r.label !== 'Protected' && (!r.requiresAdmin || elevated)
+
+/** Only sure and cache rows are ever pre-ticked, whatever the host says. */
+export const preTicked = (r: LeftoverRow, elevated: boolean) =>
+  r.defaultSelected && (r.label === 'Certain' || r.label === 'Cache') && canSelectLeftover(r, elevated)
 
 export const LEFTOVER_GROUPS: readonly LeftoverGroup[] = ['Files', 'Registry', 'Other']

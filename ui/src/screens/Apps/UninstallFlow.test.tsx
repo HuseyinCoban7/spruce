@@ -170,14 +170,82 @@ describe('leftover review', () => {
   })
 
   test('personal folder selected asks extra confirm', async () => {
-    const items = [leftover('p1', 'Belgelerim', { isPersonalFolder: true, label: 'Personal', defaultSelected: true })]
+    const items = [leftover('p1', 'Belgelerim', { isPersonalFolder: true, label: 'Personal', defaultSelected: false })]
     const h = setup({ 'apps.leftovers': () => ({ items, budgetBytes: null }) })
     await toLeftovers(h)
+    await h.user.click(row('Belgelerim'))
     await h.user.click(screen.getByRole('button', { name: tr.uninstall.cleanSelected }))
     expect(h.fake.callsTo('apps.cleanLeftovers')).toBe(0)
     const dialog = screen.getByRole('dialog', { name: tr.uninstall.personalConfirmTitle })
     await h.user.click(within(dialog).getByRole('button', { name: tr.uninstall.personalConfirm }))
     expect(h.fake.calls).toContainEqual(['apps.cleanLeftovers', { sessionId: 's1', ids: ['p1'], personalConfirmed: true }])
+  })
+
+  test('cancelling the personal-folder dialog sends nothing', async () => {
+    const items = [leftover('p1', 'Belgelerim', { isPersonalFolder: true, label: 'Personal', defaultSelected: false })]
+    const h = setup({ 'apps.leftovers': () => ({ items, budgetBytes: null }) })
+    await toLeftovers(h)
+    await h.user.click(row('Belgelerim'))
+    await h.user.click(screen.getByRole('button', { name: tr.uninstall.cleanSelected }))
+    await h.user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.confirm.cancel }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(h.fake.callsTo('apps.cleanLeftovers')).toBe(0)
+  })
+
+  test('never pre-ticks personal, suspicious, protected or admin rows, whatever the host says', async () => {
+    const items = [
+      leftover('a', 'Kesin'),
+      leftover('b', 'Kisisel', { label: 'Personal', defaultSelected: true }),
+      leftover('c', 'Supheli', { label: 'Suspicious', defaultSelected: true }),
+      leftover('d', 'Korunan', { label: 'Protected', defaultSelected: true }),
+      leftover('e', 'Yonetici', { requiresAdmin: true, defaultSelected: true }),
+    ]
+    const h = setup({ 'apps.leftovers': () => ({ items, budgetBytes: null }) })
+    await toLeftovers(h)
+    expect(row('Kesin')).toBeChecked()
+    for (const n of ['Kisisel', 'Supheli']) expect(row(n)).not.toBeChecked()
+    expect(row('Korunan')).toBeDisabled()
+    expect(row('Korunan')).not.toBeChecked()
+    expect(row('Yonetici')).not.toBeChecked()
+    await h.user.click(screen.getByRole('button', { name: tr.uninstall.cleanSelected }))
+    expect(h.fake.calls).toContainEqual(['apps.cleanLeftovers', { sessionId: 's1', ids: ['a'], personalConfirmed: false }])
+  })
+
+  test('a protected row stays locked even when the host marks it selectable', async () => {
+    const items = [leftover('d', 'Korunan', { label: 'Protected', selectable: true })]
+    const h = setup({ 'apps.leftovers': () => ({ items, budgetBytes: null }) })
+    await toLeftovers(h)
+    expect(row('Korunan')).toBeDisabled()
+  })
+
+  test('unreadable list after removal offers retry', async () => {
+    let fail = true
+    const h = setup({ 'apps.leftovers': () => (fail ? new BridgeError('internal', 'x') : { items: LEFTOVERS, budgetBytes: null }) })
+    await openConfirm(h.user)
+    await h.user.click(screen.getByRole('button', { name: tr.uninstall.start }))
+    await screen.findByRole('button', { name: tr.uninstall.stopWaiting })
+    act(() => h.fake.emit('uninstall.done', { sessionId: 's1', outcome: 'Removed', rebootPending: false }))
+    expect(await screen.findByText(tr.uninstall.leftoversUnreadable('Discord'))).toBeInTheDocument()
+    expect(screen.getByRole('listitem', { current: 'step' })).toHaveTextContent(tr.uninstall.steps[2])
+    fail = false
+    await h.user.click(screen.getByRole('button', { name: tr.uninstall.retry }))
+    expect(await screen.findByRole('heading', { name: tr.uninstall.leftoversTitle('Discord') })).toBeInTheDocument()
+  })
+
+  test('unknown outcome and kind render a fallback instead of throwing', async () => {
+    const items = [leftover('x', 'Garip', { kind: 'Weird' as never, label: 'Odd' as never, sizeBytes: null, selectable: false })]
+    const h = setup({ 'apps.leftovers': () => ({ items, budgetBytes: null }) })
+    await toLeftovers(h)
+    expect(screen.getByText('Garip')).toBeInTheDocument()
+  })
+
+  test('unknown outcome ends with the generic message', async () => {
+    const h = setup()
+    await openConfirm(h.user)
+    await h.user.click(screen.getByRole('button', { name: tr.uninstall.start }))
+    await screen.findByRole('button', { name: tr.uninstall.stopWaiting })
+    act(() => h.fake.emit('uninstall.done', { sessionId: 's1', outcome: 'Surprise', rebootPending: false }))
+    expect(screen.getByText(tr.uninstall.ended.Failed('Discord'))).toBeInTheDocument()
   })
 
   test('a rejected clean returns to the list with the error and keeps ticks', async () => {

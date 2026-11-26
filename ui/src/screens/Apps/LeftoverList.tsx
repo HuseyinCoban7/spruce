@@ -3,6 +3,8 @@ import { formatBytes, shortenPath } from '../../format'
 import { tr } from '../../strings/tr'
 import { canSelectLeftover, LEFTOVER_GROUPS, type LeftoverRow } from './types'
 
+const TAG_CLASS: Record<string, string> = { Suspicious: ' tag-warn', Protected: ' tag-lock', Personal: ' tag-personal' }
+
 function noteLine(r: LeftoverRow): string | null {
   const n = r.note
   if (!n) return null
@@ -31,8 +33,8 @@ function Row({ row, checked, locked, onToggle }: { row: LeftoverRow; checked: bo
           <span>{tr.uninstall.reasons[row.reason] ?? tr.uninstall.reasonUnknown}</span>
         </p>
         <p className="sg-tags">
-          <span className={`tag${row.label === 'Suspicious' ? ' tag-warn' : row.label === 'Protected' ? ' tag-lock' : ''}`}>
-            {tr.uninstall.labels[row.label]}
+          <span className={`tag${TAG_CLASS[row.label] ?? ''}`}>
+            {tr.uninstall.labels[row.label] ?? tr.uninstall.labelUnknown}
           </span>
           {row.requiresAdmin && <span className="tag tag-lock">{tr.review.admin}</span>}
         </p>
@@ -40,7 +42,7 @@ function Row({ row, checked, locked, onToggle }: { row: LeftoverRow; checked: bo
       </div>
       <div className="sg-side">
         <span className="sg-size">
-          {row.sizeBytes !== null ? formatBytes(row.sizeBytes) : isFile ? tr.review.sizeUnknown : tr.uninstall.kinds[row.kind]}
+          {row.sizeBytes !== null ? formatBytes(row.sizeBytes) : isFile ? tr.review.sizeUnknown : tr.uninstall.kinds[row.kind] ?? ''}
         </span>
       </div>
     </li>

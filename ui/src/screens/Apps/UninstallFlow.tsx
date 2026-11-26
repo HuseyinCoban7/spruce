@@ -7,7 +7,7 @@ import type { UninstallApi, UninstallState } from '../../shell/useUninstall'
 import { tr } from '../../strings/tr'
 import { AppIcon } from './AppList'
 import { LeftoverList } from './LeftoverList'
-import { canSelectLeftover, type LeftoverRow } from './types'
+import { canSelectLeftover, preTicked, type LeftoverRow } from './types'
 
 const errorText = (e: unknown) =>
   e instanceof BridgeError && e.code === 'stale' ? tr.uninstall.staleSession : (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
@@ -17,6 +17,7 @@ const STEP: Record<Exclude<UninstallState['phase'], 'idle'>, number> = {
   confirm: 0,
   running: 1,
   ended: 1,
+  unreadable: 2,
   leftovers: 2,
   cleaning: 2,
   result: 3,
@@ -37,9 +38,9 @@ function StepBar({ current }: { current: number }) {
 
 const isFileKind = (r: LeftoverRow) => r.kind === 'Folder' || r.kind === 'File'
 
-/** Initial ticks: what the host pre-selected, minus rows that cannot be ticked. */
+/** Initial ticks: sure and cache rows the host pre-selected that can be ticked. */
 const defaults = (items: LeftoverRow[], elevated: boolean) =>
-  new Set(items.filter((r) => r.defaultSelected && canSelectLeftover(r, elevated)).map((r) => r.id))
+  new Set(items.filter((r) => preTicked(r, elevated)).map((r) => r.id))
 
 /**
  * The 4-step uninstall flow (Onay, Kaldırıcı, Kalıntılar, Sonuç). It takes over the Uygulamalar content area; the state
@@ -181,7 +182,7 @@ export function UninstallFlow({
           <h2 ref={heading} tabIndex={-1}>
             {tr.uninstall.endedTitle}
           </h2>
-          <p>{tr.uninstall.ended[state.outcome](state.app.name)}</p>
+          <p>{(tr.uninstall.ended[state.outcome] ?? tr.uninstall.ended.Failed)(state.app.name)}</p>
           <div className="ap-actions">
             {state.outcome === 'NeedsAdmin' && !elevated && (
               <button type="button" className="primary" onClick={onElevate}>
@@ -190,6 +191,25 @@ export function UninstallFlow({
             )}
             <button type="button" onClick={uninstall.close}>
               {tr.uninstall.backToList}
+            </button>
+          </div>
+        </div>
+      )
+      break
+
+    case 'unreadable':
+      body = (
+        <div className="panel un-card">
+          <h2 ref={heading} tabIndex={-1}>
+            {tr.uninstall.unreadableTitle}
+          </h2>
+          <p>{tr.uninstall.leftoversUnreadable(state.name)}</p>
+          <div className="ap-actions">
+            <button type="button" className="primary" disabled={busy} onClick={() => void run(() => uninstall.openPending(state.sessionId, state.name))}>
+              {tr.uninstall.retry}
+            </button>
+            <button type="button" disabled={busy} onClick={uninstall.close}>
+              {tr.uninstall.later}
             </button>
           </div>
         </div>

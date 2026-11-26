@@ -99,3 +99,56 @@ test('dismiss tells the host and goes idle; state survives while the hook lives'
   expect(h.fake.calls).toContainEqual(['apps.dismiss', { sessionId: 's2' }])
   expect(h.hook.result.current.state.phase).toBe('idle')
 })
+
+test('unreadable list after a verified removal is its own state, and retry loads it', async () => {
+  let fail = true
+  const h = setup({ 'apps.leftovers': () => (fail ? new BridgeError('internal', 'x') : { items: LEFTOVERS, budgetBytes: null }) })
+  await started(h)
+  act(() => h.fake.emit('uninstall.done', { sessionId: 's1', outcome: 'Removed', rebootPending: false }))
+  await waitFor(() => expect(h.hook.result.current.state).toMatchObject({ phase: 'unreadable', name: 'Discord', sessionId: 's1' }))
+  fail = false
+  await act(() => h.hook.result.current.openPending('s1', 'Discord'))
+  expect(h.hook.result.current.state.phase).toBe('leftovers')
+})
+
+test('a leftovers reply that arrives after the user moved on is ignored', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((r) => (release = r))
+  const h = setup({ 'apps.leftovers': () => gate.then(() => ({ items: LEFTOVERS, budgetBytes: null })) })
+  let pending!: Promise<void>
+  act(() => {
+    pending = h.hook.result.current.openPending('s2', 'Zoom')
+  })
+  act(() => h.hook.result.current.begin(DISCORD))
+  release()
+  await act(() => pending)
+  expect(h.hook.result.current.state.phase).toBe('confirm')
+})
+
+test('an error reply after leftovers.done does not undo the result', async () => {
+  let reject!: () => void
+  const gate = new Promise<void>((_, r) => (reject = () => r(new BridgeError('internal', 'x'))))
+  const h = setup({ 'apps.cleanLeftovers': () => gate })
+  await act(() => h.hook.result.current.openPending('s9', 'Zoom'))
+  let pending!: Promise<void>
+  act(() => {
+    pending = h.hook.result.current.clean(['f1'], false)
+  })
+  const done = { recycledBytes: 5, cleaned: 1, backedUp: 0, skipped: [], kept: [] }
+  act(() => h.fake.emit('leftovers.progress', { done: 1, total: 1, name: 'x' }))
+  act(() => h.fake.emit('leftovers.done', done))
+  reject()
+  await act(() => pending) // resolves: the error is swallowed
+  expect(h.hook.result.current.state).toMatchObject({ phase: 'result', result: done })
+})
+
+test('a rejected clean reloads the leftover list', async () => {
+  const h = setup()
+  await act(() => h.hook.result.current.openPending('s9', 'Zoom'))
+  h.fake.responses['apps.cleanLeftovers'] = () => new BridgeError('stale', 'x')
+  await act(async () => {
+    await expect(h.hook.result.current.clean(['f1'], false)).rejects.toThrow()
+  })
+  expect(h.fake.callsTo('apps.leftovers')).toBe(2)
+  expect(h.hook.result.current.state.phase).toBe('leftovers')
+})

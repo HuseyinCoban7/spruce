@@ -271,6 +271,10 @@ export const tr = {
       Failed: (name: string) => `${name} kaldırılamadı ya da sonucu okunamadı; hiçbir şey silinmedi.`,
     } as Record<string, (name: string) => string>,
     backToList: 'Listeye dön',
+    unreadableTitle: 'Kalıntı listesi okunamadı',
+    leftoversUnreadable: (name: string) =>
+      `${name} kaldırıldı ama kalıntı listesi okunamadı. Hiçbir şey silinmedi; yeniden deneyebilir ya da listeyi sonra Uygulamalar ekranındaki şeritten açabilirsin.`,
+    retry: 'Tekrar dene',
     leftoversTitle: (name: string) => `Geride kalanlar: ${name}`,
     selected: (n: number, bytes: number) => `Seçili: ${n.toLocaleString('tr-TR')} öğe · ${formatBytes(bytes)}`,
     selectedHint: "Dosyalar Geri Dönüşüm Kutusu'na gider, registry önce yedeklenir.",
@@ -281,7 +285,7 @@ export const tr = {
     rebootPending: 'Windows yeniden başlatma bekliyor; bazı kalıntılar yeniden başlatınca kaybolabilir.',
     noLeftovers: 'Kalıntı bulunamadı.',
     groups: { Files: 'Dosya ve klasörler', Registry: 'Registry', Other: 'Kısayollar, açılış girdileri, görevler, servisler' } as Record<string, string>,
-    labels: { Certain: 'Kesin', Cache: 'Önbellek', Personal: 'Kişisel', Suspicious: 'Şüpheli', Protected: 'Korunuyor' } as Record<string, string>,
+    labels: { Certain: 'Kesin', Cache: 'Önbellek', Personal: '🔒 Kişisel', Suspicious: 'Şüpheli', Protected: 'Korunuyor' } as Record<string, string>,
     kinds: { Folder: 'klasör', File: 'dosya', RegKey: 'anahtar', RegValue: 'girdi', Shortcut: 'kısayol', Task: 'görev', Service: 'servis' } as Record<string, string>,
     reasons: {
       InstallFolder: 'Kurulum klasörü',
@@ -299,6 +303,7 @@ export const tr = {
       DanglingTask: 'Görevin çalıştıracağı dosya artık yok',
       DanglingService: 'Servisin dosyası artık yok',
     } as Record<string, string>,
+    labelUnknown: 'Bilinmiyor',
     reasonUnknown: 'Programdan kalmış',
     notes: {
       user_data: 'Kişisel veri; varsayılan olarak seçili gelmez.',

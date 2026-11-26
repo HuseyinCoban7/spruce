@@ -6,7 +6,7 @@ import type { UninstallApi } from '../../shell/useUninstall'
 import { tr } from '../../strings/tr'
 import { fakeBridge } from '../../testing/fakeBridge'
 import { Apps } from './Apps'
-import { APPS, app, DISCORD, JAVA, listResult, MB, NOW, SEVENZIP, SPOTIFY, ZOOM } from './fixtures'
+import { APPS, app, idleUninstall, DISCORD, JAVA, listResult, MB, NOW, SEVENZIP, SPOTIFY, ZOOM } from './fixtures'
 import { isUnused, sortApps } from './types'
 
 // Only Date is faked: timers and promises stay real so userEvent and findBy* keep working.
@@ -15,19 +15,6 @@ beforeEach(() => {
   vi.setSystemTime(NOW)
 })
 afterEach(() => vi.useRealTimers())
-
-export const idleUninstall = (): UninstallApi => ({
-  state: { phase: 'idle' },
-  begin: vi.fn(),
-  cancel: vi.fn(),
-  start: vi.fn(),
-  stopWaiting: vi.fn(),
-  openPending: vi.fn(),
-  clean: vi.fn(),
-  dismiss: vi.fn(),
-  openBackupFolder: vi.fn(),
-  close: vi.fn(),
-})
 
 function setup(
   apps = APPS,

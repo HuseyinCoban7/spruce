@@ -1,3 +1,5 @@
+import { vi } from 'vitest'
+import type { UninstallApi } from '../../shell/useUninstall'
 import type { AppRow, AppsListResult, LeftoverRow } from './types'
 
 export const MB = 1024 ** 2
@@ -125,3 +127,17 @@ export const LEFTOVERS: LeftoverRow[] = [
   leftover('o1', 'Discord.lnk', { group: 'Other', kind: 'Shortcut', reason: 'DanglingShortcut', sizeBytes: null }),
   leftover('o2', 'DiscordUpdater', { group: 'Other', kind: 'Service', requiresAdmin: true, defaultSelected: false, sizeBytes: null }),
 ]
+
+/** An UninstallApi in the idle state with spies for every method (for screens that only render it). */
+export const idleUninstall = (): UninstallApi => ({
+  state: { phase: 'idle' },
+  begin: vi.fn(),
+  cancel: vi.fn(),
+  start: vi.fn(),
+  stopWaiting: vi.fn(),
+  openPending: vi.fn(),
+  clean: vi.fn(),
+  dismiss: vi.fn(),
+  openBackupFolder: vi.fn(),
+  close: vi.fn(),
+})

@@ -224,6 +224,7 @@ button.primary.danger-fill:hover:not(:disabled) { background: #fb9a9a; }
 .tag { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--nav-text); font-size: 11.5px; }
 .tag-warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.08); }
 .tag-lock { color: var(--muted); }
+.tag-personal { color: var(--residue); background: var(--residue-bg); border-color: transparent; }
 .sg-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 6px; padding: 8px 10px; border-radius: var(--radius-btn); background: rgba(245, 158, 11, 0.08); color: var(--warn); font-size: 12px; }
 .sg-side { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; text-align: right; }
 .sg-size { color: var(--text-strong); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
