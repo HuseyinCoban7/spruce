@@ -97,6 +97,11 @@ public sealed class UserAssistReader : IUsageSource
             Guid.Parse("1AC14E77-02E7-4E5D-B744-2EB1AE5198B7"), // System
             Guid.Parse("D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27"), // SystemX86
             Guid.Parse("F38BF404-1D43-42F2-9305-67DE0B28FC23"), // Windows
+            Guid.Parse("F1B32785-6FBA-4FCF-9D55-7B8E7F157091"), // LocalAppData
+            Guid.Parse("3EB685DB-65F9-4CF6-A03A-E3EF65729F3D"), // RoamingAppData
+            Guid.Parse("5CD7AEE2-2219-4A67-B85D-6C9CE15660CB"), // UserProgramFiles
+            Guid.Parse("B4BFCC3A-DB2C-424C-B029-7FE99A87C641"), // Desktop
+            Guid.Parse("5E6C858F-0E22-4760-9AFE-EA3317B67173"), // Profile
         ];
 
         public static IReadOnlyDictionary<Guid, string> Load()
@@ -142,32 +147,36 @@ public sealed class PrefetchReader(string prefetchDir)
 
 public sealed class LastUsedResolver(IUsageSource userAssist, PrefetchReader? prefetch)
 {
+    // Both sources are expensive (registry walk with one COM call per .lnk; folder enumeration): read once per resolver.
+    private readonly Lazy<IReadOnlyDictionary<string, DateTime>> _ua = new(userAssist.LastRunByPath);
+    private readonly Lazy<IReadOnlyDictionary<string, DateTime>> _pf =
+        new(() => prefetch?.LastRunByExeName() ?? new Dictionary<string, DateTime>());
+
     /// <summary>Newest known run of any exe at/under the install folder; null when nothing is known.</summary>
     public DateTime? Resolve(string? installFolder, IReadOnlyList<string> exePaths)
     {
         if (string.IsNullOrWhiteSpace(installFolder)) return null;
-        var own = exePaths.Where(e => IsUnder(e, installFolder)).ToList();
+        var own = new List<string>();
+        foreach (var e in exePaths)
+        {
+            try { if (PathUtil.IsSameOrUnder(e, installFolder)) own.Add(PathUtil.Normalize(e)); }
+            catch (ArgumentException) { }
+        }
         if (own.Count == 0) return null;
 
         DateTime? best = null;
         void Take(DateTime d) { if (best is null || d > best) best = d; }
 
-        var ua = userAssist.LastRunByPath();
+        var ua = _ua.Value;
         foreach (var e in own)
             if (ua.TryGetValue(e, out var d)) Take(d);
 
         if (prefetch is not null)
         {
-            var pf = prefetch.LastRunByExeName();
+            var pf = _pf.Value;
             foreach (var e in own)
                 if (pf.TryGetValue(Path.GetFileName(e).ToUpperInvariant(), out var d)) Take(d);
         }
         return best;
-    }
-
-    private static bool IsUnder(string path, string root)
-    {
-        try { return PathUtil.IsSameOrUnder(path, root); }
-        catch (ArgumentException) { return false; }
     }
 }

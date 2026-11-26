@@ -35,7 +35,11 @@ public sealed class UsageHistoryTests : IDisposable
 
     private UserAssistReader Reader(IShortcutReader? shortcuts = null) =>
         new(() => _reg.Key, shortcuts ?? new FakeShortcuts(),
-            new Dictionary<Guid, string> { [ProgramFilesGuid] = @"C:\Program Files" });
+            new Dictionary<Guid, string>
+            {
+                [ProgramFilesGuid] = @"C:\Program Files",
+                [Guid.Parse("F1B32785-6FBA-4FCF-9D55-7B8E7F157091")] = @"C:\Users\u\AppData\Local",
+            });
 
     private sealed class FakeShortcuts(params (string Lnk, string Target)[] map) : IShortcutReader
     {
@@ -116,5 +120,52 @@ public sealed class UsageHistoryTests : IDisposable
             new LastUsedResolver(ua, null).Resolve(folder, exes));
         Assert.Null(new LastUsedResolver(new FakeUsage(new()), null).Resolve(folder, exes));
         Assert.Null(new LastUsedResolver(ua, null).Resolve(null, exes));
+    }
+
+    [Fact]
+    public void UserAssist_LocalAppDataPrefix_Expanded()
+    {
+        Put("{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", @"{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}\Discord\Update.exe", Data(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc)));
+        Assert.Contains(@"C:\Users\u\AppData\Local\Discord\Update.exe", Reader().LastRunByPath().Keys);
+    }
+
+    [Fact]
+    public void UserAssist_ZeroFiletime_And_UnknownGuid_Skipped()
+    {
+        Put("{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", @"C:\X\Zero.exe", Data(DateTime.FromFileTimeUtc(0)));
+        Put("{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", @"{11111111-2222-3333-4444-555555555555}\Foo\foo.exe", Data(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc)));
+        Assert.Empty(Reader().LastRunByPath());
+    }
+
+    private sealed class CountingUsage(Dictionary<string, DateTime> d) : IUsageSource
+    {
+        public int Calls;
+        public IReadOnlyDictionary<string, DateTime> LastRunByPath() { Calls++; return d; }
+    }
+
+    [Fact]
+    public void Resolve_ReadsSourcesOnce()
+    {
+        var ua = new CountingUsage(new(StringComparer.OrdinalIgnoreCase) { [@"C:\Apps\Foo\a.exe"] = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc) });
+        var r = new LastUsedResolver(ua, null);
+        for (var i = 0; i < 3; i++) r.Resolve(@"C:\Apps\Foo", new[] { @"C:\Apps\Foo\a.exe" });
+        Assert.Equal(1, ua.Calls);
+    }
+
+    [Fact]
+    public void Resolve_IgnoresOutsideAndSiblingPrefix_NormalisesLookup()
+    {
+        Directory.CreateDirectory(_dir);
+        var pf = Path.Combine(_dir, "OUT.EXE-AAAA1111.pf");
+        File.WriteAllText(pf, "x");
+        File.SetLastWriteTimeUtc(pf, new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc));
+        var ua = new FakeUsage(new(StringComparer.OrdinalIgnoreCase)
+        {
+            [@"C:\Apps\FooBar\x.exe"] = new DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc),
+            [@"C:\Apps\Foo\a.exe"] = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+        });
+        var r = new LastUsedResolver(ua, new PrefetchReader(_dir));
+        var exes = new[] { @"C:\Apps\Foo\sub\..\a.exe", @"C:\Apps\FooBar\x.exe", @"C:\Elsewhere\out.exe" };
+        Assert.Equal(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), r.Resolve(@"C:\Apps\Foo", exes));
     }
 }
