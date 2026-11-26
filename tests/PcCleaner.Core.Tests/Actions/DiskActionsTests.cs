@@ -70,6 +70,22 @@ public class DiskActionsTests : IDisposable
         Assert.Empty(bin.Sent);
     }
 
+    [Theory]
+    [InlineData(false, DeleteOutcome.RefusedProtected)]
+    [InlineData(true, DeleteOutcome.Recycled)]
+    public void Recycle_WaiveStartMenu_Folder_OnlyWhenHoldingShortcutsOnly(bool shortcutsOnly, DeleteOutcome expected)
+    {
+        using var t = new TempTree();
+        var profile = Path.Combine(t.Root, "u");
+        var foo = Path.Combine(profile, @"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Foo");
+        Directory.CreateDirectory(foo);
+        File.WriteAllText(Path.Combine(foo, "Foo.lnk"), "");
+        File.WriteAllText(Path.Combine(foo, shortcutsOnly ? "desktop.ini" : "x.exe"), "");
+        var (a, bin) = MakeWithProfile(profile);
+        Assert.Equal(expected, a.SendToRecycleBin(foo, 1, true, null, ProtectionWaiver.StartMenuEntry).Outcome);
+        Assert.Equal(shortcutsOnly ? 1 : 0, bin.Sent.Count);
+    }
+
     [Fact]
     public void ParentOfProtectedRule_IsRefused()
     {

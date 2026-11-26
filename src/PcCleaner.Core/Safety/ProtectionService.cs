@@ -202,7 +202,36 @@ public sealed class ProtectionService
         var p = PathUtil.Normalize(path);
         if (!_startMenuPrograms.Any(r => !p.Equals(r, StringComparison.OrdinalIgnoreCase) && PathUtil.IsSameOrUnder(p, r)))
             return false;
-        return p.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || Directory.Exists(p);
+        // No alternate data streams ("x.exe:y.lnk"): a ':' may only be the drive colon.
+        if (p.IndexOf(':', 2) >= 0) return false;
+        return Path.GetExtension(Path.GetFileName(p)).Equals(".lnk", StringComparison.OrdinalIgnoreCase) || Directory.Exists(p);
+    }
+
+    /// <summary>
+    /// For a Start Menu folder about to be recycled whole: a hit when it holds anything but shortcuts
+    /// (<c>.lnk</c>, <c>desktop.ini</c>), any reparse point, or when it cannot be enumerated (fail closed).
+    /// </summary>
+    private static ProtectionInfo? FindNonShortcutWithin(string dir)
+    {
+        try
+        {
+            var stack = new Stack<string>();
+            stack.Push(dir);
+            while (stack.Count > 0)
+            {
+                foreach (var e in new DirectoryInfo(stack.Pop()).EnumerateFileSystemInfos())
+                {
+                    if (e.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        return new ProtectionInfo(ProtectionReason.System, "Start Menu folder holds a link: " + e.Name);
+                    if (e is DirectoryInfo) { stack.Push(e.FullName); continue; }
+                    if (!e.Extension.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+                        && !e.Name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+                        return new ProtectionInfo(ProtectionReason.System, "Start Menu folder holds a non-shortcut: " + e.Name);
+                }
+            }
+            return null;
+        }
+        catch (Exception) { return Unverifiable; }
     }
 
     /// <summary>True when <paramref name="r"/> is dropped for <paramref name="p"/> under <paramref name="waiver"/>.</summary>
@@ -303,6 +332,9 @@ public sealed class ProtectionService
         foreach (var r in _autoRules.Concat(user))
             if (!r.Root.Equals(dir, StringComparison.OrdinalIgnoreCase) && PathUtil.IsSameOrUnder(r.Root, dir) && !IsWaived(r, waiver, startMenu))
                 return new ProtectionInfo(r.Reason, r.Name);
+
+        // The StartMenuEntry waiver covers a folder only when recycling it takes nothing but shortcuts along.
+        if (startMenu && FindNonShortcutWithin(dir) is { } nonShortcut) return nonShortcut;
 
         if (PathUtil.IsDriveRoot(dir))
             return new ProtectionInfo(ProtectionReason.System, @"<drive>:\" + DriveRootNames[0]);

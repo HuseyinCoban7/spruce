@@ -673,4 +673,68 @@ public class ProtectionServiceTests : IDisposable
         Assert.False(s.IsStartMenuEntry(@"C:\Users\u\AppData\Roaming\Microsoft\Windows\Recent\x.lnk"));
         Assert.True(s.IsStartMenuEntry(UserPrograms + @"\Foo\Foo.lnk"));
     }
+
+    private ProtectionService StartMenuService(TempTree t, out string programs)
+    {
+        var roaming = Path.Combine(t.Root, "Roaming");
+        programs = Path.Combine(roaming, @"Microsoft\Windows\Start Menu\Programs");
+        Directory.CreateDirectory(programs);
+        return new ProtectionService(new FakeEnvironmentInfo { RoamingAppData = roaming, ProgramData = Path.Combine(t.Root, "ProgramData") }, new SettingsStore(TempFile()));
+    }
+
+    [Fact]
+    public void FindProtectedWithinWaiving_StartMenu_FolderHoldingExe_IsProtected()
+    {
+        using var t = new TempTree();
+        var s = StartMenuService(t, out var programs);
+        var foo = Path.Combine(programs, "Foo");
+        Directory.CreateDirectory(Path.Combine(foo, "sub"));
+        File.WriteAllText(Path.Combine(foo, "Foo.lnk"), "");
+        File.WriteAllText(Path.Combine(foo, "sub", "x.exe"), "");
+        Assert.Null(s.CheckWaiving(foo, ProtectionWaiver.StartMenuEntry));
+        Assert.NotNull(s.FindProtectedWithinWaiving(foo, ProtectionWaiver.StartMenuEntry));
+    }
+
+    [Fact]
+    public void FindProtectedWithinWaiving_StartMenu_FolderHoldingOnlyShortcuts_IsFree()
+    {
+        using var t = new TempTree();
+        var s = StartMenuService(t, out var programs);
+        var foo = Path.Combine(programs, "Foo");
+        Directory.CreateDirectory(Path.Combine(foo, "sub"));
+        File.WriteAllText(Path.Combine(foo, "Foo.lnk"), "");
+        File.WriteAllText(Path.Combine(foo, "desktop.ini"), "");
+        File.WriteAllText(Path.Combine(foo, "sub", "Bar.LNK"), "");
+        Assert.Null(s.FindProtectedWithinWaiving(foo, ProtectionWaiver.StartMenuEntry));
+    }
+
+    [Fact]
+    public void FindProtectedWithinWaiving_StartMenu_FolderHoldingJunction_IsProtected()
+    {
+        using var t = new TempTree();
+        var s = StartMenuService(t, out var programs);
+        var foo = Path.Combine(programs, "Foo");
+        Directory.CreateDirectory(foo);
+        var target = Path.Combine(t.Root, "target");
+        Directory.CreateDirectory(target);
+        t.Junction(Path.Combine(foo, "link"), target);
+        Assert.NotNull(s.FindProtectedWithinWaiving(foo, ProtectionWaiver.StartMenuEntry));
+    }
+
+    [Fact]
+    public void IsStartMenuEntry_AlternateDataStream_False()
+    {
+        var s = Svc();
+        Assert.False(s.IsStartMenuEntry(UserPrograms + @"\Foo.exe:x.lnk"));
+        Assert.NotNull(s.CheckWaiving(UserPrograms + @"\Foo.exe:x.lnk", ProtectionWaiver.StartMenuEntry));
+    }
+
+    [Fact]
+    public void CheckWaivingStartMenu_DotDotEscapingPrograms_StillProtected()
+    {
+        var s = Svc();
+        var p = UserPrograms + @"\..\..\Recent\x.lnk";
+        Assert.False(s.IsStartMenuEntry(p));
+        Assert.NotNull(s.CheckWaiving(p, ProtectionWaiver.StartMenuEntry));
+    }
 }
