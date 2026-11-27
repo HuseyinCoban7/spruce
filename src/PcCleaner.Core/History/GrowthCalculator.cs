@@ -66,8 +66,8 @@ public static class GrowthCalculator
         bool Comparable(string p)
         {
             if (comparableCache.TryGetValue(p, out var known)) return known;
-            var sa = SkippedUnder(skippedA, p);
-            var sb = SkippedUnder(skippedB, p);
+            var sa = SkippedRelated(skippedA, p);
+            var sb = SkippedRelated(skippedB, p);
             return comparableCache[p] = sa.SetEquals(sb);
         }
 
@@ -102,6 +102,6 @@ public static class GrowthCalculator
             .ToList();
     }
 
-    private static HashSet<string> SkippedUnder(List<string> skipped, string path) =>
-        skipped.Where(s => PathUtil.IsSameOrUnder(s, path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private static HashSet<string> SkippedRelated(List<string> skipped, string path) =>
+        skipped.Where(s => PathUtil.IsSameOrUnder(s, path) || PathUtil.IsSameOrUnder(path, s)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 }

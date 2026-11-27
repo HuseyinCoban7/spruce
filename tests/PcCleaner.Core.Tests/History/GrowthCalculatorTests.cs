@@ -133,6 +133,16 @@ public class GrowthCalculatorTests
     }
 
     [Fact]
+    public void Compute_SkippedAncestorInOneSnapshot_Excluded()
+    {
+        var a = D(new() { [@"C:\Users\x"] = 0 }, @"C:\Windows");
+        var b = D(new() { [@"C:\Windows\System32"] = Gb, [@"C:\Users\x"] = Gb });
+        var rows = GrowthCalculator.Compute(a, b, Root);
+        Assert.DoesNotContain(rows, r => r.Path == @"C:\Windows\System32");
+        Assert.Contains(rows, r => r.Path == @"C:\Users\x");
+    }
+
+    [Fact]
     public void Compute_TopTenByDelta()
     {
         var f = new Dictionary<string, long>();
