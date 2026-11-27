@@ -12,8 +12,13 @@ public static class SingleInstance
     /// <summary>
     /// True when this call created <paramref name="mutexName"/> and so owns it (<paramref name="mutex"/> is the owned
     /// handle, to release on exit). False, with a null <paramref name="mutex"/>, when it already exists or cannot be
-    /// opened (an elevated instance's mutex denies a normal one): both mean another window is running.
+    /// opened (its DACL denies this caller): both mean another instance is running.
     /// </summary>
+    /// <remarks>
+    /// The DACL grants the current user only <see cref="MutexRights.Synchronize"/> and <see cref="MutexRights.Modify"/>,
+    /// set explicitly: an elevated token's default DACL leaves the user out, which would hide an elevated instance from
+    /// the non-elevated installer's AppMutex check (it opens the mutex for SYNCHRONIZE).
+    /// </remarks>
     public static bool TryAcquire(string mutexName, out Mutex? mutex)
     {
         mutex = null;
@@ -21,7 +26,7 @@ public static class SingleInstance
         bool createdNew;
         try
         {
-            candidate = new Mutex(true, mutexName, out createdNew);
+            candidate = MutexAcl.Create(true, mutexName, out createdNew, CurrentUserSecurity());
         }
         catch (UnauthorizedAccessException)
         {
@@ -35,6 +40,15 @@ public static class SingleInstance
         }
         mutex = candidate;
         return true;
+    }
+
+    private static MutexSecurity CurrentUserSecurity()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var security = new MutexSecurity();
+        security.AddAccessRule(new MutexAccessRule(identity.User!, MutexRights.Synchronize | MutexRights.Modify,
+            AccessControlType.Allow));
+        return security;
     }
 
     public static string PipeName(string userSid) => "PCCleaner.UI." + userSid;

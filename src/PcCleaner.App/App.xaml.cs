@@ -139,9 +139,9 @@ public partial class App : Application
             }
             catch (Exception ex) { log.Append($"Priority not lowered: {ex.Message}"); }
 
-            _headlessMutex = new Mutex(true, HeadlessMutexName, out var created);
-            _ownsHeadlessMutex = created;
-            if (!created)
+            // Same ACL'd mutex as the window, so the installer's AppMutex check sees a running scan too.
+            _ownsHeadlessMutex = SingleInstance.TryAcquire(HeadlessMutexName, out _headlessMutex);
+            if (!_ownsHeadlessMutex)
             {
                 log.Append("Another headless scan is running; exiting");
                 ReleaseHeadlessMutex();

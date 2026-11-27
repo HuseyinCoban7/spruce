@@ -89,6 +89,30 @@ public class SingleInstanceTests
     }
 
     [Fact]
+    public void TryAcquire_DaclIsExplicitCurrentUserRule_SoANonElevatedInstallerCanSeeIt()
+    {
+        // An elevated token's default DACL omits the user; only an explicit DACL lets Inno's AppMutex (non-elevated
+        // OpenMutex with SYNCHRONIZE) see an elevated window. A lone rule proves the token default was not used.
+        var name = MutexName();
+        Assert.True(SingleInstance.TryAcquire(name, out var mutex));
+        try
+        {
+            using var reader = MutexAcl.OpenExisting(name, MutexRights.ReadPermissions);
+            var rules = reader.GetAccessControl().GetAccessRules(true, false, typeof(SecurityIdentifier));
+
+            var rule = Assert.Single(rules.Cast<MutexAccessRule>());
+            Assert.Equal(CurrentSid(), rule.IdentityReference.Value);
+            Assert.Equal(AccessControlType.Allow, rule.AccessControlType);
+            Assert.Equal(MutexRights.Synchronize, rule.MutexRights & MutexRights.Synchronize);
+        }
+        finally
+        {
+            mutex!.ReleaseMutex();
+            mutex.Dispose();
+        }
+    }
+
+    [Fact]
     public void PipeName_IsPerUser() =>
         Assert.Equal("PCCleaner.UI.S-1-5-21-1-2-3-1001", SingleInstance.PipeName("S-1-5-21-1-2-3-1001"));
 
