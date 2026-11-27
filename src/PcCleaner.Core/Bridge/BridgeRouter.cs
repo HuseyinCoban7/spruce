@@ -25,6 +25,7 @@ public sealed partial class BridgeRouter
     private readonly IAppHost _host;
     private readonly Func<IDiskScanner> _scannerFactory;
     private readonly string _scanRoot;
+    private readonly string? _startScreen;
     private readonly SettingsStore? _settings;
     private readonly Lazy<SuggestionEngine>? _suggestions;
 
@@ -45,12 +46,14 @@ public sealed partial class BridgeRouter
     /// <param name="history">History service; null: history.get fails with <c>internal</c> and scans are not recorded.</param>
     /// <param name="schedule">Scheduled-scan service; null: schedule.* and notifications.test fail with <c>internal</c>.</param>
     /// <param name="historyBadPath">The <c>.bad</c> file a corrupt database was moved to; used to announce a reset once.</param>
+    /// <param name="startScreen">The screen this launch asked for (<c>pccleaner:&lt;screen&gt;</c>); reported by app.info.</param>
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
                         PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
                         string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null,
                         UninstallService? apps = null, HistoryService? history = null, string? historyBadPath = null,
-                        ScheduleService? schedule = null)
+                        ScheduleService? schedule = null, string? startScreen = null)
     {
+        _startScreen = startScreen;
         _schedule = schedule;
         _history = history;
         _historyBadPath = historyBadPath;
@@ -129,8 +132,12 @@ public sealed partial class BridgeRouter
     private object AppInfo()
     {
         var (free, total) = _host.GetVolumeSpace(_scanRoot);
-        return new { isElevated = _host.IsElevated, volume = _scanRoot, freeBytes = free, totalBytes = total, historyReset = HistoryReset() };
+        return new { isElevated = _host.IsElevated, volume = _scanRoot, freeBytes = free, totalBytes = total, historyReset = HistoryReset(),
+            startScreen = _startScreen };
     }
+
+    /// <summary>Asks the UI to open <paramref name="screen"/> (null: stay where it is); sent when a later launch is forwarded here.</summary>
+    public void Navigate(string? screen) => Emit("app.navigate", new { screen });
 
     // ---- scan ----
 

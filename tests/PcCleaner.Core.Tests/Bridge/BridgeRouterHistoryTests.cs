@@ -151,6 +151,41 @@ public class BridgeRouterHistoryTests : IDisposable
     public async Task AppInfo_NoHistory_ResetFalse() =>
         Assert.False(Result(await Make(null).HandleAsync(Req("app.info", null))).GetProperty("historyReset").GetBoolean());
 
+    [Fact]
+    public async Task AppInfo_IncludesStartScreen()
+    {
+        var withScreen = MakeWithStartScreen("gecmis");
+        Assert.Equal("gecmis", Result(await withScreen.HandleAsync(Req("app.info", null))).GetProperty("startScreen").GetString());
+
+        var none = Result(await Make(null).HandleAsync(Req("app.info", null))).GetProperty("startScreen");
+        Assert.Equal(JsonValueKind.Null, none.ValueKind);
+    }
+
+    [Fact]
+    public void Navigate_EmitsAppNavigate()
+    {
+        var r = Make(null);
+        var events = new List<string>();
+        r.EventEmitted += events.Add;
+
+        r.Navigate("uygulamalar");
+
+        var e = JsonDocument.Parse(Assert.Single(events)).RootElement;
+        Assert.Equal("app.navigate", e.GetProperty("event").GetString());
+        Assert.Equal("uygulamalar", e.GetProperty("data").GetProperty("screen").GetString());
+    }
+
+    private BridgeRouter MakeWithStartScreen(string startScreen)
+    {
+        var settings = new SettingsStore(Path.Combine(_dir, "settings.json"));
+        var env = new FakeEnvironmentInfo();
+        var prot = new ProtectionService(env, settings);
+        var pers = new PersonalDataClassifier(env);
+        var actions = new DiskActions(prot, pers, new FakeRecycleBin(), _ => true, _ => 0);
+        return new BridgeRouter(new DiskMapService(), actions, prot, pers, new FakeAppHost(), () => new FakeScanner(),
+            settings: settings, startScreen: startScreen);
+    }
+
     private sealed class ThrowingTasks(Exception e) : ITaskScheduler
     {
         public TaskState Query() => new(TaskPresence.Absent, null);

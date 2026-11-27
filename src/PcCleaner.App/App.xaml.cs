@@ -26,6 +26,12 @@ public partial class App : Application
     /// <summary>True only when this process created (and so owns) <see cref="_headlessMutex"/>.</summary>
     private bool _ownsHeadlessMutex;
 
+    private const string UiMutexName = @"Local\PCCleaner.UI";
+
+    /// <summary>Owned while this process is the user's window; later launches forward their screen here instead.</summary>
+    private Mutex? _uiMutex;
+    private InstancePipeServer? _pipeServer;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -123,9 +129,22 @@ public partial class App : Application
         _headlessMutex = null;
     }
 
+    /// <summary>Stops the forwarding pipe and releases the window mutex. Safe to call repeatedly.</summary>
+    private void ReleaseUiInstance()
+    {
+        _pipeServer?.Dispose();
+        _pipeServer = null;
+        if (_uiMutex is null) return;
+        try { _uiMutex.ReleaseMutex(); }
+        catch (ApplicationException) { /* not owned by the calling thread; closing the handle abandons it */ }
+        _uiMutex.Dispose();
+        _uiMutex = null;
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         ReleaseHeadlessMutex();
+        ReleaseUiInstance();
         base.OnExit(e);
     }
 
@@ -158,6 +177,27 @@ public partial class App : Application
             catch (ArgumentException) { /* already gone */ }
         }
 
+        string? startScreen = StartupArgs.TryGetScreen(args, out var screen) ? screen : null;
+        string? originalSid = StartupArgs.TryGetUserSid(args, out var sid) ? sid : null;
+        string userSid;
+        if (originalSid is not null) userSid = originalSid;
+        else
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            userSid = identity.User!.Value;
+        }
+
+        if (!SingleInstance.TryAcquire(UiMutexName, out _uiMutex))
+        {
+            // Another window is running: hand it the screen and leave without a window.
+            if (SingleInstance.TrySend(SingleInstance.PipeName(userSid), startScreen, TimeSpan.FromSeconds(2)))
+            {
+                Shutdown();
+                return;
+            }
+            // It did not answer (still starting, or not reachable): open a normal window without the lock.
+        }
+
         Directory.CreateDirectory(dataDir);
 
         var env = new WindowsEnvironmentInfo();
@@ -170,7 +210,6 @@ public partial class App : Application
         var recycleBin = new ShellRecycleBin();
         var recycleBinInfo = new ShellRecycleBinInfo();
         var actions = new DiskActions(protection, personal, recycleBin);
-        string? originalSid = StartupArgs.TryGetUserSid(args, out var sid) ? sid : null;
         var appHost = new AppHost(originalSid);
         var map = new DiskMapService();
 
@@ -202,35 +241,50 @@ public partial class App : Application
 
         var historyPath = Path.Combine(dataDir, "gecmis.db");
         var history = new HistoryService(new HistoryStore(historyPath), () => DateTime.UtcNow);
-        var schedule = CreateScheduleService(settingsStore, history, appHost, originalSid);
+        var schedule = CreateScheduleService(settingsStore, history, appHost, userSid);
 
         var router = new BridgeRouter(map, actions, protection, personal,
             appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore,
             suggestions: CreateSuggestions, apps: apps, history: history, historyBadPath: historyPath + ".bad",
-            schedule: schedule);
+            schedule: schedule, startScreen: startScreen);
         // Re-points the notification keys at this exe when the task exists but the app moved.
         _ = Task.Run(schedule.RefreshRegistration);
 
         // Elevated and non-elevated instances never share a WebView2 profile: the old instance's
         // browser processes may still hold the non-elevated folder right after an elevated relaunch.
         var host = new WebViewHost(router, WebViewDataFolder.Get(dataDir, appHost.IsElevated));
-        new MainWindow(host).Show();
+        var window = new MainWindow(host);
+        window.Show();
+
+        if (_uiMutex is not null)
+        {
+            try
+            {
+                _pipeServer = new InstancePipeServer(SingleInstance.PipeName(userSid), userSid, requested =>
+                    Dispatcher.InvokeAsync(() =>
+                    {
+                        window.BringToFront();
+                        router.Navigate(requested);
+                    }));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The pipe name is taken; later launches will open their own window.
+                System.Diagnostics.Debug.WriteLine($"Instance pipe not started: {ex.Message}");
+            }
+        }
     }
 
-    /// <param name="originalSid">The account that asked for an elevated relaunch; its task is the one shown and changed.</param>
+    /// <param name="userSid">
+    /// The user this window serves: the account that asked for an elevated relaunch, else the current one. Its task is
+    /// the one shown and changed.
+    /// </param>
     private static ScheduleService CreateScheduleService(SettingsStore settings, HistoryService history, AppHost appHost,
-        string? originalSid)
+        string userSid)
     {
         var exePath = Environment.ProcessPath!;
         var registration = new NotificationRegistration(Registry.CurrentUser.CreateSubKey(@"Software\Classes"), exePath,
             Path.Combine(AppContext.BaseDirectory, "notify.png"));
-        string userSid;
-        if (originalSid is not null) userSid = originalSid;
-        else
-        {
-            using var identity = WindowsIdentity.GetCurrent();
-            userSid = identity.User!.Value;
-        }
         return new ScheduleService(new WindowsTaskScheduler(), registration, new WindowsToastNotifier(NotificationRegistration.Aumid),
             settings, history, () => appHost.IsOtherAccount, exePath, userSid, () => DateTime.Now);
     }

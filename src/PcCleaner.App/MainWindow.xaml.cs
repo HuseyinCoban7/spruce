@@ -14,6 +14,16 @@ public partial class MainWindow : Window
         Closed += (_, _) => _host.Detach();
     }
 
+    /// <summary>Restores and raises the window when a later launch is forwarded to this one.</summary>
+    public void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Activate();
+        // Toggling Topmost raises the window even when Windows refuses to hand over the foreground.
+        Topmost = true;
+        Topmost = false;
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         try
