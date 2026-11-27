@@ -35,7 +35,8 @@ Yalnızca `http://localhost:<port>` ve `http://127.0.0.1:<port>` kabul edilir.
 - **Disk haritası:** salt okunur panel. Dosya türü halkası, en büyük klasörler/dosyalar ve son açılma yaşı grafiği;
   klasörlere girilebilir, öğeler Explorer'da açılabilir veya koruma listesine eklenebilir. Silme düğmesi yoktur.
 - **Uygulamalar:** kurulu programların listesi ve programı iz bırakmadan kaldırma (ayrıntılar aşağıda).
-- **Ayarlar:** eski dosya eşiği (3/6/12/24 ay) ve koruma listesi (girdileri listeden çıkarma).
+- **Geçmiş:** her taramada kaydedilen disk doluluğunun zaman grafiği, dönem seçici (1 ay / 3 ay / 1 yıl / Tümü) ve en çok büyüyen klasörler (ayrıntılar aşağıda).
+- **Ayarlar:** eski dosya eşiği (3/6/12/24 ay), zamanlanmış tarama sıklığı, bildirim eşikleri ve koruma listesi (girdileri listeden çıkarma).
 
 ## Öneriler ekranı
 
@@ -139,6 +140,45 @@ Uçtan uca doğrulama gerçek uygulamada (yetkisiz), yalnızca testin kendi olu�
 (`HKCU` kaldırma kaydı, kurulum ve Roaming klasörü, ayar anahtarı, Başlat menüsü kısayolu, açılış girdisi): kaldırıcı çalıştı,
 kalıntılar beklenen etiketlerle listelendi, varsayılan seçimle temizlenince 4 öğe gitti (1'i açılış girdisi, yedeklenerek),
 ayarlar ve ayar anahtarı yerinde kaldı, dosyalar Geri Dönüşüm Kutusu'nda göründü.
+
+## Geçmiş, zamanlanmış tarama ve bildirimler
+
+**Ne kaydedilir ve nerede:** Her tamamlanan tarama (arayüzden ya da zamanlanmış) `%LOCALAPPDATA%\PCCleaner\gecmis.db` dosyasına bir
+anlık görüntü yazar: zaman, sürücünün kullanılan ve toplam boyutu, klasör boyutları ve (biliniyorsa) program listesi.
+Dosya içeriği yalnızca bu bilgisayarda kalır, hiçbir yere gönderilmez. Saklama: son 30 gün her kayıt, sonrası haftada bir kayıt,
+2 yıldan eski kayıtlar silinir. Dosya bozulursa `gecmis.db.bad` adıyla kenara alınır ve Geçmiş ekranı bunu belirtip yeniden başlar.
+
+**Geçmiş ekranı:** Kullanılan alan grafiği (her nokta bir tarama), boş alan eşiği çizgisi ve seçilen dönemde en çok büyüyen
+klasörler (100 MB'tan küçük farklar listelenmez). Tek kayıt varken "İlk karşılaştırma bir sonraki taramadan sonra görünecek." yazar.
+
+**Zamanlanmış görev:** Ayarlar'dan ya da Öneriler ekranındaki karttan açılır. Görev Zamanlayıcı kök klasöründe tek bir görev oluşur:
+`PC Cleaner zamanlanmış tarama`. Eylemi `"<exe yolu>" --scan-headless`'tir; geçerli kullanıcı olarak, en düşük yetkiyle ve yalnızca
+oturum açıkken çalışır. Günlük: her gün 10:00; Haftalık: pazartesi 10:00; Aylık: her ayın 1'i 10:00. Bilgisayar o saatte kapalıysa ilk
+fırsatta çalışır, pilde de çalışır, düşük öncelikle ve en çok 2 saat sürer. Sessiz tarama pencere açmaz; günlüğü
+`%LOCALAPPDATA%\PCCleaner\Kayitlar\sessiz-tarama.log` dosyasındadır. Çıkış kodları: 0 başarılı, 1 tarama başarısız, 2 kayıt başarısız,
+3 başka sessiz tarama sürüyor. Uygulama başka bir konuma taşınırsa Ayarlar "Görev eski bir konumu gösteriyor" uyarısı ve "Onar" düğmesi gösterir.
+
+**Bildirimler:** Yalnızca zamanlanmış taramanın sonunda, bir önceki zamanlanmış kayıtla karşılaştırılarak üretilir. Üç tetikleyici vardır:
+disk belirlenen miktardan fazla büyüdüyse (5/10/20/50 GB), boş alan eşiğin altına düştüyse (25/50/100 GB) ve açılmayan program sayısı
+arttıysa (eşik "Eski dosya eşiği" ayarıdır). Her biri Ayarlar'dan ayrı ayrı kapatılabilir. Bildirime tıklamak uygulamayı Geçmiş
+ekranında açar (`pccleaner:gecmis`).
+
+**Kapatma:** Ayarlar'da sıklık "Kapalı" seçilince görev silinir ve bildirim kaydı kaldırılır; bu iki kayıt silinir:
+`HKCU\Software\Classes\pccleaner` ve `HKCU\Software\Classes\AppUserModelId\PcCleaner.App`. Bildirim eşikleri korunur.
+Uygulama başka bir Windows hesabıyla (örneğin yönetici hesabıyla) açıldıysa görev kaydı yapılamaz.
+
+**`PCCLEANER_DATA_DIR`:** Ayarlar, geçmiş veritabanı, günlük ve yedekler normalde `%LOCALAPPDATA%\PCCleaner` altındadır. Bu ortam
+değişkenine sürücü harfiyle başlayan tam bir yol verilirse (ör. `D:\PCCleanerVeri`; göreli, UNC ve cihaz yolları kabul edilmez)
+hepsi oraya yazılır. Deneme ve geliştirme için gerçek verilere dokunmamak amacıyla kullanılır. Görev Zamanlayıcı ve HKCU kayıtları
+her durumda gerçektir.
+
+**Elle kontrol listesi** (normal yetkiyle çalışan uygulamada; Görev Zamanlayıcı ve HKCU gerçek olduğundan otomatik testlerde yapılmaz):
+
+1. Öneriler ekranındaki kartta "Aç"a basın; Görev Zamanlayıcı'da `PC Cleaner zamanlanmış tarama` görevi (haftalık) görünmeli ve kart kaybolmalı.
+2. Ayarlar > Bildirimler'de "Deneme bildirimi gönder"e basın; Windows bildirimi görünmeli.
+3. Bildirime tıklayın; uygulama açılmalı (ya da açıksa öne gelmeli) ve Geçmiş ekranı görünmeli.
+4. Görevi Görev Zamanlayıcı'dan elle "Çalıştır"ın; tarama bitince (yaklaşık 1-2 dakika) Geçmiş ekranında yeni bir nokta belirmeli.
+5. Ayarlar'da sıklığı "Kapalı" yapın; görev Görev Zamanlayıcı'dan, iki HKCU anahtarı kayıt defterinden kalkmalı.
 
 ## Uygulama ikonu
 
