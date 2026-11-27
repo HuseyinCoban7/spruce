@@ -21,14 +21,14 @@ interface Loaded {
 }
 
 /** Uygulamalar: installed programs with search, sort and filter, and a detail panel on the right. */
-export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevate(): void; scanDoneCount: number }) {
-  const { bridge = defaultBridge, uninstall, onElevate, scanDoneCount } = props
+export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevate(): void; scanDoneCount: number; initialFilter?: Filter }) {
+  const { bridge = defaultBridge, uninstall, onElevate, scanDoneCount, initialFilter } = props
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [failed, setFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>('size')
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<Filter>(initialFilter ?? 'all')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const listBox = useRef<HTMLDivElement>(null)
   // Bumped to reload the list (retry, or a stale answer from the host); the effect below does the fetch.

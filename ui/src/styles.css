@@ -479,3 +479,17 @@ button.tb-bar:focus-visible { outline-offset: 4px; }
   .growth-row { grid-template-columns: minmax(0, 1fr) 84px; }
   .growth-bar { display: none; }
 }
+
+/* Schedule offer, schedule and notification cards */
+.offer { display: flex; flex-direction: column; gap: 8px; border-color: #1f5a54; }
+.offer-title { font-size: 15px; font-weight: 600; color: var(--text-strong); }
+.offer-actions { display: flex; gap: 10px; margin-top: 4px; }
+.field-error { color: var(--danger); font-size: 12.5px; }
+.panel.dim .notify-row { opacity: 0.6; }
+.notify-row { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+.notify-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.switch { position: relative; width: 38px; height: 22px; padding: 0; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--nav-text); transition: transform 0.15s; }
+.switch[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
+.switch[aria-checked='true']::after { background: var(--accent-ink); transform: translateX(16px); }
+.suggestions > .saved { padding: 0 4px; }

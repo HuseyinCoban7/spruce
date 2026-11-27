@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
 import { tr } from '../../strings/tr'
+import { NotificationsCard } from './NotificationsCard'
+import { ScheduleCard } from './ScheduleCard'
 
 const OPTIONS = [3, 6, 12, 24] as const
 
@@ -13,6 +15,7 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
   const [months, setMonths] = useState<number | null>(null)
   const [paths, setPaths] = useState<string[] | null>(null)
   const [saved, setSaved] = useState(false)
+  const [scheduleOn, setScheduleOn] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const savedTimer = useRef<number | undefined>(undefined)
   // Last value the backend accepted, and a counter so only the newest save may touch state.
@@ -129,6 +132,9 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
           </span>
         </div>
       </section>
+
+      <ScheduleCard bridge={bridge} onChange={setScheduleOn} />
+      <NotificationsCard bridge={bridge} scheduleOn={scheduleOn} />
 
       <section className="panel" aria-labelledby="settings-protection">
         <h2 id="settings-protection" className="panel-title">

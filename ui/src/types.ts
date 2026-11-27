@@ -4,4 +4,8 @@ export interface AppInfo {
   volume: string
   freeBytes: number
   totalBytes: number
+  /** Screen the host was asked to open at launch (from a notification), if any. */
+  startScreen?: string | null
+  /** True when the history database was corrupt and a fresh one was started. */
+  historyReset?: boolean
 }

@@ -152,3 +152,40 @@ test('clean.done while on another screen, then back, shows the result card with 
   await act(async () => {})
   expect(screen.getByRole('button', { name: tr.suggestions.rescan })).toBeInTheDocument()
 })
+
+test('startScreen gecmis opens history', async () => {
+  setup({ 'app.info': () => ({ ...INFO, startScreen: 'gecmis', historyReset: false }), 'history.get': () => ({ points: [], growth: null }) })
+  expect(await screen.findByRole('heading', { name: tr.history.heading })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: tr.nav.history })).toHaveAttribute('aria-current', 'page')
+})
+
+test('app.navigate uygulamalar opens apps with unused filter', async () => {
+  const fake = setup({
+    'apps.list': () => ({ generation: 1, apps: [], elevated: true, pending: [] }),
+    'settings.get': () => ({ staleThresholdMonths: 6 }),
+  })
+  await screen.findByText('C: 711,2 GB / 952,5 GB')
+  act(() => fake.emit('app.navigate', { screen: 'uygulamalar' }))
+  const chip = await screen.findByRole('button', { name: tr.apps.filter.unused(6) })
+  expect(chip).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: tr.nav.apps })).toHaveAttribute('aria-current', 'page')
+})
+
+test('unknown screen ignored', async () => {
+  const fake = setup()
+  await screen.findByText('C: 711,2 GB / 952,5 GB')
+  act(() => {
+    fake.emit('app.navigate', { screen: 'nope' })
+    fake.emit('app.navigate', { screen: null })
+  })
+  expect(screen.getByRole('button', { name: tr.nav.suggestions })).toHaveAttribute('aria-current', 'page')
+})
+
+test('historyReset shows notice once', async () => {
+  const user = userEvent.setup()
+  setup({ 'app.info': () => ({ ...INFO, startScreen: null, historyReset: true }) })
+  expect(await screen.findByText(tr.history.resetNotice)).toBeInTheDocument()
+  expect(screen.getAllByText(tr.history.resetNotice)).toHaveLength(1)
+  await user.click(screen.getByRole('button', { name: tr.toast.dismiss }))
+  expect(screen.queryByText(tr.history.resetNotice)).toBeNull()
+})

@@ -7,6 +7,7 @@ import type { CleanApi } from '../../shell/useClean'
 import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
 import { CategoryRow } from './CategoryRow'
+import { ScheduleOffer } from './ScheduleOffer'
 import { TONE } from './meta'
 import { CleanConfirm, CleanProgressCard, CleanResultCard } from './CleanFlow'
 import { ReviewPanel } from './ReviewPanel'
@@ -229,6 +230,7 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
       <p className="visually-hidden" role="status">
         {statusText}
       </p>
+      <ScheduleOffer bridge={bridge} />
 
       {busy && (
         <p className="note busy">

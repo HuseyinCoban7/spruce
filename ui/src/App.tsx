@@ -4,6 +4,7 @@ import { Apps } from './screens/Apps/Apps'
 import { History } from './screens/History/History'
 import DiskMap from './screens/DiskMap/DiskMap'
 import type { AppInfo } from './types'
+import type { Filter } from './screens/Apps/types'
 import Settings from './screens/Settings/Settings'
 import { Suggestions } from './screens/Suggestions/Suggestions'
 import { Sidebar, type Screen } from './shell/Sidebar'
@@ -20,6 +21,10 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
   const [diskMapPath, setDiskMapPath] = useState<string | null>(null)
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  // Filter the Apps screen opens with after a notification click; the key remounts it for each such navigation.
+  const [appsFilter, setAppsFilter] = useState<Filter | undefined>(undefined)
+  const [appsKey, setAppsKey] = useState(0)
   const scan = useScan(bridge)
   // App-level, like the scan: a clean's progress and result survive switching screens.
   const clean = useClean(bridge)
@@ -35,13 +40,36 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
   useEffect(() => {
     let live = true
     bridge.call<AppInfo>('app.info').then(
-      (i) => live && setInfo(i),
+      (i) => {
+        if (!live) return
+        setInfo(i)
+        openNamedScreen(i.startScreen)
+        if (i.historyReset) setNotice(tr.history.resetNotice)
+      },
       (e) => live && setError(errorText(e)),
     )
     return () => {
       live = false
     }
   }, [bridge])
+
+  useEffect(() => bridge.onEvent('app.navigate', (d) => openNamedScreen((d as { screen?: string | null } | null)?.screen)), [bridge])
+
+  function openNamedScreen(name: string | null | undefined) {
+    if (name === 'gecmis') {
+      setAppsFilter(undefined)
+      setScreen('history')
+    } else if (name === 'uygulamalar') {
+      setAppsFilter('unused')
+      setAppsKey((k) => k + 1)
+      setScreen('apps')
+    }
+  }
+
+  function navigate(next: Screen) {
+    setAppsFilter(undefined)
+    setScreen(next)
+  }
 
   function openFolderInDiskMap(path: string) {
     setDiskMapPath(path)
@@ -54,12 +82,20 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
 
   return (
     <div className="shell">
-      <Sidebar screen={screen} onNavigate={setScreen} info={info} onElevate={elevate} />
+      <Sidebar screen={screen} onNavigate={navigate} info={info} onElevate={elevate} />
       <div className="content">
         {error && (
           <div className="toast error" role="alert">
             <span>{error}</span>
             <button type="button" className="link" aria-label={tr.toast.dismiss} onClick={() => setError(null)}>
+              ✕
+            </button>
+          </div>
+        )}
+        {notice && (
+          <div className="toast info" role="status">
+            <span>{notice}</span>
+            <button type="button" className="link" aria-label={tr.toast.dismiss} onClick={() => setNotice(null)}>
               ✕
             </button>
           </div>
@@ -73,7 +109,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
             onInitialPathUsed={() => setDiskMapPath(null)}
           />
         )}
-        {screen === 'apps' && <Apps bridge={bridge} uninstall={uninstall} onElevate={elevate} scanDoneCount={scanDoneCount} />}
+        {screen === 'apps' && <Apps key={appsKey} bridge={bridge} uninstall={uninstall} onElevate={elevate} scanDoneCount={scanDoneCount} initialFilter={appsFilter} />}
         {screen === 'history' && <History bridge={bridge} onOpenFolder={openFolderInDiskMap} />}
         {screen === 'settings' && <Settings bridge={bridge} />}
       </div>
