@@ -22,6 +22,8 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
   const [error, setError] = useState<string | null>(null)
   const [testResult, setTestResult] = useState<boolean | null>(null)
   const current = useRef<NotifySettings | null>(null)
+  const confirmed = useRef<NotifySettings | null>(null)
+  const seq = useRef<Partial<Record<keyof NotifySettings, number>>>({})
 
   useEffect(() => {
     let live = true
@@ -29,6 +31,7 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
       (r) => {
         if (!live) return
         current.current = r
+        confirmed.current = r
         setS(r)
       },
       (e) => live && setError(errorText(e)),
@@ -38,18 +41,20 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
     }
   }, [bridge])
 
-  /** Saves only the changed field; on failure puts just that field back. */
+  /** Saves only the changed field. Per field, the newest request decides the error and rollback; a failure rolls back to the last value the host confirmed. */
   async function update(patch: Partial<NotifySettings>) {
-    const before = current.current
-    if (!before) return
+    if (!current.current || !confirmed.current) return
     const key = Object.keys(patch)[0] as keyof NotifySettings
-    current.current = { ...before, ...patch }
+    const mine = (seq.current[key] = (seq.current[key] ?? 0) + 1)
+    current.current = { ...current.current, ...patch }
     setS(current.current)
     setError(null)
     try {
       await bridge.call('settings.set', patch)
+      confirmed.current = { ...confirmed.current, ...patch }
     } catch (e) {
-      current.current = { ...current.current!, [key]: before[key] }
+      if (mine !== seq.current[key]) return // superseded: the newer request's result decides
+      current.current = { ...current.current!, [key]: confirmed.current[key] }
       setS(current.current)
       setError(errorText(e))
     }

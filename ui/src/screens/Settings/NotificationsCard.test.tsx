@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
 import { BridgeError } from '../../bridge'
@@ -79,4 +79,21 @@ test('no note when schedule on', async () => {
   setup(true)
   await screen.findByRole('switch', { name: tr.notifications.growth })
   expect(screen.queryByText(tr.notifications.needsSchedule)).toBeNull()
+})
+
+test('a superseded failing save does not roll back or show an error when the newer one succeeds', async () => {
+  const user = userEvent.setup()
+  let rejectFirst!: (e: Error) => void
+  let n = 0
+  const fake = setup(true, {
+    'settings.set': () => (++n === 1 ? new Promise((_, rej) => (rejectFirst = rej)) : {}),
+  })
+  // fakeBridge awaits non-Error values via Promise.resolve().then, so a returned promise is awaited too.
+  const g = await screen.findByRole('radiogroup', { name: tr.notifications.growth })
+  await user.click(within(g).getByRole('radio', { name: '20 GB' }))
+  await user.click(within(g).getByRole('radio', { name: '50 GB' }))
+  await act(async () => rejectFirst(new BridgeError('bad_request', 'x')))
+  expect(fake.callsTo('settings.set')).toBe(2)
+  expect(within(g).getByRole('radio', { name: '50 GB' })).toBeChecked()
+  expect(screen.queryByRole('alert')).toBeNull()
 })
