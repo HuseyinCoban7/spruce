@@ -20,6 +20,14 @@ function setup(view: HistoryView | ((p: { period: Period }) => unknown) = GROWN_
 test('shows empty state when there are no points', async () => {
   setup(EMPTY_VIEW)
   expect(await screen.findByText(tr.history.empty)).toBeInTheDocument()
+  expect(screen.queryByText(tr.history.emptyPeriod)).toBeNull()
+  expect(screen.queryByText(tr.history.growthTitle)).toBeNull()
+})
+
+test('period with no points but older records shows the period message', async () => {
+  setup({ ...EMPTY_VIEW, usedBytes: 400 * GB, freeBytes: 100 * GB })
+  expect(await screen.findByText(tr.history.emptyPeriod)).toBeInTheDocument()
+  expect(screen.queryByText(tr.history.empty)).toBeNull()
   expect(screen.queryByText(tr.history.growthTitle)).toBeNull()
 })
 

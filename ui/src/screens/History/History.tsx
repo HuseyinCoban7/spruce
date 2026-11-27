@@ -97,7 +97,8 @@ export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bri
         !error && <p className="muted">{tr.diskMap.loading}</p>
       ) : view.points.length === 0 ? (
         <section className="panel map-empty">
-          <p>{tr.history.empty}</p>
+          {/* usedBytes comes from the newest record overall: set means older records exist outside this period. */}
+          <p>{view.usedBytes === null ? tr.history.empty : tr.history.emptyPeriod}</p>
         </section>
       ) : (
         <>

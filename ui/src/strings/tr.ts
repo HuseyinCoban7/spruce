@@ -341,6 +341,7 @@ export const tr = {
     growthTitle: 'En çok büyüyen klasörler',
     compared: (from: string, to: string) => `${from} ile ${to} karşılaştırıldı`,
     empty: 'Henüz kayıt yok. İlk tarama bitince geçmiş burada görünecek.',
+    emptyPeriod: 'Bu dönemde kayıt yok. Daha uzun bir dönem seç.',
     single: 'İlk karşılaştırma bir sonraki taramadan sonra görünecek.',
     noComparable: 'Klasör karşılaştırması için aynı türde ikinci bir tarama gerekiyor.',
     noGrowth: "Bu dönemde 100 MB'tan fazla büyüyen klasör yok.",

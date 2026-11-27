@@ -69,10 +69,20 @@ test('test button shows success / failure text', async () => {
   expect(screen.queryByText(tr.notifications.testShown)).toBeNull()
 })
 
-test('dimmed note when schedule off', async () => {
-  setup(false)
+test('dimmed note when schedule off; test button disabled, settings still editable', async () => {
+  const user = userEvent.setup()
+  const fake = setup(false)
   expect(await screen.findByText(tr.notifications.needsSchedule)).toBeInTheDocument()
   expect(screen.getByRole('switch', { name: tr.notifications.growth })).toBeEnabled()
+  const testButton = screen.getByRole('button', { name: tr.notifications.test })
+  expect(testButton).toBeDisabled()
+  await user.click(testButton)
+  expect(fake.calls.some(([m]) => m === 'notifications.test')).toBe(false)
+})
+
+test('test button enabled when schedule on', async () => {
+  setup(true)
+  expect(await screen.findByRole('button', { name: tr.notifications.test })).toBeEnabled()
 })
 
 test('no note when schedule on', async () => {

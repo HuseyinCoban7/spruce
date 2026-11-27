@@ -158,7 +158,8 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
         <p className="muted">{s ? tr.notifications.unusedThreshold(s.staleThresholdMonths) : ''}</p>,
       )}
       <div className="seg-row">
-        <button type="button" onClick={() => void sendTest()}>
+        {/* Schedule off: notifications are not set up, and the keys a test would register are removed at next launch. */}
+        <button type="button" disabled={!scheduleOn} onClick={() => void sendTest()}>
           {tr.notifications.test}
         </button>
         <span className="saved" role="status">

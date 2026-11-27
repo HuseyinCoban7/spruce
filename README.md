@@ -156,7 +156,8 @@ klasörler (100 MB'tan küçük farklar listelenmez). Tek kayıt varken "İlk ka
 oturum açıkken çalışır. Günlük: her gün 10:00; Haftalık: pazartesi 10:00; Aylık: her ayın 1'i 10:00. Bilgisayar o saatte kapalıysa ilk
 fırsatta çalışır, pilde de çalışır, düşük öncelikle ve en çok 2 saat sürer. Sessiz tarama pencere açmaz; günlüğü
 `%LOCALAPPDATA%\PCCleaner\Kayitlar\sessiz-tarama.log` dosyasındadır. Çıkış kodları: 0 başarılı, 1 tarama başarısız, 2 kayıt başarısız,
-3 başka sessiz tarama sürüyor. Uygulama başka bir konuma taşınırsa Ayarlar "Görev eski bir konumu gösteriyor" uyarısı ve "Onar" düğmesi gösterir.
+3 başka sessiz tarama sürüyor, 4 `PCCLEANER_DATA_DIR` geçersiz (hiçbir şey okunmaz ya da yazılmaz, günlük de tutulmaz).
+Uygulama başka bir konuma taşınırsa Ayarlar "Görev eski bir konumu gösteriyor" uyarısı ve "Onar" düğmesi gösterir.
 
 **Bildirimler:** Yalnızca zamanlanmış taramanın sonunda, bir önceki zamanlanmış kayıtla karşılaştırılarak üretilir. Üç tetikleyici vardır:
 disk belirlenen miktardan fazla büyüdüyse (5/10/20/50 GB), boş alan eşiğin altına düştüyse (25/50/100 GB) ve açılmayan program sayısı
@@ -166,13 +167,16 @@ boş alan ve deneme bildirimleri Geçmiş ekranını (`pccleaner:gecmis`), açı
 
 **Kapatma:** Ayarlar'da sıklık "Kapalı" seçilince görev silinir ve bildirim kaydı kaldırılır; bu iki kayıt silinir:
 `HKCU\Software\Classes\pccleaner` ve `HKCU\Software\Classes\AppUserModelId\PcCleaner.App`. Bildirim eşikleri korunur.
+Görev uygulama dışından silinirse bu iki kayıt uygulamanın bir sonraki açılışında kaldırılır. Zamanlanmış tarama kapalıyken
+"Deneme bildirimi gönder" düğmesi devre dışıdır.
 Uygulama başka bir Windows hesabıyla (örneğin yönetici hesabıyla) açıldıysa görev kaydı yapılamaz.
 
 **`PCCLEANER_DATA_DIR`:** Ayarlar, geçmiş veritabanı, günlük ve yedekler normalde `%LOCALAPPDATA%\PCCleaner` altındadır. Bu ortam
 değişkenine sürücü harfi ve ters eğik çizgiyle başlayan mutlak bir yol verilirse (ör. `D:\PCCleanerVeri`) hepsi oraya yazılır.
-**Başka her değer sessizce yok sayılır** (düz eğik çizgili `D:/Veri`, göreli yol, UNC `\\sunucu\paylaşım`, `\\?\` cihaz yolu) ve
-gerçek `%LOCALAPPDATA%\PCCleaner` kullanılır; yani yanlış yazılmış bir değer gerçek verilerin içine yazar. Deneme ve geliştirmede
-ayarladıktan sonra `gecmis.db` dosyasının beklenen klasörde oluştuğunu doğrulayın. Görev Zamanlayıcı ve HKCU kayıtları
+Değişken tanımsız ya da boşsa `%LOCALAPPDATA%\PCCleaner` kullanılır. **Başka her değerde uygulama kapanır** (düz eğik çizgili
+`D:/Veri`, göreli yol, UNC `\\sunucu\paylaşım`, `\\?\` cihaz yolu): pencere bir hata iletisi gösterip kapanır, sessiz tarama 4
+koduyla çıkar; ikisi de hiçbir veri dosyası oluşturmaz ve gerçek `%LOCALAPPDATA%\PCCleaner` klasörüne asla geri dönmez. Deneme ve
+geliştirmede ayarladıktan sonra `gecmis.db` dosyasının beklenen klasörde oluştuğunu doğrulayın. Görev Zamanlayıcı ve HKCU kayıtları
 her durumda gerçektir.
 
 **Elle kontrol listesi** (normal yetkiyle çalışan uygulamada; Görev Zamanlayıcı ve HKCU gerçek olduğundan otomatik testlerde yapılmaz):
@@ -180,7 +184,8 @@ her durumda gerçektir.
 1. Öneriler ekranındaki kartta "Aç"a basın; Görev Zamanlayıcı'da `PC Cleaner zamanlanmış tarama` görevi (haftalık) görünmeli ve kart kaybolmalı.
 2. Ayarlar > Bildirimler'de "Deneme bildirimi gönder"e basın; Windows bildirimi görünmeli.
 3. Bildirime tıklayın; uygulama açılmalı (ya da açıksa öne gelmeli) ve Geçmiş ekranı görünmeli.
-4. Görevi Görev Zamanlayıcı'dan elle "Çalıştır"ın; tarama bitince (yaklaşık 1-2 dakika) Geçmiş ekranında yeni bir nokta belirmeli.
+4. Görevi Görev Zamanlayıcı'dan elle "Çalıştır"ın; tarama bitince (yaklaşık 1-2 dakika) Geçmiş ekranından çıkıp yeniden girin ya da
+   dönemi değiştirin: yeni nokta görünmeli. Sessiz tarama ayrı bir süreçte çalıştığı için açık ekran kendiliğinden yenilenmez.
 5. Ayarlar'da sıklığı "Kapalı" yapın; görev Görev Zamanlayıcı'dan, iki HKCU anahtarı kayıt defterinden kalkmalı.
 
 ## Uygulama ikonu
