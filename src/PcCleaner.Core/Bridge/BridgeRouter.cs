@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using PcCleaner.Core.Actions;
 using PcCleaner.Core.Apps;
+using PcCleaner.Core.History;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Scanning;
 using PcCleaner.Core.Settings;
@@ -40,11 +41,15 @@ public sealed partial class BridgeRouter
     /// suggestions.* methods fail with <c>internal</c> and no <c>suggestions.ready</c> event is sent.
     /// </param>
     /// <param name="apps">Uninstall service; null: the apps.* methods fail with <c>internal</c>.</param>
+    /// <param name="history">History service; null: history.get fails with <c>internal</c> and scans are not recorded.</param>
+    /// <param name="historyBadPath">The <c>.bad</c> file a corrupt database was moved to; used to announce a reset once.</param>
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
                         PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
                         string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null,
-                        UninstallService? apps = null)
+                        UninstallService? apps = null, HistoryService? history = null, string? historyBadPath = null)
     {
+        _history = history;
+        _historyBadPath = historyBadPath;
         _apps = apps;
         if (apps is not null) apps.EventRaised += Emit;
         _settings = settings;
@@ -100,6 +105,7 @@ public sealed partial class BridgeRouter
         "suggestions.get" => Task.Run(GetSuggestions),
         "suggestions.clean" => Task.Run(() => StartClean(p)),
         "suggestions.emptyRecycleBin" => Task.Run(EmptyRecycleBin),
+        "history.get" => Task.Run(() => HistoryGet(p)),
         "apps.list" => Task.Run(() => AppsList(p)),
         "apps.uninstall" => Task.Run(() => AppsUninstall(p)),
         "apps.stopWaiting" => Task.Run(() => AppsStopWaiting(p)),
@@ -115,7 +121,7 @@ public sealed partial class BridgeRouter
     private object AppInfo()
     {
         var (free, total) = _host.GetVolumeSpace(_scanRoot);
-        return new { isElevated = _host.IsElevated, volume = _scanRoot, freeBytes = free, totalBytes = total };
+        return new { isElevated = _host.IsElevated, volume = _scanRoot, freeBytes = free, totalBytes = total, historyReset = HistoryReset() };
     }
 
     // ---- scan ----
@@ -147,9 +153,11 @@ public sealed partial class BridgeRouter
             if (scanner is FallbackScanner fs) fs.FallbackStarted += reason => Emit("scan.fallback", new { reason });
             var r = await scanner.ScanAsync(_scanRoot, progress, CancellationToken.None);
             _map.SetResult(r);
+            var recorded = RecordHistory(r);
             // Suggestions are ready before scan.done; a failed build never costs the scan its scan.done.
             var generation = BuildSuggestions(r);
             EndScan();
+            if (recorded) Emit("history.updated", new { });
             if (generation is { } g) Emit("suggestions.ready", new { generation = g });
             Emit("scan.done", new
             {
