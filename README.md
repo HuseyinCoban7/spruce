@@ -160,16 +160,19 @@ fırsatta çalışır, pilde de çalışır, düşük öncelikle ve en çok 2 sa
 
 **Bildirimler:** Yalnızca zamanlanmış taramanın sonunda, bir önceki zamanlanmış kayıtla karşılaştırılarak üretilir. Üç tetikleyici vardır:
 disk belirlenen miktardan fazla büyüdüyse (5/10/20/50 GB), boş alan eşiğin altına düştüyse (25/50/100 GB) ve açılmayan program sayısı
-arttıysa (eşik "Eski dosya eşiği" ayarıdır). Her biri Ayarlar'dan ayrı ayrı kapatılabilir. Bildirime tıklamak uygulamayı Geçmiş
-ekranında açar (`pccleaner:gecmis`).
+arttıysa (eşik "Eski dosya eşiği" ayarıdır). Her biri Ayarlar'dan ayrı ayrı kapatılabilir. Bildirime tıklamak uygulamayı ilgili ekranda açar: disk büyümesi,
+boş alan ve deneme bildirimleri Geçmiş ekranını (`pccleaner:gecmis`), açılmayan programlar bildirimi Uygulamalar ekranını
+"Kullanılmayan" süzgeciyle (`pccleaner:uygulamalar`) açar.
 
 **Kapatma:** Ayarlar'da sıklık "Kapalı" seçilince görev silinir ve bildirim kaydı kaldırılır; bu iki kayıt silinir:
 `HKCU\Software\Classes\pccleaner` ve `HKCU\Software\Classes\AppUserModelId\PcCleaner.App`. Bildirim eşikleri korunur.
 Uygulama başka bir Windows hesabıyla (örneğin yönetici hesabıyla) açıldıysa görev kaydı yapılamaz.
 
 **`PCCLEANER_DATA_DIR`:** Ayarlar, geçmiş veritabanı, günlük ve yedekler normalde `%LOCALAPPDATA%\PCCleaner` altındadır. Bu ortam
-değişkenine sürücü harfiyle başlayan tam bir yol verilirse (ör. `D:\PCCleanerVeri`; göreli, UNC ve cihaz yolları kabul edilmez)
-hepsi oraya yazılır. Deneme ve geliştirme için gerçek verilere dokunmamak amacıyla kullanılır. Görev Zamanlayıcı ve HKCU kayıtları
+değişkenine sürücü harfi ve ters eğik çizgiyle başlayan mutlak bir yol verilirse (ör. `D:\PCCleanerVeri`) hepsi oraya yazılır.
+**Başka her değer sessizce yok sayılır** (düz eğik çizgili `D:/Veri`, göreli yol, UNC `\\sunucu\paylaşım`, `\\?\` cihaz yolu) ve
+gerçek `%LOCALAPPDATA%\PCCleaner` kullanılır; yani yanlış yazılmış bir değer gerçek verilerin içine yazar. Deneme ve geliştirmede
+ayarladıktan sonra `gecmis.db` dosyasının beklenen klasörde oluştuğunu doğrulayın. Görev Zamanlayıcı ve HKCU kayıtları
 her durumda gerçektir.
 
 **Elle kontrol listesi** (normal yetkiyle çalışan uygulamada; Görev Zamanlayıcı ve HKCU gerçek olduğundan otomatik testlerde yapılmaz):
