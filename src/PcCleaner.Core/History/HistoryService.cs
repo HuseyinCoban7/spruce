@@ -105,6 +105,9 @@ public sealed class HistoryService(HistoryStore store, Func<DateTime> clock)
 
     public IReadOnlyList<ProgramUsage>? Programs(long id) => store.Programs(id);
 
+    /// <summary>True when this process found the database unreadable and set it aside (see <see cref="HistoryStore.ResetFromCorrupt"/>).</summary>
+    public bool ResetFromCorrupt => store.ResetFromCorrupt;
+
     public string? GetState(string key) => store.GetState(key);
 
     public void SetState(string key, string? value) => store.SetState(key, value);

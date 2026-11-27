@@ -12,6 +12,9 @@ namespace PcCleaner.Core.Hosting;
 public static class HeadlessExit
 {
     public const int Ok = 0, ScanFailed = 1, SaveFailed = 2, AlreadyRunning = 3;
+
+    /// <summary><c>PCCLEANER_DATA_DIR</c> is set but not a fully qualified drive path; nothing was read or written.</summary>
+    public const int InvalidDataDir = 4;
 }
 
 /// <summary>
@@ -64,6 +67,9 @@ public sealed class HeadlessScan(Func<IDiskScanner> scanner, string root, Func<(
             return HeadlessExit.SaveFailed;
         }
 
+        if (history.ResetFromCorrupt)
+            log.Append("History database was unreadable; set aside as gecmis.db.bad and started fresh");
+
         var shown = 0;
         try { shown = Notify(current, id); }
         catch (Exception e)
@@ -92,14 +98,23 @@ public sealed class HeadlessScan(Func<IDiskScanner> scanner, string root, Func<(
         var result = TriggerEvaluator.Evaluate(new TriggerInput(
             current, prev, prev is null ? null : history.Programs(prev.Id), growth, settings(),
             LowSpaceNotified: history.GetState(LowSpaceKey) == "1", NowUtc: current.TakenUtc));
-        history.SetState(LowSpaceKey, result.LowSpaceNotified ? "1" : null);
 
         var shown = 0;
+        var lowSpaceShown = false;
         foreach (var toast in result.Toasts)
         {
-            if (notifier.Show(toast)) shown++;
+            if (notifier.Show(toast))
+            {
+                shown++;
+                if (toast.Kind == TriggerKind.LowSpace) lowSpaceShown = true;
+            }
             else log.Append($"Notification {toast.Kind} not shown");
         }
+
+        // A low-space toast that never reached the screen is retried next run: keep the previous flag.
+        var lowSpaceToastRaised = result.Toasts.Any(t => t.Kind == TriggerKind.LowSpace);
+        if (!lowSpaceToastRaised || lowSpaceShown)
+            history.SetState(LowSpaceKey, result.LowSpaceNotified ? "1" : null);
         return shown;
     }
 }

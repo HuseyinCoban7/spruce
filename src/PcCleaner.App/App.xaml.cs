@@ -41,7 +41,24 @@ public partial class App : Application
 
         if (StartupArgs.IsHeadless(e.Args))
         {
+            if (dataDir is null)
+            {
+                // Fail closed: an invalid override must never fall back to the real data folder, not even for the log.
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Shutdown(HeadlessExit.InvalidDataDir);
+                return;
+            }
             RunHeadless(dataDir);
+            return;
+        }
+
+        if (dataDir is null)
+        {
+            MessageBox.Show(
+                $"{DataDirectory.EnvVar} geçersiz: '{Environment.GetEnvironmentVariable(DataDirectory.EnvVar)}'. " +
+                @"Tam bir sürücü yolu olmalı (ör. D:\PCCleanerVeri). Uygulama kapatılıyor.",
+                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
             return;
         }
 

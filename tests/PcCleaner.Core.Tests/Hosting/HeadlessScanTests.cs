@@ -93,15 +93,76 @@ public class HeadlessScanTests : IDisposable
         Assert.Equal(2, new HistoryStore(Db).Headers().Count);
     }
 
-    [Fact]
-    public async Task Run_PreviousFromOtherScannerFamily_NoGrowthRowsButStillComparesSpace()
+    /// <summary>Scans C:\ with one big folder, C:\Windows, of the given size, under the given scanner name.</summary>
+    private sealed class SizedScanner(string name, long windowsBytes) : IDiskScanner
     {
-        Assert.Equal(HeadlessExit.Ok, await Scan(free: 300 * Gib, elevated: true).RunAsync(CancellationToken.None));
+        public string Name => name;
+
+        public Task<ScanResult> ScanAsync(string rootPath, IProgress<ScanProgress>? progress, CancellationToken ct)
+        {
+            var root = new DirNode { Name = "C:", FullPath = @"C:\", SizeBytes = windowsBytes };
+            root.Children.Add(new DirNode { Name = "Windows", FullPath = @"C:\Windows", Parent = root, SizeBytes = windowsBytes });
+            return Task.FromResult(new ScanResult(root, [], TimeSpan.Zero, name));
+        }
+    }
+
+    /// <summary>
+    /// Folder growth is only named when the previous scheduled snapshot came from the same scanner family at the same
+    /// elevation; otherwise the growth toast still fires (it compares used space) but names no folder.
+    /// </summary>
+    [Theory]
+    [InlineData("MFT", true, "MFT", true, true)]
+    [InlineData("MFT", true, "FolderWalk", true, false)]
+    [InlineData("MFT", true, "MFT", false, false)]
+    [InlineData("FolderWalk", false, "FolderWalk", true, false)]
+    public async Task Run_GrowthToast_NamesFolderOnlyForSameFamilyAndElevation(
+        string firstScanner, bool firstElevated, string secondScanner, bool secondElevated, bool namesFolder)
+    {
+        Assert.Equal(HeadlessExit.Ok, await Scan(free: 300 * Gib, scanner: new SizedScanner(firstScanner, 10 * Gib),
+            elevated: firstElevated).RunAsync(CancellationToken.None));
         _now = _now.AddDays(1);
-        Assert.Equal(HeadlessExit.Ok, await Scan(free: 288 * Gib, elevated: false).RunAsync(CancellationToken.None));
+        Assert.Equal(HeadlessExit.Ok, await Scan(free: 280 * Gib, scanner: new SizedScanner(secondScanner, 30 * Gib),
+            elevated: secondElevated).RunAsync(CancellationToken.None));
 
         var toast = Assert.Single(_notifier.Shown);
         Assert.Equal(TriggerKind.Growth, toast.Kind);
+        Assert.Equal(namesFolder ? @"En çok: C:\Windows (+20,0 GB)" : "Ayrıntılar Geçmiş'te", toast.Body);
+    }
+
+    [Fact]
+    public async Task Run_LowSpaceToastNotShown_FlagNotPersisted_RetriedNextRun()
+    {
+        _notifier.Result = false;
+        Assert.Equal(HeadlessExit.Ok, await Scan(free: 20 * Gib).RunAsync(CancellationToken.None));
+        Assert.Null(History().GetState("lowSpaceNotified"));
+
+        _notifier.Result = true;
+        _now = _now.AddDays(1);
+        Assert.Equal(HeadlessExit.Ok, await Scan(free: 20 * Gib).RunAsync(CancellationToken.None));
+
+        Assert.Equal([TriggerKind.LowSpace, TriggerKind.LowSpace], _notifier.Shown.Select(t => t.Kind));
+        Assert.Equal("1", History().GetState("lowSpaceNotified"));
+    }
+
+    [Fact]
+    public async Task Run_CorruptHistory_ResetLogged()
+    {
+        var junk = new byte[4096];
+        new Random(1).NextBytes(junk);
+        File.WriteAllBytes(Db, junk);
+
+        Assert.Equal(HeadlessExit.Ok, await Scan(free: 300 * Gib).RunAsync(CancellationToken.None));
+
+        Assert.True(File.Exists(Db + ".bad"));
+        Assert.Single(LogText.Split('\n'), l => l.Contains("gecmis.db.bad"));
+    }
+
+    [Fact]
+    public async Task Run_HealthyHistory_NoResetLine()
+    {
+        Assert.Equal(HeadlessExit.Ok, await Scan(free: 300 * Gib).RunAsync(CancellationToken.None));
+
+        Assert.DoesNotContain(".bad", LogText);
     }
 
     [Fact]

@@ -94,4 +94,25 @@ public class StartupArgsTests
     [Fact]
     public void TryGetScreen_RejectsOverlongArgument() =>
         Assert.False(StartupArgs.TryGetScreen(["pccleaner:" + new string('a', 60)], out _));
+
+    /// <summary>A protocol launch (pccleaner:…) carries a URL from outside; no other flag on that command line is honoured.</summary>
+    [Theory]
+    [InlineData("pccleaner:gecmis")]
+    [InlineData("PCCleaner:x")]
+    [InlineData("pccleaner:")]
+    public void ProtocolArgument_DisablesOtherFlags(string protocolArg)
+    {
+        string[] args = [protocolArg, "--scan-headless", "--user-sid", "S-1-5-21-1-2-3-1001", "--wait-pid", "7"];
+
+        Assert.False(StartupArgs.IsHeadless(args));
+        Assert.False(StartupArgs.TryGetUserSid(args, out var sid));
+        Assert.Equal("", sid);
+        Assert.False(StartupArgs.TryGetWaitPid(args, out var pid));
+        Assert.Equal(0, pid);
+
+        string[] after = ["--scan-headless", "--user-sid", "S-1-5-21-1-2-3-1001", "--wait-pid", "7", protocolArg];
+        Assert.False(StartupArgs.IsHeadless(after));
+        Assert.False(StartupArgs.TryGetUserSid(after, out _));
+        Assert.False(StartupArgs.TryGetWaitPid(after, out _));
+    }
 }

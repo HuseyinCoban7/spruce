@@ -8,12 +8,13 @@ public static partial class StartupArgs
     private static partial Regex SidPattern();
 
     /// <summary>
-    /// Parses <c>--user-sid S-1-…</c>: the account that asked for the elevated relaunch. False (and "") when absent or
-    /// not a plain SID string.
+    /// Parses <c>--user-sid S-1-…</c>: the account that asked for the elevated relaunch. False (and "") when absent,
+    /// not a plain SID string, or on a protocol launch.
     /// </summary>
     public static bool TryGetUserSid(string[] args, out string sid)
     {
         sid = "";
+        if (IsProtocolLaunch(args)) return false;
         for (var i = 0; i < args.Length - 1; i++)
         {
             if (!string.Equals(args[i], "--user-sid", StringComparison.Ordinal)) continue;
@@ -24,11 +25,19 @@ public static partial class StartupArgs
         return false;
     }
 
-    /// <summary>True only for the exact <c>--scan-headless</c> argument.</summary>
-    public static bool IsHeadless(string[] args) => args.Contains("--scan-headless", StringComparer.Ordinal);
+    /// <summary>True only for the exact <c>--scan-headless</c> argument, and never on a protocol launch.</summary>
+    public static bool IsHeadless(string[] args) =>
+        !IsProtocolLaunch(args) && args.Contains("--scan-headless", StringComparer.Ordinal);
 
     private const string ScreenScheme = "pccleaner:";
     private const int MaxScreenArgLength = 64;
+
+    /// <summary>
+    /// A <c>pccleaner:</c> argument means the shell started us for a URL from outside: other flags on that
+    /// command line are never honoured.
+    /// </summary>
+    private static bool IsProtocolLaunch(string[] args) =>
+        args.Any(a => a.StartsWith(ScreenScheme, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Finds the first <c>pccleaner:&lt;screen&gt;</c> argument (scheme case-insensitive, one trailing "/" tolerated).
@@ -47,10 +56,11 @@ public static partial class StartupArgs
         return true;
     }
 
-    /// <summary>Parses <c>--wait-pid N</c>. False when absent, malformed or non-positive.</summary>
+    /// <summary>Parses <c>--wait-pid N</c>. False when absent, malformed, non-positive, or on a protocol launch.</summary>
     public static bool TryGetWaitPid(string[] args, out int pid)
     {
         pid = 0;
+        if (IsProtocolLaunch(args)) return false;
         for (var i = 0; i < args.Length - 1; i++)
         {
             if (!string.Equals(args[i], "--wait-pid", StringComparison.Ordinal)) continue;
