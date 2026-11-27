@@ -11,6 +11,8 @@ AppName=PC Cleaner
 AppVersion={#MyAppVersion}
 AppPublisher=PC Cleaner
 DefaultDirName={localappdata}\Programs\PC Cleaner
+; Fixed per-user folder: [InstallDelete] wipes {app}\wwwroot and {app}\runtimes, which must only ever be ours.
+DisableDirPage=yes
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\PcCleaner.App.exe
