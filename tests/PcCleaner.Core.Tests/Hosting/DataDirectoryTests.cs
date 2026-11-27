@@ -17,8 +17,9 @@ public class DataDirectoryTests
 
     [Theory]
     [InlineData("relative")]
-    [InlineData(@"\server\share")]
-    [InlineData(@"\?\C:\x")]
+    [InlineData(@"\\server\share")]
+    [InlineData(@"\\?\C:\x")]
+    [InlineData(@"\\?\UNC\s\x")]
     [InlineData("")]
     public void OtherValues_FallBackToDefault(string env) => Assert.Equal(Default, Resolve(env));
 
