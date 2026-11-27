@@ -23,6 +23,8 @@ public partial class App : Application
 
     /// <summary>Held for the whole headless run; a second <c>--scan-headless</c> sees it and exits.</summary>
     private Mutex? _headlessMutex;
+    /// <summary>True only when this process created (and so owns) <see cref="_headlessMutex"/>.</summary>
+    private bool _ownsHeadlessMutex;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -70,6 +72,7 @@ public partial class App : Application
         {
             log.Append($"Unhandled: {args.Exception}");
             args.Handled = true;
+            ReleaseHeadlessMutex();
             Shutdown(HeadlessExit.ScanFailed);
         };
 
@@ -84,9 +87,11 @@ public partial class App : Application
             catch (Exception ex) { log.Append($"Priority not lowered: {ex.Message}"); }
 
             _headlessMutex = new Mutex(true, HeadlessMutexName, out var created);
+            _ownsHeadlessMutex = created;
             if (!created)
             {
                 log.Append("Another headless scan is running; exiting");
+                ReleaseHeadlessMutex();
                 Shutdown(HeadlessExit.AlreadyRunning);
                 return;
             }
@@ -99,7 +104,29 @@ public partial class App : Application
             log.Append($"Headless scan failed to start: {ex}");
             code = HeadlessExit.ScanFailed;
         }
+        // Back on the dispatcher thread, the one that created and owns the mutex.
+        ReleaseHeadlessMutex();
         Shutdown(code);
+    }
+
+    /// <summary>Releases the headless mutex if this process owns it, then closes the handle. Safe to call repeatedly.</summary>
+    private void ReleaseHeadlessMutex()
+    {
+        if (_headlessMutex is null) return;
+        try
+        {
+            if (_ownsHeadlessMutex) _headlessMutex.ReleaseMutex();
+        }
+        catch (ApplicationException) { /* not owned by the calling thread; closing the handle abandons it */ }
+        _ownsHeadlessMutex = false;
+        _headlessMutex.Dispose();
+        _headlessMutex = null;
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        ReleaseHeadlessMutex();
+        base.OnExit(e);
     }
 
     private static HeadlessScan ComposeHeadless(string dataDir, RollingLog log)
