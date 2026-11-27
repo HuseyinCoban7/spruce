@@ -58,7 +58,7 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
       return
     }
     inFlight.current[key] = true
-    let next: { value: NotifySettings[typeof key] } | undefined = { value: value as NotifySettings[typeof key] }
+    let next: { value: unknown } | undefined = { value }
     try {
       while (next) {
         const sent = next.value
@@ -74,7 +74,7 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
           }
           // else: a newer value is waiting and is sent next; this error is dropped
         }
-        next = pending.current[key] as typeof next
+        next = pending.current[key]
         delete pending.current[key]
         if (next && next.value === confirmed.current![key]) next = undefined // nothing new for the host
       }
