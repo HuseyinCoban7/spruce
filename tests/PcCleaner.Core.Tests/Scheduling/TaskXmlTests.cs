@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Xml.Linq;
 using PcCleaner.Core.Scheduling;
 
@@ -92,5 +94,32 @@ public class TaskXmlTests
     {
         var xml = TaskXml.Build(ScheduleFrequency.Daily, Exe, Sid, Today).Replace("CalendarTrigger", "LogonTrigger");
         Assert.Null(TaskXml.Parse(xml));
+    }
+
+    /// <summary>Parses in memory only (NewTask + XmlText): nothing is ever registered or deleted.</summary>
+    [Theory]
+    [InlineData(ScheduleFrequency.Daily)]
+    [InlineData(ScheduleFrequency.Weekly)]
+    [InlineData(ScheduleFrequency.Monthly)]
+    public void Build_AllFrequencies_AcceptedByTaskSchedulerParser(ScheduleFrequency f)
+    {
+        var xml = TaskXml.Build(f, @"C:\Program Files\PC Cleaner\PcCleaner.exe", WindowsIdentity.GetCurrent().User!.Value, Today);
+        object? svc = null, def = null;
+        try
+        {
+            svc = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
+            ((dynamic)svc).Connect();
+            def = ((dynamic)svc).NewTask(0);
+            ((dynamic)def).XmlText = xml;
+
+            Assert.Equal(0, (int)((dynamic)def).Principal.RunLevel);
+            Assert.True((bool)((dynamic)def).Settings.StartWhenAvailable);
+            Assert.Equal(1, (int)((dynamic)def).Triggers.Count);
+        }
+        finally
+        {
+            if (def is not null) Marshal.ReleaseComObject(def);
+            if (svc is not null) Marshal.ReleaseComObject(svc);
+        }
     }
 }
