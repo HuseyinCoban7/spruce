@@ -6,3 +6,4 @@ ui/dist/
 src/PcCleaner.App/wwwroot/
 *.user
 .vs/
+artifacts/

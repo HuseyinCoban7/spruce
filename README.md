@@ -29,6 +29,43 @@ Geliştirme sırasında (yalnızca Debug derlemesi) arayüz Vite geliştirme sun
 `npm --prefix ui run dev` çalıştırıp `PCCLEANER_UI_URL=http://localhost:5173` ortam değişkenini ayarlayın.
 Yalnızca `http://localhost:<port>` ve `http://127.0.0.1:<port>` kabul edilir.
 
+## Kurulum
+
+PC Cleaner tek bir setup dosyasıyla kullanıcıya özel kurulur (`%LOCALAPPDATA%\Programs\PC Cleaner`); kurulum ve kaldırma
+yönetici izni (UAC) istemez.
+
+**Gereksinim:** [.NET 10 Masaüstü Çalışma Ortamı](https://dotnet.microsoft.com/download/dotnet/10.0) (Desktop Runtime x64).
+Setup'a gömülü değildir; kurulu değilse setup indirme bağlantısını gösterip durur.
+
+**Setup'ı üretme:**
+
+1. Inno Setup 6'yı bir kez kurun:
+   ```
+   winget install --id JRSoftware.InnoSetup -e --scope user
+   ```
+2. Depo kökünde derleme betiğini çalıştırın (arayüzü derler, uygulamayı yayımlar, setup'ı üretir):
+   ```
+   powershell -ExecutionPolicy Bypass -File .\build\setup.ps1
+   ```
+   Sonuç: `artifacts\PCCleaner-Setup-<sürüm>.exe` (sürüm `src/PcCleaner.App/PcCleaner.App.csproj` içindeki `<Version>`).
+   ISCC.exe başka bir yerdeyse `-IsccPath <yol>` ile verin.
+
+**Kurma:** `PCCleaner-Setup-<sürüm>.exe` dosyasını çalıştırın. Başlat menüsüne "PC Cleaner" kısayolu eklenir; masaüstü
+kısayolu isteğe bağlıdır (varsayılan kapalı). Son ekrandaki "PC Cleaner'ı başlat" kutusuyla program hemen açılır.
+
+**Görev çubuğuna sabitleme:** Başlat menüsündeki "PC Cleaner" kısayoluna sağ tıklayıp "Görev çubuğuna sabitle"yi seçin
+ya da program açıkken görev çubuğundaki simgesine sağ tıklayıp sabitleyin. Sabitlenen simge, açık pencere ve bildirimler
+tek simge altında toplanır.
+
+**Güncelleme:** Yeni sürümün setup'ını eskisinin üstüne kurun; aynı klasör kullanılır, ayarlar, geçmiş ve zamanlanmış tarama
+korunur. Program ya da sessiz tarama açıksa setup önce kapatmanızı ister.
+
+**Kaldırma:** Windows Ayarlar > Uygulamalar > Yüklü uygulamalar'dan "PC Cleaner"ı kaldırın (ya da Başlat menüsünden).
+Zamanlanmış tarama görevi ve bildirim kayıtları her zaman silinir. Kaldırıcı ardından "Geçmiş ve ayarlar da silinsin mi?"
+diye sorar (varsayılan **Hayır**); Evet derseniz `%LOCALAPPDATA%\PCCleaner` altındaki her şey silinir. Kaldırılan
+programların registry yedekleri (`Yedekler` klasörü) her durumda kalır. PC Cleaner kendi Uygulamalar ekranından kendini
+kaldıramaz.
+
 ## Ekranlar
 
 - **Öneriler:** açılışta otomatik tarama başlar; tarama bitince temizlik önerileri üç kategoride listelenir (ayrıntılar aşağıda).
