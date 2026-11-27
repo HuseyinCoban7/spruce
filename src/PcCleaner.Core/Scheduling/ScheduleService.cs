@@ -32,7 +32,20 @@ public sealed class ScheduleService(ITaskScheduler tasks, NotificationRegistrati
         }
 
         var offer = state == TaskPresence.Absent && !settings.Load().ScheduleOfferDismissed && !other;
-        return new ScheduleStatus(state, frequency, history?.LastScheduled()?.TakenUtc, mismatch, offer, other);
+        return new ScheduleStatus(state, frequency, LastRunUtc(), mismatch, offer, other);
+    }
+
+    /// <summary>A broken history database must not lock the schedule card.</summary>
+    private DateTime? LastRunUtc()
+    {
+        try
+        {
+            return history?.LastScheduled()?.TakenUtc;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     public void Set(ScheduleFrequency f)
@@ -48,16 +61,33 @@ public sealed class ScheduleService(ITaskScheduler tasks, NotificationRegistrati
             tasks.Register(TaskXml.Build(f, exePath, userSid, localNow()));
             registration.Register();
         }
+        settings.Update(s => s with { ScheduleOfferDismissed = true });
     }
 
     public void DismissOffer() => settings.Update(s => s with { ScheduleOfferDismissed = true });
 
-    /// <summary>Re-writes the notification keys when the task exists but the exe moved. Never throws.</summary>
-    public void RefreshRegistration()
+    /// <summary>
+    /// Brings the notification keys in line with the task at startup. Task gone: removes the keys.
+    /// Task runs this exe but the keys are stale: re-writes them. Task runs another exe, task state
+    /// unknown, or the app was opened as another account: leaves everything alone. Never throws.
+    /// </summary>
+    public void Reconcile()
     {
         try
         {
-            if (tasks.Query().Presence == TaskPresence.Registered && !registration.IsCurrent()) registration.Register();
+            if (isOtherAccount()) return;
+            var task = tasks.Query();
+            switch (task.Presence)
+            {
+                case TaskPresence.Absent:
+                    registration.Unregister();
+                    break;
+                case TaskPresence.Registered:
+                    var taskExe = task.Xml is null ? null : TaskXml.Parse(task.Xml)?.ExePath;
+                    if (string.Equals(taskExe, exePath, StringComparison.OrdinalIgnoreCase) && !registration.IsCurrent())
+                        registration.Register();
+                    break;
+            }
         }
         catch (Exception) { /* best effort */ }
     }

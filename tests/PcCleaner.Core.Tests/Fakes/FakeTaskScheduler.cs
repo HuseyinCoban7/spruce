@@ -5,11 +5,17 @@ namespace PcCleaner.Core.Tests.Fakes;
 public sealed class FakeTaskScheduler : ITaskScheduler
 {
     public TaskState State { get; set; } = new(TaskPresence.Absent, null);
+    public Exception? QueryFails { get; set; }
     public Exception? RegisterFails { get; set; }
     public Exception? DeleteFails { get; set; }
     public List<string> Calls { get; } = [];
 
-    public TaskState Query() { Calls.Add("Query"); return State; }
+    public TaskState Query()
+    {
+        Calls.Add("Query");
+        if (QueryFails is not null) throw QueryFails;
+        return State;
+    }
 
     public void Register(string xml)
     {

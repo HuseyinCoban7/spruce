@@ -10,7 +10,8 @@ public static class TaskXml
     private static readonly string[] MonthNames =
         ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-    public static string Build(ScheduleFrequency f, string exePath, string userSid, DateTime todayLocal)
+    /// <param name="nowLocal">Local time of registration; StartBoundary is the first run strictly after it.</param>
+    public static string Build(ScheduleFrequency f, string exePath, string userSid, DateTime nowLocal)
     {
         if (f == ScheduleFrequency.Off) throw new ArgumentException("Off has no task definition", nameof(f));
 
@@ -27,7 +28,7 @@ public static class TaskXml
             new XElement(Ns + "Task", new XAttribute("version", "1.2"),
                 Q("RegistrationInfo", Q("Description", "PC Cleaner sessiz disk taraması. Ayarlar'dan kapatılabilir.")),
                 Q("Triggers", Q("CalendarTrigger",
-                    Q("StartBoundary", todayLocal.Date.AddHours(10).ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)),
+                    Q("StartBoundary", NextRun(f, nowLocal).ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)),
                     Q("Enabled", "true"),
                     schedule)),
                 Q("Principals", Q("Principal", new XAttribute("id", "Author"),
@@ -44,6 +45,23 @@ public static class TaskXml
                     Q("Exec", Q("Command", exePath), Q("Arguments", "--scan-headless")))));
 
         return doc.Declaration + Environment.NewLine + doc.Root;
+    }
+
+    /// <summary>
+    /// The first 10:00 strictly after <paramref name="nowLocal"/> that the trigger matches. A boundary in
+    /// the past would make StartWhenAvailable run a scan the moment the task is registered.
+    /// </summary>
+    private static DateTime NextRun(ScheduleFrequency f, DateTime nowLocal)
+    {
+        var candidate = nowLocal.Date.AddHours(10);
+        bool Matches(DateTime d) => f switch
+        {
+            ScheduleFrequency.Weekly => d.DayOfWeek == DayOfWeek.Monday,
+            ScheduleFrequency.Monthly => d.Day == 1,
+            _ => true,
+        };
+        while (candidate <= nowLocal || !Matches(candidate)) candidate = candidate.AddDays(1);
+        return candidate;
     }
 
     /// <summary>Null for malformed XML or a trigger this app did not write.</summary>

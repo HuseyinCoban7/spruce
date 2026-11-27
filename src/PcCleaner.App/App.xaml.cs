@@ -247,8 +247,8 @@ public partial class App : Application
             appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore,
             suggestions: CreateSuggestions, apps: apps, history: history, historyBadPath: historyPath + ".bad",
             schedule: schedule, startScreen: startScreen);
-        // Re-points the notification keys at this exe when the task exists but the app moved.
-        _ = Task.Run(schedule.RefreshRegistration);
+        // Brings the notification keys in line with the task: removed when it is gone, re-pointed when the app moved.
+        _ = Task.Run(schedule.Reconcile);
 
         // Elevated and non-elevated instances never share a WebView2 profile: the old instance's
         // browser processes may still hold the non-elevated folder right after an elevated relaunch.

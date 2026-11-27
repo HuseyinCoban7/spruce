@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+using PcCleaner.Core.History;
 using PcCleaner.Core.Notifications;
 using PcCleaner.Core.Scheduling;
 using PcCleaner.Core.Settings;
@@ -26,6 +28,7 @@ public class ScheduleServiceTests : IDisposable
 
     public void Dispose()
     {
+        SqliteConnection.ClearAllPools();
         _reg.Dispose();
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
@@ -140,16 +143,132 @@ public class ScheduleServiceTests : IDisposable
     }
 
     [Fact]
-    public void RefreshRegistration_MovedExe_Rewrites()
+    public void Reconcile_SameExe_StaleKeys_Rewrites()
     {
         Registration(@"C:\Old\PcCleaner.exe").Register();
         _tasks.State = Registered(ScheduleFrequency.Daily);
         var reg = Registration();
         Assert.False(reg.IsCurrent());
 
-        Make(reg).RefreshRegistration();
+        Make(reg).Reconcile();
 
         Assert.True(reg.IsCurrent());
+    }
+
+    [Fact]
+    public void Reconcile_TaskAbsent_RemovesKeys()
+    {
+        var reg = Registration();
+        reg.Register();
+
+        Make(reg).Reconcile();
+
+        Assert.False(reg.IsCurrent());
+        Assert.Null(_reg.Key.OpenSubKey(NotificationRegistration.Scheme));
+        Assert.Null(_reg.Key.OpenSubKey(@"AppUserModelId\" + NotificationRegistration.Aumid));
+    }
+
+    [Fact]
+    public void Reconcile_OtherAccount_Untouched()
+    {
+        _other = true;
+        var reg = Registration();
+        reg.Register();
+
+        Make(reg).Reconcile();
+
+        Assert.True(reg.IsCurrent());
+        Assert.DoesNotContain("Register", _tasks.Calls);
+        Assert.DoesNotContain("Delete", _tasks.Calls);
+    }
+
+    [Fact]
+    public void Reconcile_TaskRunsOtherExe_Untouched()
+    {
+        var old = Registration(@"C:\Old\PcCleaner.exe");
+        old.Register();
+        _tasks.State = Registered(ScheduleFrequency.Weekly, @"C:\Old\PcCleaner.exe");
+
+        Make().Reconcile();
+
+        Assert.True(old.IsCurrent());
+        Assert.False(Registration().IsCurrent());
+    }
+
+    [Fact]
+    public void Reconcile_SameExeDifferentCase_StaleKeys_Rewrites()
+    {
+        _tasks.State = Registered(ScheduleFrequency.Monthly, Exe.ToUpperInvariant());
+        var reg = Registration();
+
+        Make(reg).Reconcile();
+
+        Assert.True(reg.IsCurrent());
+    }
+
+    [Fact]
+    public void Reconcile_Unknown_Untouched()
+    {
+        var reg = Registration();
+        reg.Register();
+        _tasks.State = new TaskState(TaskPresence.Unknown, null);
+
+        Make(reg).Reconcile();
+
+        Assert.True(reg.IsCurrent());
+    }
+
+    [Fact]
+    public void Reconcile_QueryThrows_DoesNotThrow()
+    {
+        var reg = Registration();
+        reg.Register();
+        _tasks.QueryFails = new InvalidOperationException("boom");
+
+        Make(reg).Reconcile();
+
+        Assert.True(reg.IsCurrent());
+    }
+
+    [Fact]
+    public void Set_StoresOfferDismissed()
+    {
+        var service = Make();
+        service.Set(ScheduleFrequency.Weekly);
+        service.Set(ScheduleFrequency.Off);
+
+        Assert.False(service.Get().OfferVisible);
+        Assert.True(_settings.Load().ScheduleOfferDismissed);
+    }
+
+    [Fact]
+    public void Set_Fails_OfferNotDismissed()
+    {
+        _tasks.RegisterFails = new ScheduleFailedException("boom");
+
+        Assert.Throws<ScheduleFailedException>(() => Make().Set(ScheduleFrequency.Daily));
+        Assert.False(_settings.Load().ScheduleOfferDismissed);
+    }
+
+    [Fact]
+    public void Get_HistoryThrows_LastRunNull()
+    {
+        var db = Path.Combine(_dir, "future.db");
+        using (var c = new SqliteConnection($"Data Source={db};Pooling=False"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "PRAGMA user_version=99";
+            cmd.ExecuteNonQuery();
+        }
+        var history = new HistoryService(new HistoryStore(db), () => Now.ToUniversalTime());
+        _tasks.State = Registered(ScheduleFrequency.Weekly);
+
+        var s = new ScheduleService(_tasks, Registration(), _notifier, _settings, history, () => _other, Exe, Sid, () => Now).Get();
+
+        Assert.Equal(TaskPresence.Registered, s.State);
+        Assert.Equal(ScheduleFrequency.Weekly, s.Frequency);
+        Assert.Null(s.LastRunUtc);
     }
 
     [Fact]
