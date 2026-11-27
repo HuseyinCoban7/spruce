@@ -9,6 +9,46 @@ public class SettingsStoreTests : IDisposable
     public void Dispose() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
     [Fact]
+    public void Load_OldFile_NewFieldsDefault()
+    {
+        Directory.CreateDirectory(_dir);
+        var f = Path.Combine(_dir, "s.json");
+        File.WriteAllText(f, """{"userProtectedPaths":["C:\\x"],"staleThresholdMonths":12}""");
+        var s = new SettingsStore(f).Load();
+        Assert.True(s.NotifyGrowth);
+        Assert.Equal(10, s.GrowthThresholdGb);
+        Assert.True(s.NotifyLowSpace);
+        Assert.Equal(50, s.LowSpaceThresholdGb);
+        Assert.True(s.NotifyUnusedApps);
+        Assert.False(s.ScheduleOfferDismissed);
+        Assert.Equal(12, s.StaleThresholdMonths);
+    }
+
+    [Fact]
+    public void LoadReadOnly_CorruptFile_KeepsFileAndReturnsDefaults()
+    {
+        Directory.CreateDirectory(_dir);
+        var f = Path.Combine(_dir, "s.json");
+        File.WriteAllText(f, "{bozuk");
+        var store = new SettingsStore(f);
+        var s = store.LoadReadOnly();
+        Assert.Equal(new AppSettings().StaleThresholdMonths, s.StaleThresholdMonths);
+        Assert.Empty(s.UserProtectedPaths);
+        Assert.Equal("{bozuk", File.ReadAllText(f));
+        Assert.False(File.Exists(f + ".bad"));
+        Assert.False(store.LoadedFromCorruptFile);
+    }
+
+    [Fact]
+    public void LoadReadOnly_MissingFile_Defaults()
+    {
+        var f = Path.Combine(_dir, "s.json");
+        var s = new SettingsStore(f).LoadReadOnly();
+        Assert.Equal(new AppSettings().GrowthThresholdGb, s.GrowthThresholdGb);
+        Assert.False(File.Exists(f));
+    }
+
+    [Fact]
     public void Load_MissingFile_ReturnsDefaults() =>
         Assert.Empty(new SettingsStore(Path.Combine(_dir, "s.json")).Load().UserProtectedPaths);
 

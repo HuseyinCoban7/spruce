@@ -94,7 +94,7 @@ public sealed partial class BridgeRouter
         "disk.openInExplorer" => Task.Run<object>(() => new { opened = _actions.OpenInExplorer(Path(p)) }),
         "protection.add" => Task.Run<object>(() => { _protection.AddUserPath(Path(p)); return new { }; }),
         "protection.remove" => Task.Run<object>(() => { _protection.RemoveUserPath(Path(p)); return new { }; }),
-        "settings.get" => Task.Run<object>(() => new { staleThresholdMonths = Settings().Load().StaleThresholdMonths }),
+        "settings.get" => Task.Run<object>(GetSettings),
         "settings.set" => Task.Run<object>(() => SetSettings(p)),
         "protection.list" => Task.Run<object>(() => new { paths = _protection.UserPaths }),
         "suggestions.get" => Task.Run(GetSuggestions),
@@ -320,14 +320,77 @@ public sealed partial class BridgeRouter
 
     private SettingsStore Settings() => _settings ?? throw new BridgeException("internal", "Settings store not configured");
 
+    private static readonly int[] AllowedGrowthGb = [5, 10, 20, 50];
+    private static readonly int[] AllowedLowSpaceGb = [25, 50, 100];
+
+    private object GetSettings()
+    {
+        var s = Settings().Load();
+        return new
+        {
+            staleThresholdMonths = s.StaleThresholdMonths,
+            notifyGrowth = s.NotifyGrowth,
+            growthThresholdGb = s.GrowthThresholdGb,
+            notifyLowSpace = s.NotifyLowSpace,
+            lowSpaceThresholdGb = s.LowSpaceThresholdGb,
+            notifyUnusedApps = s.NotifyUnusedApps,
+        };
+    }
+
+    /// <summary>Accepts one or more of the six settings; every field is validated before anything is written.</summary>
     private object SetSettings(JsonElement p)
     {
-        if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("staleThresholdMonths", out var v)
-            || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var months) || !AllowedStaleMonths.Contains(months))
-            throw new BridgeException("bad_request", "'staleThresholdMonths' must be 3, 6, 12 or 24");
-        Settings().Update(cur => cur with { StaleThresholdMonths = months });
+        if (p.ValueKind != JsonValueKind.Object) throw new BridgeException("bad_request", "params must be an object");
+        var changes = new List<Func<AppSettings, AppSettings>>();
+        foreach (var prop in p.EnumerateObject())
+        {
+            var v = prop.Value;
+            switch (prop.Name)
+            {
+                case "staleThresholdMonths":
+                    var months = AllowedInt(v, AllowedStaleMonths, "staleThresholdMonths", "3, 6, 12 or 24");
+                    changes.Add(c => c with { StaleThresholdMonths = months });
+                    break;
+                case "growthThresholdGb":
+                    var growth = AllowedInt(v, AllowedGrowthGb, "growthThresholdGb", "5, 10, 20 or 50");
+                    changes.Add(c => c with { GrowthThresholdGb = growth });
+                    break;
+                case "lowSpaceThresholdGb":
+                    var low = AllowedInt(v, AllowedLowSpaceGb, "lowSpaceThresholdGb", "25, 50 or 100");
+                    changes.Add(c => c with { LowSpaceThresholdGb = low });
+                    break;
+                case "notifyGrowth":
+                    var g = SettingBool(v, "notifyGrowth");
+                    changes.Add(c => c with { NotifyGrowth = g });
+                    break;
+                case "notifyLowSpace":
+                    var l = SettingBool(v, "notifyLowSpace");
+                    changes.Add(c => c with { NotifyLowSpace = l });
+                    break;
+                case "notifyUnusedApps":
+                    var u = SettingBool(v, "notifyUnusedApps");
+                    changes.Add(c => c with { NotifyUnusedApps = u });
+                    break;
+                default:
+                    throw new BridgeException("bad_request", $"unknown setting '{prop.Name}'");
+            }
+        }
+        if (changes.Count == 0) throw new BridgeException("bad_request", "at least one setting is required");
+        Settings().Update(cur => changes.Aggregate(cur, (acc, f) => f(acc)));
         return new { };
     }
+
+    private static int AllowedInt(JsonElement v, int[] allowed, string name, string hint)
+    {
+        if (v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var n) || !allowed.Contains(n))
+            throw new BridgeException("bad_request", $"'{name}' must be {hint}");
+        return n;
+    }
+
+    private static bool SettingBool(JsonElement v, string name) =>
+        v.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? v.GetBoolean()
+            : throw new BridgeException("bad_request", $"'{name}' must be a boolean");
 
     // ---- param helpers ----
 

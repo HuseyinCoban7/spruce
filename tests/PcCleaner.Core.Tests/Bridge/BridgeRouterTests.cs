@@ -197,6 +197,35 @@ public class BridgeRouterTests : IDisposable
     }
 
     [Fact]
+    public async Task SettingsSet_NotificationFields_Persist()
+    {
+        var m = Make();
+        await m.Router.HandleAsync(Req("settings.set", new { growthThresholdGb = 20, notifyLowSpace = false }));
+        var g = Result(await m.Router.HandleAsync(Req("settings.get", null)));
+        Assert.Equal(20, g.GetProperty("growthThresholdGb").GetInt32());
+        Assert.False(g.GetProperty("notifyLowSpace").GetBoolean());
+        Assert.Equal(6, g.GetProperty("staleThresholdMonths").GetInt32());
+        Assert.True(g.GetProperty("notifyGrowth").GetBoolean());
+        Assert.Equal(50, g.GetProperty("lowSpaceThresholdGb").GetInt32());
+        Assert.True(g.GetProperty("notifyUnusedApps").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("""{"growthThresholdGb":15}""")]
+    [InlineData("""{"lowSpaceThresholdGb":10}""")]
+    [InlineData("""{"notifyGrowth":"yes"}""")]
+    [InlineData("""{"foo":1}""")]
+    [InlineData("{}")]
+    [InlineData("""{"growthThresholdGb":20,"foo":1}""")]
+    [InlineData("""{"growthThresholdGb":20,"notifyGrowth":1}""")]
+    public async Task SettingsSet_InvalidValues_BadRequest(string p)
+    {
+        var m = Make();
+        Assert.Equal("bad_request", ErrCode(await m.Router.HandleAsync("{\"id\":\"1\",\"method\":\"settings.set\",\"params\":" + p + "}")));
+        Assert.Equal(JsonSerializer.Serialize(new AppSettings()), JsonSerializer.Serialize(m.Store.Load()));
+    }
+
+    [Fact]
     public async Task Settings_AndProtection_DoNotClobberEachOther()
     {
         var m = Make();

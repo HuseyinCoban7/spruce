@@ -53,4 +53,45 @@ public class StartupArgsTests
         Assert.False(StartupArgs.TryGetUserSid(args, out var sid));
         Assert.Equal("", sid);
     }
+
+    [Theory]
+    [InlineData(true, "--scan-headless")]
+    [InlineData(false, "--scan-headless=1")]
+    [InlineData(false, "-scan-headless")]
+    public void IsHeadless_ExactFlagOnly(bool expected, string arg) =>
+        Assert.Equal(expected, StartupArgs.IsHeadless([arg]));
+
+    [Fact]
+    public void IsHeadless_NoArgs_False() => Assert.False(StartupArgs.IsHeadless([]));
+
+    [Theory]
+    [InlineData("pccleaner:gecmis", "gecmis")]
+    [InlineData("PCCLEANER:GECMIS/", "gecmis")]
+    [InlineData("pccleaner:uygulamalar", "uygulamalar")]
+    public void TryGetScreen_AcceptsAllowListed(string arg, string expected)
+    {
+        Assert.True(StartupArgs.TryGetScreen([arg], out var screen));
+        Assert.Equal(expected, screen);
+        Assert.True(StartupArgs.TryGetScreen(["--x", arg, "--y"], out screen));
+        Assert.Equal(expected, screen);
+    }
+
+    [Theory]
+    [InlineData("pccleaner:")]
+    [InlineData("pccleaner:gecmis?x=1")]
+    [InlineData("pccleaner:gecmis/x")]
+    [InlineData("pccleaner://gecmis")]
+    [InlineData("pccleaner:../")]
+    [InlineData("pccleaner:%67ecmis")]
+    [InlineData("pccleaner:ayarlar")]
+    [InlineData("gecmis")]
+    public void TryGetScreen_RejectsEverythingOutsideAllowList(string arg)
+    {
+        Assert.False(StartupArgs.TryGetScreen([arg], out var screen));
+        Assert.Equal("", screen);
+    }
+
+    [Fact]
+    public void TryGetScreen_RejectsOverlongArgument() =>
+        Assert.False(StartupArgs.TryGetScreen(["pccleaner:" + new string('a', 60)], out _));
 }

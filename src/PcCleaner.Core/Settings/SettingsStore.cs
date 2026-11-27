@@ -45,16 +45,41 @@ public sealed class SettingsStore
             return new AppSettings(); // vanished between the check and the read
         }
 
+        var parsed = Parse(text);
+        if (parsed is null)
+        {
+            LoadedFromCorruptFile = true;
+            try { File.Move(_filePath, _filePath + ".bad", overwrite: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* keep defaults; next Save overwrites */ }
+            return new AppSettings();
+        }
+        return parsed;
+    }
+
+    /// <summary>Null when <paramref name="text"/> is not valid settings JSON; an empty/"null" document yields defaults.</summary>
+    private static AppSettings? Parse(string text)
+    {
         try
         {
             var s = JsonSerializer.Deserialize<AppSettings>(text, Json);
             return s is null ? new AppSettings() : s with { UserProtectedPaths = s.UserProtectedPaths ?? new() };
         }
-        catch (JsonException)
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// Defaults when the file is missing, corrupt or unreadable. Never writes, moves or flags anything, so a
+    /// headless or background reader cannot disturb the user's file (unlike <see cref="Load"/>).
+    /// </summary>
+    public AppSettings LoadReadOnly()
+    {
+        try
         {
-            LoadedFromCorruptFile = true;
-            try { File.Move(_filePath, _filePath + ".bad", overwrite: true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* keep defaults; next Save overwrites */ }
+            if (!File.Exists(_filePath)) return new AppSettings();
+            return Parse(File.ReadAllText(_filePath)) ?? new AppSettings();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
             return new AppSettings();
         }
     }
