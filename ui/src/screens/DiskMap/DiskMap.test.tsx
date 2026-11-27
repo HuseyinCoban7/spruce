@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { BridgeError } from '../../bridge'
 import { formatBytes } from '../../format'
 import type { ScanState } from '../../shell/useScan'
@@ -236,4 +236,32 @@ test('retry after a failed first load of a custom scan root asks for that root a
   await waitFor(() => expect(fake.callsTo('disk.children')).toBe(2))
   expect(fake.calls[1]).toEqual(['disk.children', { path: 'D:\\' }])
   expect(await screen.findByRole('alert')).toHaveTextContent(tr.error.not_found)
+})
+
+test('initialPath loads crumbs to that folder', async () => {
+  const onUsed = vi.fn()
+  const fake = fakeBridge({
+    'disk.children': (p: { path: string }) =>
+      ({ ...LISTINGS, 'C:\\Users\\Ali': EMPTY_LISTING })[p.path] ?? new BridgeError('not_found', p.path),
+  })
+  render(<DiskMap bridge={fake.bridge} scan={DONE} initialPath={'C:\\Users\\Ali'} onInitialPathUsed={onUsed} />)
+  await screen.findByText(tr.diskMap.emptyFolder)
+  expect(fake.calls).toEqual([['disk.children', { path: 'C:\\Users\\Ali' }]])
+  expect(within(crumbs()).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['C:\\', 'Users', 'Ali'])
+  expect(within(crumbs()).getByRole('button', { name: 'Users' })).toBeInTheDocument()
+  expect(within(crumbs()).getByText('Ali')).toHaveAttribute('aria-current', 'page')
+  await waitFor(() => expect(onUsed).toHaveBeenCalledOnce())
+})
+
+test('initialPath not_found falls back to root with notice', async () => {
+  const onUsed = vi.fn()
+  const fake = fakeBridge({
+    'disk.children': (p: { path: string }) => LISTINGS[p.path] ?? new BridgeError('not_found', p.path),
+  })
+  render(<DiskMap bridge={fake.bridge} scan={DONE} initialPath={'C:\\Gone\\Folder'} onInitialPathUsed={onUsed} />)
+  expect(await screen.findByRole('button', { name: 'Users' })).toBeInTheDocument()
+  expect(screen.getByText(tr.history.folderMissing)).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(within(crumbs()).getByText('C:\\')).toHaveAttribute('aria-current', 'page')
+  await waitFor(() => expect(onUsed).toHaveBeenCalledOnce())
 })

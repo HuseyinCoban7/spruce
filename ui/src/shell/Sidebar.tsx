@@ -1,14 +1,15 @@
 import type { JSX } from 'react'
 import type { AppInfo } from '../types'
 import { tr } from '../strings/tr'
-import { AppsIcon, BoltIcon, DonutIcon, GearIcon, SparkleIcon } from './icons'
+import { AppsIcon, BoltIcon, ClockIcon, DonutIcon, GearIcon, SparkleIcon } from './icons'
 
-export type Screen = 'suggestions' | 'diskmap' | 'apps' | 'settings'
+export type Screen = 'suggestions' | 'diskmap' | 'apps' | 'history' | 'settings'
 
 const ITEMS: Array<{ id: Screen; label: string; icon: () => JSX.Element }> = [
   { id: 'suggestions', label: tr.nav.suggestions, icon: SparkleIcon },
   { id: 'diskmap', label: tr.nav.diskMap, icon: DonutIcon },
   { id: 'apps', label: tr.nav.apps, icon: AppsIcon },
+  { id: 'history', label: tr.nav.history, icon: ClockIcon },
   { id: 'settings', label: tr.nav.settings, icon: GearIcon },
 ]
 

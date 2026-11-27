@@ -444,3 +444,38 @@ button.tb-bar:focus-visible { outline-offset: 4px; }
   .ap-panel:not(.empty) { position: fixed; inset: 0; z-index: 10; top: 0; margin: 0; overflow-y: auto; border-radius: 0; background: var(--bg); padding: 20px 16px; }
   .ap-back { display: inline-block; }
 }
+
+/* ---------- History ---------- */
+.screen.history { max-width: 1040px; gap: 16px; }
+.hist-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
+.hist-head h1 { margin: 0; }
+.hist-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.hist-card { display: flex; flex-direction: column; gap: 4px; padding: 14px 18px; border-radius: var(--radius-card); background: var(--panel); border: 1px solid var(--border); }
+.hist-label { color: var(--muted); font-size: 12.5px; }
+.hist-value { color: var(--text-strong); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hist-value.grow { color: var(--warn); }
+.hist-value.shrink { color: var(--age-0); }
+.hist-sub { color: var(--muted); font-size: 12px; }
+.hist-hint { font-weight: 400; }
+.usage-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.chart-area { fill: var(--accent); fill-opacity: 0.12; stroke: none; }
+.chart-line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.chart-axis { fill: var(--muted); font-size: 11px; }
+.chart-threshold-label { fill: var(--danger); }
+.chart-dot { fill: var(--panel); stroke: var(--accent); stroke-width: 2; cursor: default; }
+.chart-dot.latest { fill: var(--accent); }
+.chart-dot:hover, .chart-dot:focus-visible { stroke: var(--text-strong); }
+.chart-tip rect { fill: var(--panel-2); stroke: var(--border); }
+.chart-tip text { fill: var(--text-strong); font-size: 11.5px; }
+.growth-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.growth-row { display: grid; grid-template-columns: minmax(0, 1fr) 140px 84px; align-items: center; gap: 14px; width: 100%; padding: 8px 10px; background: transparent; text-align: left; }
+.growth-row:hover:not(:disabled) { background: var(--panel-2); }
+.growth-path { min-width: 0; overflow-wrap: anywhere; }
+.growth-bar { height: 8px; border-radius: 4px; background: var(--hover); overflow: hidden; }
+.growth-bar span { display: block; height: 100%; border-radius: 4px; background: var(--warn); }
+.growth-delta { color: var(--warn); font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
+@media (max-width: 760px) {
+  .hist-cards { grid-template-columns: minmax(0, 1fr); }
+  .growth-row { grid-template-columns: minmax(0, 1fr) 84px; }
+  .growth-bar { display: none; }
+}

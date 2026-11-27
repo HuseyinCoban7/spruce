@@ -1,5 +1,6 @@
 // Single home for every user-visible string in the UI.
 import { formatBytes, type Age } from '../format'
+import type { Period } from '../screens/History/types'
 
 // Keyed by the exact ScanResult.ScannerName values sent by the host.
 const scannerNames: Record<string, string> = {
@@ -7,6 +8,8 @@ const scannerNames: Record<string, string> = {
   FolderWalk: 'Klasör taraması',
   'FolderWalk (MFT unavailable)': 'Klasör taraması (hızlı tarama kullanılamadı)',
 }
+
+const kindNames = { Manual: 'elle', Scheduled: 'zamanlanmış' }
 
 const seconds = (s: number) => s.toFixed(1).replace('.', ',')
 
@@ -26,6 +29,7 @@ export const tr = {
     suggestions: 'Öneriler',
     diskMap: 'Disk haritası',
     apps: 'Uygulamalar',
+    history: 'Geçmiş',
     settings: 'Ayarlar',
   },
   shell: {
@@ -323,6 +327,28 @@ export const tr = {
     skippedTitle: (n: number) => `${n.toLocaleString('tr-TR')} öğe atlandı`,
     keptTitle: 'Kalan (senin seçmediğin):',
     openBackup: 'Yedek klasörünü aç',
+  },
+  history: {
+    heading: 'Geçmiş',
+    periodLabel: 'Dönem',
+    periods: { '1m': '1 ay', '3m': '3 ay', '1y': '1 yıl', all: 'Tümü' } as Record<Period, string>,
+    used: 'Dolu alan',
+    change: (period: Period): string => (period === 'all' ? 'Tüm geçmiş' : `Son ${tr.history.periods[period]}`),
+    free: 'Boş alan',
+    threshold: (gb: number) => `eşik ${gb.toLocaleString('tr-TR')} GB`,
+    chartTitle: 'Dolu alan',
+    chartHint: 'her nokta bir tarama',
+    growthTitle: 'En çok büyüyen klasörler',
+    compared: (from: string, to: string) => `${from} ile ${to} karşılaştırıldı`,
+    empty: 'Henüz kayıt yok. İlk tarama bitince geçmiş burada görünecek.',
+    single: 'İlk karşılaştırma bir sonraki taramadan sonra görünecek.',
+    noComparable: 'Klasör karşılaştırması için aynı türde ikinci bir tarama gerekiyor.',
+    noGrowth: "Bu dönemde 100 MB'tan fazla büyüyen klasör yok.",
+    folderMissing: 'Bu klasör son taramada yok.',
+    kind: kindNames,
+    pointLabel: (date: string, used: number, kind: 'Manual' | 'Scheduled') =>
+      `${date}: ${formatBytes(used)} dolu, ${kindNames[kind]} tarama`,
+    thresholdLine: 'Boş alan eşiği',
   },
   settings: {
     heading: 'Ayarlar',

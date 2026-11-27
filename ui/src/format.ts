@@ -64,3 +64,8 @@ export function shortDate(iso: string): string {
   const two = (n: number) => String(n).padStart(2, '0')
   return `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()}`
 }
+
+/** "12 Mart 2025" (Turkish, local time). */
+export function longDate(iso: string): string {
+  return new Date(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })
+}

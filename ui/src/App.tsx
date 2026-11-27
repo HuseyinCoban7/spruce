@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from './bridge'
 import { Apps } from './screens/Apps/Apps'
+import { History } from './screens/History/History'
 import DiskMap from './screens/DiskMap/DiskMap'
 import type { AppInfo } from './types'
 import Settings from './screens/Settings/Settings'
@@ -15,6 +16,8 @@ const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code])
 
 export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
   const [screen, setScreen] = useState<Screen>('suggestions')
+  // Folder the history screen asked the disk map to open; cleared once the map has used it.
+  const [diskMapPath, setDiskMapPath] = useState<string | null>(null)
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
   const scan = useScan(bridge)
@@ -40,6 +43,11 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
     }
   }, [bridge])
 
+  function openFolderInDiskMap(path: string) {
+    setDiskMapPath(path)
+    setScreen('diskmap')
+  }
+
   function elevate() {
     bridge.call('app.restartElevated').catch((e) => setError(errorText(e)))
   }
@@ -57,8 +65,16 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
           </div>
         )}
         {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} onRescan={scan.start} />}
-        {screen === 'diskmap' && <DiskMap bridge={bridge} scan={scan.state} />}
+        {screen === 'diskmap' && (
+          <DiskMap
+            bridge={bridge}
+            scan={scan.state}
+            initialPath={diskMapPath}
+            onInitialPathUsed={() => setDiskMapPath(null)}
+          />
+        )}
         {screen === 'apps' && <Apps bridge={bridge} uninstall={uninstall} onElevate={elevate} scanDoneCount={scanDoneCount} />}
+        {screen === 'history' && <History bridge={bridge} onOpenFolder={openFolderInDiskMap} />}
         {screen === 'settings' && <Settings bridge={bridge} />}
       </div>
     </div>

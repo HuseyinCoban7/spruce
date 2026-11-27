@@ -17,6 +17,20 @@ interface View {
   listing: Listing
 }
 
+/** Crumbs from the scan root down to `path` (every segment), or null when `path` is not inside the root. */
+function crumbsTo(rootPath: string, path: string): Crumb[] | null {
+  const trim = (s: string) => s.replace(/\\+$/, '')
+  const root = trim(rootPath)
+  if (path.toLowerCase() !== root.toLowerCase() && !path.toLowerCase().startsWith(root.toLowerCase() + '\\')) return null
+  const crumbs: Crumb[] = [{ name: rootPath, path: rootPath }]
+  let current = root
+  for (const name of path.slice(root.length).split('\\').filter(Boolean)) {
+    current += '\\' + name
+    crumbs.push({ name, path: current })
+  }
+  return crumbs
+}
+
 function errorText(e: unknown): string {
   return (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 }
@@ -26,7 +40,18 @@ function errorText(e: unknown): string {
  * as bars (folders drill down) and a last-used age histogram. Nothing here deletes or moves anything.
  * The app owns the scan; this screen only follows `scan` and loads the root once it is done.
  */
-export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bridge; scan: ScanState }) {
+export default function DiskMap({
+  bridge = defaultBridge,
+  scan,
+  initialPath = null,
+  onInitialPathUsed,
+}: {
+  bridge?: Bridge
+  scan: ScanState
+  /** Folder to open instead of the root once the scan result is ready (e.g. from the history screen). */
+  initialPath?: string | null
+  onInitialPathUsed?(): void
+}) {
   // Crumbs and listing are committed together, only after a successful load.
   const [view, setView] = useState<View | null>(null)
   const viewRef = useRef<View | null>(null)
@@ -42,7 +67,7 @@ export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bri
   const fail = useCallback((e: unknown) => setToast({ kind: 'error', text: errorText(e) }), [])
 
   const load = useCallback(
-    async (crumbs: Crumb[]) => {
+    async (crumbs: Crumb[], onNotFound?: () => void) => {
       const ticket = ++latest.current
       setLoading(true)
       setLoadError(null)
@@ -55,7 +80,8 @@ export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bri
         setWaiting(false)
       } catch (e) {
         if (ticket !== latest.current) return
-        if (e instanceof BridgeError && e.code === 'no_scan') setWaiting(true)
+        if (onNotFound && e instanceof BridgeError && e.code === 'not_found') onNotFound()
+        else if (e instanceof BridgeError && e.code === 'no_scan') setWaiting(true)
         // Nothing on screen yet: show the error in place of the dashboard, with a retry.
         else if (!viewRef.current) setLoadError({ text: errorText(e), crumbs })
         else fail(e)
@@ -69,10 +95,31 @@ export default function DiskMap({ bridge = defaultBridge, scan }: { bridge?: Bri
   // Each finished scan (a new `done` object) shows its root from the top.
   const done = scan.phase === 'done' ? scan.done : undefined
   const rootPath = done?.rootPath || DEFAULT_ROOT
+  // Read at scan-done time only: clearing it afterwards must not reload the root.
+  const startPath = useRef({ initialPath, onInitialPathUsed })
   useEffect(() => {
+    startPath.current = { initialPath, onInitialPathUsed }
+  })
+  useEffect(() => {
+    if (!done) return
+    const root = [{ name: rootPath, path: rootPath }]
+    const { initialPath: wanted, onInitialPathUsed: used } = startPath.current
     // Fetching from the host is the external sync; load() only flags `loading` before awaiting it.
-    // oxlint-disable-next-line react/set-state-in-effect
-    if (done) void load([{ name: rootPath, path: rootPath }])
+    if (!wanted) {
+      // oxlint-disable-next-line react/set-state-in-effect
+      void load(root)
+      return
+    }
+    const target = crumbsTo(rootPath, wanted)
+    const missing = () => {
+      setToast({ kind: 'info', text: tr.history.folderMissing })
+      void load(root)
+    }
+    if (target) void load(target, missing).then(() => used?.())
+    else {
+      missing()
+      used?.()
+    }
   }, [done, rootPath, load])
 
   // Post-action reloads read the folder the user is in *now*, not at click time.
