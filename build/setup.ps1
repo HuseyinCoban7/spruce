@@ -52,7 +52,9 @@ if (Test-Path -LiteralPath $publishDir) {
     Remove-Item -LiteralPath $publishDir -Recurse -Force
 }
 
-& dotnet publish (Join-Path $root 'src\PcCleaner.App') -c Release -o $publishDir
+# win-x64 puts the native WebView2Loader.dll and e_sqlite3.dll beside the exe instead of a runtimes\ tree;
+# the .NET 10 Desktop Runtime is a prerequisite, so the app stays framework-dependent.
+& dotnet publish (Join-Path $root 'src\PcCleaner.App') -c Release -r win-x64 --self-contained false -o $publishDir
 Assert-ExitCode 'dotnet publish'
 
 & $iscc "/DMyAppVersion=$version" (Join-Path $root 'installer\PCCleaner.iss')

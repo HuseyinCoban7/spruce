@@ -27,8 +27,18 @@ WizardStyle=modern
 [Languages]
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
+[Messages]
+; AppMutex hits: the window may be closed while a scheduled scan still runs in the background, so name both.
+SetupAppRunningError=PC Cleaner açık ya da arka planda tarama yapıyor.%n%nDevam etmek için PC Cleaner'ı kapat (arka plandaki taramanın bitmesini bekle) ve Tamam'a bas. Vazgeçmek için İptal'e bas.
+UninstallAppRunningError=PC Cleaner açık ya da arka planda tarama yapıyor.%n%nDevam etmek için PC Cleaner'ı kapat (arka plandaki taramanın bitmesini bekle) ve Tamam'a bas. Vazgeçmek için İptal'e bas.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+
+[InstallDelete]
+; Hashed UI bundles and the old runtimes\ folder from earlier builds would otherwise pile up across updates.
+Type: filesandordirs; Name: "{app}\wwwroot"
+Type: filesandordirs; Name: "{app}\runtimes"
 
 [Files]
 Source: "..\artifacts\publish\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -36,6 +46,11 @@ Source: "..\artifacts\publish\*"; DestDir: "{app}"; Flags: recursesubdirs ignore
 [Icons]
 Name: "{autoprograms}\PC Cleaner"; Filename: "{app}\PcCleaner.App.exe"; AppUserModelID: "PcCleaner.App"
 Name: "{autodesktop}\PC Cleaner"; Filename: "{app}\PcCleaner.App.exe"; AppUserModelID: "PcCleaner.App"; Tasks: desktopicon
+
+[Registry]
+; Fallback for an uninstall where the exe cannot run --uninstall-cleanup: never created here, only removed.
+Root: HKCU; Subkey: "Software\Classes\pccleaner"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\PcCleaner.App"; Flags: uninsdeletekey dontcreatekey
 
 [Run]
 Filename: "{app}\PcCleaner.App.exe"; Description: "PC Cleaner'ı başlat"; Flags: nowait postinstall skipifsilent
@@ -45,6 +60,10 @@ Filename: "{app}\PcCleaner.App.exe"; Description: "PC Cleaner'ı başlat"; Flags
 Filename: "{app}\PcCleaner.App.exe"; Parameters: "--uninstall-cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "CleanupTaskAndKeys"
 
 [Code]
+const
+  { FILE_ATTRIBUTE_REPARSE_POINT: junctions and symbolic links, which are removed, never descended. }
+  ReparsePointAttribute = $400;
+
 function DesktopRuntime10Installed(): Boolean;
 var
   FindRec: TFindRec;
@@ -88,7 +107,15 @@ begin
         if (FindRec.Name <> '.') and (FindRec.Name <> '..') and (CompareText(FindRec.Name, 'Yedekler') <> 0) then
         begin
           ItemPath := DataDir + '\' + FindRec.Name;
-          if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          if (FindRec.Attributes and ReparsePointAttribute) <> 0 then
+          begin
+            { Remove only the link itself; its target may lie outside the data folder. }
+            if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+              RemoveDir(ItemPath)
+            else
+              DeleteFile(ItemPath);
+          end
+          else if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
             DelTree(ItemPath, True, True, True)
           else
             DeleteFile(ItemPath);
@@ -98,10 +125,20 @@ begin
       FindClose(FindRec);
     end;
   end;
+  { Fails harmlessly while Yedekler (or anything that could not be deleted) remains. }
+  RemoveDir(DataDir);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    { Fallback for when the exe cannot run --uninstall-cleanup. The task may already be gone, so the result is ignored. }
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "PC Cleaner zamanlanmış tarama" /F', '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     if (not UninstallSilent) and
