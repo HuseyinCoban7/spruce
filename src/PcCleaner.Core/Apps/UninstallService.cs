@@ -90,6 +90,8 @@ public sealed class UninstallService
         get { lock (_gate) return _runningId is not null; }
     }
 
+    public AppList? CurrentApps => _catalog.Current;
+
     public AppList List() => _catalog.Refresh();
 
     /// <summary>
