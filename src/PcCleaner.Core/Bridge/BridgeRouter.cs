@@ -5,6 +5,7 @@ using PcCleaner.Core.Apps;
 using PcCleaner.Core.History;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Scanning;
+using PcCleaner.Core.Scheduling;
 using PcCleaner.Core.Settings;
 using PcCleaner.Core.Suggestions;
 
@@ -42,12 +43,15 @@ public sealed partial class BridgeRouter
     /// </param>
     /// <param name="apps">Uninstall service; null: the apps.* methods fail with <c>internal</c>.</param>
     /// <param name="history">History service; null: history.get fails with <c>internal</c> and scans are not recorded.</param>
+    /// <param name="schedule">Scheduled-scan service; null: schedule.* and notifications.test fail with <c>internal</c>.</param>
     /// <param name="historyBadPath">The <c>.bad</c> file a corrupt database was moved to; used to announce a reset once.</param>
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
                         PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
                         string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null,
-                        UninstallService? apps = null, HistoryService? history = null, string? historyBadPath = null)
+                        UninstallService? apps = null, HistoryService? history = null, string? historyBadPath = null,
+                        ScheduleService? schedule = null)
     {
+        _schedule = schedule;
         _history = history;
         _historyBadPath = historyBadPath;
         _apps = apps;
@@ -106,6 +110,10 @@ public sealed partial class BridgeRouter
         "suggestions.clean" => Task.Run(() => StartClean(p)),
         "suggestions.emptyRecycleBin" => Task.Run(EmptyRecycleBin),
         "history.get" => Task.Run(() => HistoryGet(p)),
+        "schedule.get" => Task.Run(() => ScheduleGet(p)),
+        "schedule.set" => Task.Run(() => ScheduleSet(p)),
+        "schedule.dismissOffer" => Task.Run(() => ScheduleDismissOffer(p)),
+        "notifications.test" => Task.Run(() => NotificationsTest(p)),
         "apps.list" => Task.Run(() => AppsList(p)),
         "apps.uninstall" => Task.Run(() => AppsUninstall(p)),
         "apps.stopWaiting" => Task.Run(() => AppsStopWaiting(p)),

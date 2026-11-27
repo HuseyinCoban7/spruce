@@ -4,7 +4,9 @@ using PcCleaner.Core.Actions;
 using PcCleaner.Core.Bridge;
 using PcCleaner.Core.History;
 using PcCleaner.Core.Safety;
+using PcCleaner.Core.Notifications;
 using PcCleaner.Core.Scanning;
+using PcCleaner.Core.Scheduling;
 using PcCleaner.Core.Settings;
 using PcCleaner.Core.Tests.Fakes;
 
@@ -18,11 +20,12 @@ public class BridgeRouterHistoryTests : IDisposable
 
     public void Dispose()
     {
+        foreach (var d in _toDispose) d.Dispose();
         SqliteConnection.ClearAllPools();
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
 
-    private BridgeRouter Make(HistoryService? history, string? badPath = null)
+    private BridgeRouter Make(HistoryService? history, string? badPath = null, ScheduleService? schedule = null)
     {
         var settings = new SettingsStore(Path.Combine(_dir, "settings.json"));
         var env = new FakeEnvironmentInfo();
@@ -30,7 +33,7 @@ public class BridgeRouterHistoryTests : IDisposable
         var pers = new PersonalDataClassifier(env);
         var actions = new DiskActions(prot, pers, new FakeRecycleBin(), _ => true, _ => 0);
         return new BridgeRouter(new DiskMapService(), actions, prot, pers, new FakeAppHost(), () => new FakeScanner(),
-            settings: settings, history: history, historyBadPath: badPath);
+            settings: settings, history: history, historyBadPath: badPath, schedule: schedule);
     }
 
     private HistoryService Service(string? file = null) => new(new HistoryStore(Path.Combine(_dir, file ?? "history.db")), () => DateTime.UtcNow);
@@ -147,4 +150,75 @@ public class BridgeRouterHistoryTests : IDisposable
     [Fact]
     public async Task AppInfo_NoHistory_ResetFalse() =>
         Assert.False(Result(await Make(null).HandleAsync(Req("app.info", null))).GetProperty("historyReset").GetBoolean());
+
+    private sealed class ThrowingTasks(Exception e) : ITaskScheduler
+    {
+        public TaskState Query() => new(TaskPresence.Absent, null);
+        public void Register(string xml) => throw e;
+        public void Delete() => throw e;
+    }
+
+    private ScheduleService Schedule(ITaskScheduler tasks, bool other = false)
+    {
+        var reg = new TestRegistryKey();
+        _toDispose.Add(reg);
+        return new ScheduleService(tasks, new NotificationRegistration(reg.Key, @"C:\A\P.exe", @"C:\A\i.ico"), new FakeNotifier(),
+            new SettingsStore(Path.Combine(_dir, "settings.json")), null, () => other, @"C:\A\P.exe", "S-1-5-21-1", () => new DateTime(2026, 11, 27));
+    }
+
+    private readonly List<IDisposable> _toDispose = [];
+
+    [Theory]
+    [InlineData("other_account", "Weekly")]
+    [InlineData("schedule_failed", "Weekly")]
+    [InlineData("bad_request", "weekly")]
+    [InlineData("bad_request", "Hourly")]
+    public async Task ScheduleSet_Errors_MapToCodes(string code, string frequency)
+    {
+        var svc = code switch
+        {
+            "other_account" => Schedule(new FakeTaskScheduler(), other: true),
+            "schedule_failed" => Schedule(new ThrowingTasks(new ScheduleFailedException("kapalı"))),
+            _ => Schedule(new FakeTaskScheduler()),
+        };
+        var json = await Make(null, schedule: svc).HandleAsync(Req("schedule.set", new { frequency }));
+
+        Assert.Equal(code, ErrCode(json));
+    }
+
+    [Fact]
+    public async Task ScheduleSet_Valid_ReturnsEmpty_AndNoService_IsInternal()
+    {
+        var tasks = new FakeTaskScheduler();
+        var ok = await Make(null, schedule: Schedule(tasks)).HandleAsync(Req("schedule.set", new { frequency = "Monthly" }));
+        Assert.Equal(JsonValueKind.Object, Result(ok).ValueKind);
+        Assert.Equal(TaskPresence.Registered, tasks.State.Presence);
+
+        Assert.Equal("internal", ErrCode(await Make(null).HandleAsync(Req("schedule.get", null))));
+    }
+
+    [Fact]
+    public async Task ScheduleGet_Shape()
+    {
+        var tasks = new FakeTaskScheduler { State = new TaskState(TaskPresence.Registered, TaskXml.Build(ScheduleFrequency.Weekly, @"C:\Other\P.exe", "S-1", new DateTime(2026, 11, 27))) };
+        var r = Result(await Make(null, schedule: Schedule(tasks)).HandleAsync(Req("schedule.get", null)));
+
+        Assert.Equal("Registered", r.GetProperty("state").GetString());
+        Assert.Equal("Weekly", r.GetProperty("frequency").GetString());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("lastRunUtc").ValueKind);
+        Assert.True(r.GetProperty("pathMismatch").GetBoolean());
+        Assert.False(r.GetProperty("offerVisible").GetBoolean());
+        Assert.False(r.GetProperty("otherAccount").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ScheduleDismissOffer_And_NotificationsTest()
+    {
+        var router = Make(null, schedule: Schedule(new FakeTaskScheduler()));
+        Assert.Equal(JsonValueKind.Object, Result(await router.HandleAsync(Req("schedule.dismissOffer", null))).ValueKind);
+        Assert.True(new SettingsStore(Path.Combine(_dir, "settings.json")).Load().ScheduleOfferDismissed);
+
+        Assert.True(Result(await router.HandleAsync(Req("notifications.test", null))).GetProperty("shown").GetBoolean());
+        Assert.Equal("bad_request", ErrCode(await router.HandleAsync(Req("schedule.set", new { frequency = "Daily", extra = 1 }))));
+    }
 }

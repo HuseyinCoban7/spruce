@@ -1,0 +1,168 @@
+using PcCleaner.Core.Notifications;
+using PcCleaner.Core.Scheduling;
+using PcCleaner.Core.Settings;
+using PcCleaner.Core.Tests.Fakes;
+
+namespace PcCleaner.Core.Tests.Scheduling;
+
+public class ScheduleServiceTests : IDisposable
+{
+    private const string Exe = @"C:\Apps\PcCleaner.exe";
+    private const string Sid = "S-1-5-21-1-2-3-1001";
+    private static readonly DateTime Now = new(2026, 11, 27, 9, 0, 0);
+
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "pcc-" + Guid.NewGuid());
+    private readonly TestRegistryKey _reg = new();
+    private readonly FakeTaskScheduler _tasks = new();
+    private readonly FakeNotifier _notifier = new();
+    private readonly SettingsStore _settings;
+    private bool _other;
+
+    public ScheduleServiceTests()
+    {
+        Directory.CreateDirectory(_dir);
+        _settings = new SettingsStore(Path.Combine(_dir, "settings.json"));
+    }
+
+    public void Dispose()
+    {
+        _reg.Dispose();
+        if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+    }
+
+    private NotificationRegistration Registration(string exe = Exe) => new(_reg.Key, exe, @"C:\Apps\icon.ico");
+
+    private ScheduleService Make(NotificationRegistration? registration = null, string exe = Exe) =>
+        new(_tasks, registration ?? Registration(), _notifier, _settings, null, () => _other, exe, Sid, () => Now);
+
+    private static TaskState Registered(ScheduleFrequency f, string exe = Exe) =>
+        new(TaskPresence.Registered, TaskXml.Build(f, exe, Sid, Now));
+
+    [Fact]
+    public void Get_Absent_OfferVisible()
+    {
+        var s = Make().Get();
+        Assert.Equal(TaskPresence.Absent, s.State);
+        Assert.True(s.OfferVisible);
+        Assert.Null(s.Frequency);
+    }
+
+    [Fact]
+    public void Get_Absent_Dismissed_NoOffer()
+    {
+        _settings.Update(x => x with { ScheduleOfferDismissed = true });
+        Assert.False(Make().Get().OfferVisible);
+    }
+
+    [Fact]
+    public void Get_OtherAccount_NoOfferAndFlag()
+    {
+        _other = true;
+        var s = Make().Get();
+        Assert.False(s.OfferVisible);
+        Assert.True(s.OtherAccount);
+    }
+
+    [Fact]
+    public void Get_Unknown_NoOffer()
+    {
+        _tasks.State = new TaskState(TaskPresence.Unknown, null);
+        var s = Make().Get();
+        Assert.Equal(TaskPresence.Unknown, s.State);
+        Assert.False(s.OfferVisible);
+    }
+
+    [Fact]
+    public void Get_RegisteredUnparseable_Unknown()
+    {
+        _tasks.State = new TaskState(TaskPresence.Registered, "garbage");
+        var s = Make().Get();
+        Assert.Equal(TaskPresence.Unknown, s.State);
+        Assert.False(s.OfferVisible);
+        Assert.Null(s.Frequency);
+    }
+
+    [Fact]
+    public void Get_Registered_FrequencyAndPathMismatch()
+    {
+        _tasks.State = Registered(ScheduleFrequency.Weekly, @"C:\Old\PcCleaner.exe");
+        var s = Make().Get();
+        Assert.Equal(TaskPresence.Registered, s.State);
+        Assert.Equal(ScheduleFrequency.Weekly, s.Frequency);
+        Assert.True(s.PathMismatch);
+
+        _tasks.State = Registered(ScheduleFrequency.Weekly, Exe.ToUpperInvariant());
+        Assert.False(Make().Get().PathMismatch);
+    }
+
+    [Fact]
+    public void Set_Weekly_RegistersTaskThenNotificationKeys()
+    {
+        var reg = Registration();
+        Make(reg).Set(ScheduleFrequency.Weekly);
+
+        Assert.Equal(["Register"], _tasks.Calls);
+        Assert.Equal(ScheduleFrequency.Weekly, TaskXml.Parse(_tasks.State.Xml!)!.Value.Frequency);
+        Assert.True(reg.IsCurrent());
+    }
+
+    [Fact]
+    public void Set_Off_DeletesTaskAndKeys()
+    {
+        var reg = Registration();
+        reg.Register();
+        Make(reg).Set(ScheduleFrequency.Off);
+
+        Assert.Equal(["Delete"], _tasks.Calls);
+        Assert.False(reg.IsCurrent());
+    }
+
+    [Fact]
+    public void Set_TaskFails_KeysUnchanged_Throws()
+    {
+        var reg = Registration();
+        var before = reg.IsCurrent();
+        _tasks.RegisterFails = new ScheduleFailedException("boom");
+
+        Assert.Throws<ScheduleFailedException>(() => Make(reg).Set(ScheduleFrequency.Daily));
+        Assert.Equal(before, reg.IsCurrent());
+    }
+
+    [Fact]
+    public void Set_OtherAccount_Throws_NothingCalled()
+    {
+        _other = true;
+        var reg = Registration();
+
+        Assert.Throws<OtherAccountException>(() => Make(reg).Set(ScheduleFrequency.Daily));
+        Assert.Empty(_tasks.Calls);
+        Assert.False(reg.IsCurrent());
+    }
+
+    [Fact]
+    public void RefreshRegistration_MovedExe_Rewrites()
+    {
+        Registration(@"C:\Old\PcCleaner.exe").Register();
+        _tasks.State = Registered(ScheduleFrequency.Daily);
+        var reg = Registration();
+        Assert.False(reg.IsCurrent());
+
+        Make(reg).RefreshRegistration();
+
+        Assert.True(reg.IsCurrent());
+    }
+
+    [Fact]
+    public void SendTest_RegistersAndShows()
+    {
+        var reg = Registration();
+        var shown = Make(reg).SendTest();
+
+        Assert.True(shown);
+        Assert.True(reg.IsCurrent());
+        var m = Assert.Single(_notifier.Shown);
+        Assert.Equal(NotificationText.TestTitle, m.Title);
+        Assert.Equal(NotificationText.TestBody, m.Body);
+        Assert.Equal("gecmis", m.Screen);
+    }
+}
