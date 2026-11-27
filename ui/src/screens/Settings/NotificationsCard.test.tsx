@@ -97,3 +97,77 @@ test('a superseded failing save does not roll back or show an error when the new
   expect(within(g).getByRole('radio', { name: '50 GB' })).toBeChecked()
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+// Host double: settings.set calls are deferred and settled by the test; records concurrency and the host's last value.
+function deferredHost() {
+  const resolvers: Array<{ ok(): void; fail(): void; value: number }> = []
+  let active = 0
+  let maxActive = 0
+  let hostValue = 10
+  const fake = setup(true, {
+    'settings.set': (p) => {
+      const value = (p as { growthThresholdGb: number }).growthThresholdGb
+      active++
+      maxActive = Math.max(maxActive, active)
+      return new Promise((res, rej) => {
+        resolvers.push({
+          value,
+          ok: () => {
+            active--
+            hostValue = value
+            res({})
+          },
+          fail: () => {
+            active--
+            rej(new BridgeError('bad_request', 'x'))
+          },
+        })
+      })
+    },
+  })
+  return { fake, resolvers, maxActive: () => maxActive, hostValue: () => hostValue }
+}
+
+test('newer fails, older succeeds: only one write in flight and UI matches the host', async () => {
+  const user = userEvent.setup()
+  const h = deferredHost()
+  const g = await screen.findByRole('radiogroup', { name: tr.notifications.growth })
+  await user.click(within(g).getByRole('radio', { name: '20 GB' }))
+  await user.click(within(g).getByRole('radio', { name: '50 GB' }))
+  expect(h.resolvers).toHaveLength(1) // 50 waits for 20
+  await act(async () => h.resolvers[0].ok())
+  expect(h.resolvers).toHaveLength(2)
+  await act(async () => h.resolvers[1].fail())
+  expect(h.maxActive()).toBe(1)
+  expect(h.hostValue()).toBe(20)
+  expect(within(g).getByRole('radio', { name: '20 GB' })).toBeChecked()
+  expect(screen.getByRole('alert')).toHaveTextContent(tr.error.bad_request)
+})
+
+test('both succeed in order: host and UI end on the newest value', async () => {
+  const user = userEvent.setup()
+  const h = deferredHost()
+  const g = await screen.findByRole('radiogroup', { name: tr.notifications.growth })
+  await user.click(within(g).getByRole('radio', { name: '20 GB' }))
+  await user.click(within(g).getByRole('radio', { name: '50 GB' }))
+  await user.click(within(g).getByRole('radio', { name: '5 GB' }))
+  await act(async () => h.resolvers[0].ok())
+  expect(h.resolvers.map((r) => r.value)).toEqual([20, 5]) // 50 was superseded while pending
+  await act(async () => h.resolvers[1].ok())
+  expect(h.maxActive()).toBe(1)
+  expect(h.hostValue()).toBe(5)
+  expect(within(g).getByRole('radio', { name: '5 GB' })).toBeChecked()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('failure rolls back to the confirmed value, not to a stale one', async () => {
+  const user = userEvent.setup()
+  const h = deferredHost()
+  const g = await screen.findByRole('radiogroup', { name: tr.notifications.growth })
+  await user.click(within(g).getByRole('radio', { name: '20 GB' }))
+  await act(async () => h.resolvers[0].ok())
+  await user.click(within(g).getByRole('radio', { name: '50 GB' }))
+  await act(async () => h.resolvers[1].fail())
+  expect(within(g).getByRole('radio', { name: '20 GB' })).toBeChecked()
+  expect(h.hostValue()).toBe(20)
+})

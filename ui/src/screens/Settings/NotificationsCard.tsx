@@ -23,7 +23,8 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
   const [testResult, setTestResult] = useState<boolean | null>(null)
   const current = useRef<NotifySettings | null>(null)
   const confirmed = useRef<NotifySettings | null>(null)
-  const seq = useRef<Partial<Record<keyof NotifySettings, number>>>({})
+  const inFlight = useRef<Partial<Record<keyof NotifySettings, boolean>>>({})
+  const pending = useRef<Partial<Record<keyof NotifySettings, { value: unknown }>>>({})
 
   useEffect(() => {
     let live = true
@@ -41,22 +42,44 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
     }
   }, [bridge])
 
-  /** Saves only the changed field. Per field, the newest request decides the error and rollback; a failure rolls back to the last value the host confirmed. */
+  /**
+   * Saves only the changed field. Writes are serialized per field: one settings.set in flight, only the latest
+   * pending value kept. So the host sees the writes in UI order and `confirmed` only moves forward.
+   */
   async function update(patch: Partial<NotifySettings>) {
     if (!current.current || !confirmed.current) return
     const key = Object.keys(patch)[0] as keyof NotifySettings
-    const mine = (seq.current[key] = (seq.current[key] ?? 0) + 1)
+    const value = patch[key]
     current.current = { ...current.current, ...patch }
     setS(current.current)
     setError(null)
+    if (inFlight.current[key]) {
+      pending.current[key] = { value }
+      return
+    }
+    inFlight.current[key] = true
+    let next: { value: NotifySettings[typeof key] } | undefined = { value: value as NotifySettings[typeof key] }
     try {
-      await bridge.call('settings.set', patch)
-      confirmed.current = { ...confirmed.current, ...patch }
-    } catch (e) {
-      if (mine !== seq.current[key]) return // superseded: the newer request's result decides
-      current.current = { ...current.current!, [key]: confirmed.current[key] }
-      setS(current.current)
-      setError(errorText(e))
+      while (next) {
+        const sent = next.value
+        next = undefined
+        try {
+          await bridge.call('settings.set', { [key]: sent })
+          confirmed.current = { ...confirmed.current!, [key]: sent }
+        } catch (e) {
+          if (!pending.current[key]) {
+            current.current = { ...current.current!, [key]: confirmed.current![key] }
+            setS(current.current)
+            setError(errorText(e))
+          }
+          // else: a newer value is waiting and is sent next; this error is dropped
+        }
+        next = pending.current[key] as typeof next
+        delete pending.current[key]
+        if (next && next.value === confirmed.current![key]) next = undefined // nothing new for the host
+      }
+    } finally {
+      inFlight.current[key] = false
     }
   }
 
