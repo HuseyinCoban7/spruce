@@ -1,12 +1,17 @@
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 using System.Windows;
+using Microsoft.Win32;
 using PcCleaner.Core.Actions;
 using PcCleaner.Core.Apps;
 using PcCleaner.Core.Bridge;
+using PcCleaner.Core.History;
 using PcCleaner.Core.Hosting;
+using PcCleaner.Core.Notifications;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Scanning;
+using PcCleaner.Core.Scheduling;
 using PcCleaner.Core.Settings;
 using PcCleaner.Core.Suggestions;
 
@@ -14,9 +19,23 @@ namespace PcCleaner.App;
 
 public partial class App : Application
 {
+    private const string HeadlessMutexName = @"Local\PCCleaner.Headless";
+
+    /// <summary>Held for the whole headless run; a second <c>--scan-headless</c> sees it and exits.</summary>
+    private Mutex? _headlessMutex;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        var dataDir = DataDirectory.Resolve(Environment.GetEnvironmentVariable,
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+        if (StartupArgs.IsHeadless(e.Args))
+        {
+            RunHeadless(dataDir);
+            return;
+        }
 
         DispatcherUnhandledException += (_, args) =>
         {
@@ -28,7 +47,7 @@ public partial class App : Application
 
         try
         {
-            Compose(e.Args);
+            Compose(e.Args, dataDir);
         }
         catch (Exception ex)
         {
@@ -39,9 +58,72 @@ public partial class App : Application
         }
     }
 
-    private void Compose(string[] args)
+    /// <summary>
+    /// The scheduled scan: no window, no WebView2, no MessageBox, settings only read. Every failure goes to the log and
+    /// ends the process with a <see cref="HeadlessExit"/> code.
+    /// </summary>
+    private async void RunHeadless(string dataDir)
     {
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var log = new RollingLog(Path.Combine(dataDir, "Kayitlar", "sessiz-tarama.log"));
+        DispatcherUnhandledException += (_, args) =>
+        {
+            log.Append($"Unhandled: {args.Exception}");
+            args.Handled = true;
+            Shutdown(HeadlessExit.ScanFailed);
+        };
 
+        int code;
+        try
+        {
+            try
+            {
+                using var self = Process.GetCurrentProcess();
+                self.PriorityClass = ProcessPriorityClass.BelowNormal;
+            }
+            catch (Exception ex) { log.Append($"Priority not lowered: {ex.Message}"); }
+
+            _headlessMutex = new Mutex(true, HeadlessMutexName, out var created);
+            if (!created)
+            {
+                log.Append("Another headless scan is running; exiting");
+                Shutdown(HeadlessExit.AlreadyRunning);
+                return;
+            }
+
+            // Off the UI thread: the catalog refresh and the folder walk are long synchronous stretches.
+            code = await Task.Run(() => ComposeHeadless(dataDir, log).RunAsync(CancellationToken.None));
+        }
+        catch (Exception ex)
+        {
+            log.Append($"Headless scan failed to start: {ex}");
+            code = HeadlessExit.ScanFailed;
+        }
+        Shutdown(code);
+    }
+
+    private static HeadlessScan ComposeHeadless(string dataDir, RollingLog log)
+    {
+        const string root = @"C:\";
+        Directory.CreateDirectory(dataDir);
+
+        var env = new WindowsEnvironmentInfo();
+        var settingsStore = new SettingsStore(Path.Combine(dataDir, "settings.json"));
+        // Load() would move a corrupt settings.json aside; only the window may change the user's settings.
+        var protection = new ProtectionService(env, settingsStore, readOnlySettings: true);
+        var appHost = new AppHost(null);
+        var elevated = appHost.IsElevated;
+        var catalog = Composition.CreateCatalog(env, protection, new RegistryUninstallInventory(), new WinRtStorePackages(),
+            new ShellLinkReader(), () => null, () => elevated, () => appHost.IsOtherAccount);
+        var history = new HistoryService(new HistoryStore(Path.Combine(dataDir, "gecmis.db")), () => DateTime.UtcNow);
+
+        return new HeadlessScan(() => ScannerSelector.Select(elevated, root), root, () => appHost.GetVolumeSpace(root),
+            () => catalog.Refresh().Apps, history, settingsStore.LoadReadOnly,
+            new WindowsToastNotifier(NotificationRegistration.Aumid), elevated, log, () => DateTime.UtcNow);
+    }
+
+    private void Compose(string[] args, string dataDir)
+    {
         // After an elevated relaunch, let the old instance release its WebView2 profile first.
         if (StartupArgs.TryGetWaitPid(args, out var pid))
         {
@@ -49,8 +131,6 @@ public partial class App : Application
             catch (ArgumentException) { /* already gone */ }
         }
 
-        var dataDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCCleaner");
         Directory.CreateDirectory(dataDir);
 
         var env = new WindowsEnvironmentInfo();
@@ -63,7 +143,8 @@ public partial class App : Application
         var recycleBin = new ShellRecycleBin();
         var recycleBinInfo = new ShellRecycleBinInfo();
         var actions = new DiskActions(protection, personal, recycleBin);
-        var appHost = new AppHost(StartupArgs.TryGetUserSid(args, out var userSid) ? userSid : null);
+        string? originalSid = StartupArgs.TryGetUserSid(args, out var sid) ? sid : null;
+        var appHost = new AppHost(originalSid);
         var map = new DiskMapService();
 
         // Created on first use, off the UI thread (resolving the npm / pip cache roots runs those tools); shared by the
@@ -92,13 +173,38 @@ public partial class App : Application
         var apps = Composition.CreateUninstallService(env, protection, personal, actions, recycleBin, recycleBinInfo, appHost, map, dataDir,
             () => cacheLocations.Value.Roots().Select(r => r.Path).ToList());
 
+        var historyPath = Path.Combine(dataDir, "gecmis.db");
+        var history = new HistoryService(new HistoryStore(historyPath), () => DateTime.UtcNow);
+        var schedule = CreateScheduleService(settingsStore, history, appHost, originalSid);
+
         var router = new BridgeRouter(map, actions, protection, personal,
             appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore,
-            suggestions: CreateSuggestions, apps: apps);
+            suggestions: CreateSuggestions, apps: apps, history: history, historyBadPath: historyPath + ".bad",
+            schedule: schedule);
+        // Re-points the notification keys at this exe when the task exists but the app moved.
+        _ = Task.Run(schedule.RefreshRegistration);
 
         // Elevated and non-elevated instances never share a WebView2 profile: the old instance's
         // browser processes may still hold the non-elevated folder right after an elevated relaunch.
         var host = new WebViewHost(router, WebViewDataFolder.Get(dataDir, appHost.IsElevated));
         new MainWindow(host).Show();
+    }
+
+    /// <param name="originalSid">The account that asked for an elevated relaunch; its task is the one shown and changed.</param>
+    private static ScheduleService CreateScheduleService(SettingsStore settings, HistoryService history, AppHost appHost,
+        string? originalSid)
+    {
+        var exePath = Environment.ProcessPath!;
+        var registration = new NotificationRegistration(Registry.CurrentUser.CreateSubKey(@"Software\Classes"), exePath,
+            Path.Combine(AppContext.BaseDirectory, "notify.png"));
+        string userSid;
+        if (originalSid is not null) userSid = originalSid;
+        else
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            userSid = identity.User!.Value;
+        }
+        return new ScheduleService(new WindowsTaskScheduler(), registration, new WindowsToastNotifier(NotificationRegistration.Aumid),
+            settings, history, () => appHost.IsOtherAccount, exePath, userSid, () => DateTime.Now);
     }
 }

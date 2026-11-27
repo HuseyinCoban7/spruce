@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <Content Include="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Toast icon (generated with app.ico by the ui "icon" npm script). -->
+    <Content Include="notify.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- A fresh clone has no wwwroot (it is build output of ui/): build the UI first so the window is never blank. -->

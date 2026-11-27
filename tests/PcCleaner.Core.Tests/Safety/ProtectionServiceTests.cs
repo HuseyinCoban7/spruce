@@ -69,6 +69,23 @@ public class ProtectionServiceTests : IDisposable
         Assert.Equal([@"C:\Keep"], new SettingsStore(file).Load().UserProtectedPaths);
     }
 
+    [Fact]
+    public void ReadOnlySettings_UsesUserPaths_NeverMovesCorruptFile()
+    {
+        var good = TempFile();
+        File.WriteAllText(good, """{"userProtectedPaths":["C:\\Keep"]}""");
+        Assert.NotNull(new ProtectionService(new FakeEnvironmentInfo(), new SettingsStore(good), readOnlySettings: true).Check(@"C:\Keep\a.txt"));
+
+        var corrupt = TempFile();
+        _files.Add(corrupt + ".bad");
+        File.WriteAllText(corrupt, "{ not json");
+        var store = new SettingsStore(corrupt);
+        _ = new ProtectionService(new FakeEnvironmentInfo(), store, readOnlySettings: true);
+        Assert.True(File.Exists(corrupt));
+        Assert.False(File.Exists(corrupt + ".bad"));
+        Assert.False(store.LoadedFromCorruptFile);
+    }
+
     // A transient lock at startup (AV, indexer) makes the lenient Load() return an empty list. A later save must
     // merge with what is on disk instead of overwriting the user's whole protection list.
     private (string File, ProtectionService Service) StartedWhileSettingsLocked(params string[] onDisk)

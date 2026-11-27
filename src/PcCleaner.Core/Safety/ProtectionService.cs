@@ -34,7 +34,11 @@ public sealed class ProtectionService
     private List<string> _userPaths;
     private Rule[] _userRules = [];
 
-    public ProtectionService(IEnvironmentInfo env, SettingsStore settings)
+    /// <param name="readOnlySettings">
+    /// Reads the user paths with <see cref="SettingsStore.LoadReadOnly"/>: a corrupt settings file is neither moved nor
+    /// flagged. For the headless scan, which must never touch the user's settings.
+    /// </param>
+    public ProtectionService(IEnvironmentInfo env, SettingsStore settings, bool readOnlySettings = false)
     {
         _settings = settings;
         _autoRules = BuildAutoRules(env);
@@ -53,7 +57,8 @@ public sealed class ProtectionService
         _windowsDir = Absolute(env.WindowsDir);
         if (_windowsDir is not null && !PathUtil.IsDriveRoot(_windowsDir)) _windowsTemp = Path.Combine(_windowsDir, "Temp");
 
-        _userPaths = _settings.Load().UserProtectedPaths.Select(Absolute).OfType<string>().ToList();
+        var loaded = readOnlySettings ? _settings.LoadReadOnly() : _settings.Load();
+        _userPaths = loaded.UserProtectedPaths.Select(Absolute).OfType<string>().ToList();
         RebuildUserRules();
     }
 
