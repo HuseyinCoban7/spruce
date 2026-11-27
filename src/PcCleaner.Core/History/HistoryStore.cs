@@ -276,20 +276,27 @@ public sealed class HistoryStore(string dbPath)
         }
     }
 
-    private void InitSchema()
+    private static int UserVersion(SqliteConnection conn, SqliteTransaction? tx)
     {
-        using var conn = OpenRaw();
-        using var tx = conn.BeginTransaction(deferred: false);
-
-        int version;
-        using (var cmd = Command(conn, tx, "PRAGMA user_version"))
-            version = Convert.ToInt32(cmd.ExecuteScalar());
-
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "PRAGMA user_version";
+        var version = Convert.ToInt32(cmd.ExecuteScalar());
         if (version > SchemaVersion)
             throw new NotSupportedException(
                 $"History database schema version {version} is newer than supported version {SchemaVersion}.");
+        return version;
+    }
 
-        if (version == 0)
+    private void InitSchema()
+    {
+        using var conn = OpenRaw();
+        // An existing schema is only read: no write lock, so a running snapshot write never delays first use.
+        if (UserVersion(conn, null) == SchemaVersion) return;
+
+        using var tx = conn.BeginTransaction(deferred: false);
+        // Re-read under the write lock: another process may have created the schema meanwhile.
+        if (UserVersion(conn, tx) == 0)
         {
             using var cmd = Command(conn, tx,
                 $"""

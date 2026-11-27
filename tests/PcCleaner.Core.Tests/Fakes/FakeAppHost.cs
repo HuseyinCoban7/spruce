@@ -10,6 +10,11 @@ public sealed class FakeAppHost : IAppHost
     public int RestartCalls { get; private set; }
     public bool RestartElevated() { RestartCalls++; return RestartResult; }
     public bool ThrowOnVolume { get; init; }
-    public (long Free, long Total) GetVolumeSpace(string root) =>
-        ThrowOnVolume ? throw new InvalidOperationException("volume boom") : (1_000, 5_000);
+    /// <summary>When set, <see cref="GetVolumeSpace"/> blocks until it is signalled.</summary>
+    public ManualResetEventSlim? VolumeGate { get; init; }
+    public (long Free, long Total) GetVolumeSpace(string root)
+    {
+        VolumeGate?.Wait();
+        return ThrowOnVolume ? throw new InvalidOperationException("volume boom") : (1_000, 5_000);
+    }
 }

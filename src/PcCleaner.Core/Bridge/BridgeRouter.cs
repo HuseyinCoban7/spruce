@@ -99,7 +99,7 @@ public sealed partial class BridgeRouter
 
     private Task<object> DispatchAsync(string method, JsonElement p) => method switch
     {
-        "app.info" => Task.FromResult<object>(AppInfo()),
+        "app.info" => Task.Run(AppInfo),
         "app.restartElevated" => Task.FromResult(RestartElevated()),
         "scan.start" => Task.FromResult(StartScan()),
         "disk.children" => Task.Run(() => Children(Path(p))),

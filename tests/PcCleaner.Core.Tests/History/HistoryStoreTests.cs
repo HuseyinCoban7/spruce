@@ -169,6 +169,31 @@ public class HistoryStoreTests : IDisposable
         Assert.Throws<NotSupportedException>(() => new HistoryStore(Db).Headers());
     }
 
+    /// <summary>
+    /// First use of an existing database only reads the schema version: it must not wait for a writer (another
+    /// process recording a snapshot) to finish.
+    /// </summary>
+    [Fact]
+    public void FirstUse_ExistingSchema_DoesNotWaitForWriter()
+    {
+        new HistoryStore(Db).Add(Make(DateTime.UtcNow));
+
+        using var writer = new SqliteConnection($"Data Source={Db};Pooling=False");
+        writer.Open();
+        using (var busy = writer.CreateCommand())
+        {
+            busy.CommandText = "BEGIN IMMEDIATE";
+            busy.ExecuteNonQuery();
+        }
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var headers = new HistoryStore(Db).Headers();
+        watch.Stop();
+
+        Assert.Single(headers);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"first use waited {watch.Elapsed}");
+    }
+
     [Fact]
     public void Add_TwoStoresConcurrently_BothSucceed()
     {

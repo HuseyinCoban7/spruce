@@ -298,6 +298,25 @@ public class BridgeRouterTests : IDisposable
         Assert.Equal(5000, res.GetProperty("totalBytes").GetInt64());
     }
 
+    /// <summary>app.info reads the disk and the history database: it must never run on the caller's (UI) thread.</summary>
+    [Fact]
+    public async Task AppInfo_DoesNotBlockTheCallingThread()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var r = Make(host: new FakeAppHost { VolumeGate = gate }).Router;
+        Task<string>? pending = null;
+        using var returned = new ManualResetEventSlim(false);
+        var caller = new Thread(() => { pending = r.HandleAsync(Req("app.info", null)); returned.Set(); });
+        caller.Start();
+
+        var returnedWhileBlocked = returned.Wait(TimeSpan.FromSeconds(2));
+        gate.Set();
+        caller.Join();
+
+        Assert.True(returnedWhileBlocked);
+        Assert.Equal(1000, Result(await pending!).GetProperty("freeBytes").GetInt64());
+    }
+
     [Fact]
     public async Task RestartElevated_ReportsAcceptance()
     {
