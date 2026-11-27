@@ -39,6 +39,12 @@ public partial class App : Application
         var dataDir = DataDirectory.Resolve(Environment.GetEnvironmentVariable,
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 
+        if (StartupArgs.IsUninstallCleanup(e.Args))
+        {
+            RunUninstallCleanup(dataDir);
+            return;
+        }
+
         if (StartupArgs.IsHeadless(e.Args))
         {
             if (dataDir is null)
@@ -62,6 +68,10 @@ public partial class App : Application
             return;
         }
 
+        // Before any window exists, so the taskbar button and toasts group under the registered AUMID.
+        try { NativeMethods.SetCurrentProcessExplicitAppUserModelID(NotificationRegistration.Aumid); }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"AUMID not set: {ex.Message}"); }
+
         DispatcherUnhandledException += (_, args) =>
         {
             System.Diagnostics.Debug.WriteLine($"Unhandled: {args.Exception}");
@@ -81,6 +91,26 @@ public partial class App : Application
                 MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    /// <summary>
+    /// The uninstaller's cleanup: no window, no dialog, settings untouched. An invalid data-dir override must not block
+    /// the uninstall, so it falls back to the default folder (only the log goes there). Always exits 0.
+    /// </summary>
+    private void RunUninstallCleanup(string? dataDir)
+    {
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        dataDir ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCCleaner");
+        var code = 0;
+        try
+        {
+            var log = new RollingLog(Path.Combine(dataDir, "Kayitlar", "kaldirma.log"));
+            var registration = new NotificationRegistration(Registry.CurrentUser.CreateSubKey(@"Software\Classes"),
+                Environment.ProcessPath!, Path.Combine(AppContext.BaseDirectory, "notify.png"));
+            code = new UninstallCleanup(new WindowsTaskScheduler(), registration, log).Run();
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Uninstall cleanup failed: {ex}"); }
+        Shutdown(code);
     }
 
     /// <summary>

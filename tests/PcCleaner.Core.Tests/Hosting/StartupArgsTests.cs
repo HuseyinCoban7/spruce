@@ -115,4 +115,16 @@ public class StartupArgsTests
         Assert.False(StartupArgs.TryGetUserSid(after, out _));
         Assert.False(StartupArgs.TryGetWaitPid(after, out _));
     }
+
+    [Fact]
+    public void IsUninstallCleanup_ExactFlagOnly()
+    {
+        Assert.True(StartupArgs.IsUninstallCleanup(["--uninstall-cleanup"]));
+        Assert.False(StartupArgs.IsUninstallCleanup(["--uninstall-cleanup=1"]));
+        Assert.False(StartupArgs.IsUninstallCleanup([]));
+    }
+
+    [Fact]
+    public void IsUninstallCleanup_IgnoredForProtocolLaunch() =>
+        Assert.False(StartupArgs.IsUninstallCleanup(["pccleaner:gecmis", "--uninstall-cleanup"]));
 }

@@ -29,6 +29,10 @@ public static partial class StartupArgs
     public static bool IsHeadless(string[] args) =>
         !IsProtocolLaunch(args) && args.Contains("--scan-headless", StringComparer.Ordinal);
 
+    /// <summary>True only for the exact <c>--uninstall-cleanup</c> argument (the uninstaller), and never on a protocol launch.</summary>
+    public static bool IsUninstallCleanup(string[] args) =>
+        !IsProtocolLaunch(args) && args.Contains("--uninstall-cleanup", StringComparer.Ordinal);
+
     private const string ScreenScheme = "pccleaner:";
     private const int MaxScreenArgLength = 64;
 
