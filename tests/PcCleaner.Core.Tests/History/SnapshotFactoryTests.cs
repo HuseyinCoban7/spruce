@@ -65,6 +65,22 @@ public class SnapshotFactoryTests
     }
 
     [Fact]
+    public void Create_SkipsSelf_NeverReportedAsProgram()
+    {
+        var key = new UninstallKeyRef(RegistryHive.CurrentUser, RegistryView.Registry64,
+            @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + SelfIdentity.InnoUninstallKeyName);
+        var entry = new UninstallEntry("PC Cleaner", null, null, null, null, null, null, false, null, null, false,
+            InstallScope.User, key);
+        var self = App("PC Cleaner", entry, null) with { Blocked = BlockedReason.Self };
+        var pkg = new StorePackageInfo("Foo_1.0_x64__8wekyb3d8bbwe", "Foo_8wekyb3d8bbwe", "Foo", null, null, null, null);
+        var apps = new[] { self, App("Store", null, pkg) };
+
+        var snap = SnapshotFactory.Create(new TreeBuilder().Scan(), 0, 1, SnapshotKind.Manual, false, apps, Now);
+
+        Assert.Equal(["store|foo_8wekyb3d8bbwe"], snap.Programs!.Select(p => p.Key));
+    }
+
+    [Fact]
     public void Create_NullApps_ProgramsUnknown()
     {
         var snap = SnapshotFactory.Create(new TreeBuilder().Scan(), 0, 1, SnapshotKind.Manual, false, null, Now);

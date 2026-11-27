@@ -31,7 +31,8 @@ public static class SnapshotFactory
         {
             programs = [];
             foreach (var a in apps)
-                if (ProgramKeys.Of(a) is { } key)
+                // PC Cleaner itself is never offered as an unused program.
+                if (a.Blocked != BlockedReason.Self && ProgramKeys.Of(a) is { } key)
                     programs.Add(new ProgramUsage(key, a.Name, a.LastUsedUtc));
         }
 
