@@ -148,6 +148,16 @@ describe('Apps screen', () => {
     expect(p.queryByRole('button', { name: tr.apps.uninstall })).not.toBeInTheDocument()
   })
 
+  test('self shows text and cannot be uninstalled', async () => {
+    const { user } = setup([app('x', 'PC Cleaner', { canUninstall: false, blockedReason: 'Self' })])
+    await select(user, 'PC Cleaner')
+    const p = within(panel())
+    expect(p.getByText(tr.apps.blocked.Self)).toBeInTheDocument()
+    expect(tr.apps.blocked.Self).toBe("PC Cleaner kendini kaldıramaz; Windows Ayarlar > Uygulamalar'dan kaldır.")
+    expect(p.queryByRole('button', { name: tr.apps.uninstall })).not.toBeInTheDocument()
+    expect(p.queryByRole('button', { name: tr.apps.elevate })).not.toBeInTheDocument()
+  })
+
   test('opens the install folder in Explorer', async () => {
     const { user, fake } = setup()
     await select(user, 'Discord')

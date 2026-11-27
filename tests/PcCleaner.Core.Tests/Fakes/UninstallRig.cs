@@ -79,13 +79,13 @@ public sealed class UninstallRig : IDisposable
 
     /// <summary>A classic per-user entry installed in %LOCALAPPDATA%\&lt;name&gt; (created on disk).</summary>
     public UninstallEntry AddApp(string name = "Discord", InstallScope scope = InstallScope.User, string? uninstall = "\"" + UninstallExe + "\"",
-        string? location = null)
+        string? location = null, string? keyName = null)
     {
         var folder = location ?? Folder(Path.Combine(Env.LocalAppData, name));
         var entry = new UninstallEntry(name, name + " Inc.", "1.0", folder, new DateTime(2025, 3, 12), 5_000_000, uninstall, false, null,
             null, false, scope,
             new UninstallKeyRef(scope == InstallScope.Machine ? RegistryHive.LocalMachine : RegistryHive.CurrentUser, RegistryView.Registry64,
-                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + name));
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + (keyName ?? name)));
         Inventory.Add(entry);
         return entry;
     }

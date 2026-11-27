@@ -55,13 +55,13 @@ public class AppCatalogTests : IDisposable
     }
 
     private UninstallEntry Entry(string name, string? location = null, long? estimated = null, string? uninstall = "\"C:\\x\\unins.exe\"",
-        InstallScope scope = InstallScope.User, bool noRemove = false) =>
+        InstallScope scope = InstallScope.User, bool noRemove = false, string? keyPath = null) =>
         new(name, "Pub", "1.0", location, new DateTime(2025, 1, 2), estimated, uninstall, false, null, null, noRemove, scope,
-            new UninstallKeyRef(RegistryHive.CurrentUser, RegistryView.Default, @"SOFTWARE\x\" + name));
+            new UninstallKeyRef(RegistryHive.CurrentUser, RegistryView.Default, keyPath ?? @"SOFTWARE\x\" + name));
 
     private AppCatalog Make(IUninstallInventory inventory, IStorePackages? store = null, ScanResult? scan = null,
         bool elevated = false, bool other = false, IReadOnlyDictionary<string, string>? vars = null, string? programFiles = null,
-        Action<ProtectionService>? configure = null, Func<LastUsedResolver>? lastUsed = null)
+        Action<ProtectionService>? configure = null, Func<LastUsedResolver>? lastUsed = null, string? selfFolder = null)
     {
         var env = new FakeEnvironmentInfo
         {
@@ -72,7 +72,7 @@ public class AppCatalogTests : IDisposable
         var service = new ProtectionService(env, new SettingsStore(_settings));
         configure?.Invoke(service);
         return new AppCatalog(inventory, store ?? new FakeStore(), folders, lastUsed ?? (() => new LastUsedResolver(new NoUsage(), null)),
-            service, () => env, () => scan, () => elevated, () => other);
+            service, () => env, () => scan, () => elevated, () => other, selfFolder);
     }
 
     private static AppRecord Single(AppCatalog c) => Assert.Single(c.Refresh().Apps);
@@ -174,6 +174,42 @@ public class AppCatalogTests : IDisposable
         Assert.Equal(BlockedReason.OtherAccount, Of(Entry("A", scope: InstallScope.Machine), elevated: true, other: true));
         Assert.Null(Of(Entry("A")));
         Assert.Null(Of(Entry("A", scope: InstallScope.Machine), elevated: true));
+    }
+
+    private const string SelfKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + SelfIdentity.InnoUninstallKeyName;
+
+    [Fact]
+    public void Refresh_InnoSelfKey_BlockedSelfEvenFromOtherFolder()
+    {
+        var e = Entry("PC Cleaner", location: @"C:\Users\x\AppData\Local\Programs\PC Cleaner", keyPath: SelfKeyPath.ToLowerInvariant());
+        Assert.Equal(BlockedReason.Self, Single(Make(new FakeInventory(e), selfFolder: Dir("other"))).Blocked);
+    }
+
+    [Fact]
+    public void Refresh_InstallFolderIsSelfFolder_BlockedSelf()
+    {
+        var self = Dir("self");
+        Assert.Equal(BlockedReason.Self, Single(Make(new FakeInventory(Entry("Anything", location: self)), selfFolder: self)).Blocked);
+        Assert.Equal(BlockedReason.Self, Single(Make(new FakeInventory(Entry("Anything", location: Dir(@"self\sub"))), selfFolder: self)).Blocked);
+    }
+
+    [Fact]
+    public void Refresh_SelfWinsOverNeedsAdmin()
+    {
+        var machine = Entry("PC Cleaner", scope: InstallScope.Machine, keyPath: SelfKeyPath);
+        Assert.Equal(BlockedReason.Self, Single(Make(new FakeInventory(machine))).Blocked);
+        var noUninstaller = Entry("PC Cleaner", uninstall: null, keyPath: SelfKeyPath);
+        Assert.Equal(BlockedReason.Self, Single(Make(new FakeInventory(noUninstaller))).Blocked);
+    }
+
+    [Fact]
+    public void Refresh_OtherApp_NotSelf()
+    {
+        var self = Dir("self");
+        Assert.Null(Single(Make(new FakeInventory(Entry("Other", location: Dir("elsewhere"))), selfFolder: self)).Blocked);
+        Assert.Equal(BlockedReason.NeedsAdmin, Single(Make(new FakeInventory(Entry("Z", scope: InstallScope.Machine)), selfFolder: self)).Blocked);
+        // A sibling folder sharing a name prefix is not "under" the self folder.
+        Assert.Null(Single(Make(new FakeInventory(Entry("Y", location: Dir("selfish"))), selfFolder: self)).Blocked);
     }
 
     [Fact]

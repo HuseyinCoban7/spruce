@@ -7,7 +7,7 @@ namespace PcCleaner.Core.Apps;
 
 public enum SizeSource { Measured, Estimated, Unknown }
 
-public enum BlockedReason { NoUninstaller, NeedsAdmin, OtherAccount }
+public enum BlockedReason { NoUninstaller, NeedsAdmin, OtherAccount, Self }
 
 /// <summary>Why an app must not be removed lightly; <see cref="Dependents"/> are the env variables that point into its folder, e.g. ["JAVA_HOME","PATH"].</summary>
 public sealed record AppProtection(ProtectionReason Reason, string Rule, IReadOnlyList<string> Dependents);
@@ -26,7 +26,8 @@ public sealed class StaleAppException() : Exception("Application list is out of 
 public sealed class AppCatalog(
     IUninstallInventory inventory, IStorePackages store, InstallFolderResolver folders,
     Func<LastUsedResolver> lastUsed, ProtectionService protection, Func<IEnvironmentInfo> env,
-    Func<ScanResult?> lastScan, Func<bool> isElevated, Func<bool> isOtherAccount)
+    Func<ScanResult?> lastScan, Func<bool> isElevated, Func<bool> isOtherAccount,
+    string? selfFolder = null)
 {
     private sealed record Snapshot(AppList List, IReadOnlyDictionary<string, AppRecord> Index);
 
@@ -99,12 +100,22 @@ public sealed class AppCatalog(
         else if (e.EstimatedSizeBytes is > 0)
             (size, source) = (e.EstimatedSizeBytes, SizeSource.Estimated);
 
-        BlockedReason? blocked = string.IsNullOrWhiteSpace(e.UninstallString) || e.NoRemove ? BlockedReason.NoUninstaller
+        BlockedReason? blocked = IsSelf(e, folder) ? BlockedReason.Self
+            : string.IsNullOrWhiteSpace(e.UninstallString) || e.NoRemove ? BlockedReason.NoUninstaller
             : BlockedOf(e.Scope, elevated, other);
 
         return new AppRecord("", AppKind.Classic, e.DisplayName, e.Publisher, e.DisplayVersion, e.Scope,
             size, source, e.InstallDate, LastUsed(usage, folder, exes), folder, exes,
             ProtectionOf(e.DisplayName, folder, environment, useRules: true), false, blocked, e, null);
+    }
+
+    /// <summary>PC Cleaner's own install: its Inno uninstall key, or an install folder at / under the running app's folder.</summary>
+    private bool IsSelf(UninstallEntry e, string? folder)
+    {
+        var path = e.Key.SubKeyPath.TrimEnd('\\');
+        var name = path[(path.LastIndexOf('\\') + 1)..];
+        if (name.Equals(SelfIdentity.InnoUninstallKeyName, StringComparison.OrdinalIgnoreCase)) return true;
+        return !string.IsNullOrWhiteSpace(selfFolder) && !string.IsNullOrWhiteSpace(folder) && Under(folder, selfFolder);
     }
 
     private AppRecord Store(StorePackageInfo p, IEnvironmentInfo? environment, DirNode? root, LastUsedResolver? usage, bool elevated, bool other)

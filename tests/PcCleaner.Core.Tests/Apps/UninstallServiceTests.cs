@@ -45,6 +45,16 @@ public class UninstallServiceTests : IDisposable
     }
 
     [Fact]
+    public void Start_SelfEntry_Refused()
+    {
+        _rig.AddApp("PC Cleaner", keyName: SelfIdentity.InnoUninstallKeyName);
+        var s = _rig.Service();
+
+        Assert.Equal(BlockedReason.Self, Assert.Throws<AppBlockedException>(() => s.Start(IdOf(s.List(), "PC Cleaner"), true)).Reason);
+        Assert.Equal(0, _rig.Launcher.Starts);
+    }
+
+    [Fact]
     public void Start_Blocked_Throws()
     {
         _rig.AddApp("Discord", uninstall: null);

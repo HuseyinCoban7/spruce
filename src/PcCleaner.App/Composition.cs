@@ -25,7 +25,7 @@ internal static class Composition
             // The Prefetch folder is readable only by administrators.
             () => new LastUsedResolver(new UserAssistReader(shortcuts),
                 isElevated() ? new PrefetchReader(Path.Combine(env.WindowsDir, "Prefetch")) : null),
-            protection, () => new WindowsEnvironmentInfo(), lastScan, isElevated, isOtherAccount);
+            protection, () => new WindowsEnvironmentInfo(), lastScan, isElevated, isOtherAccount, AppContext.BaseDirectory);
 
     /// <summary>The "Uygulamalar" screen: catalog, uninstaller runs and leftover scan / clean (Plan 3).</summary>
     public static UninstallService CreateUninstallService(WindowsEnvironmentInfo env, ProtectionService protection,

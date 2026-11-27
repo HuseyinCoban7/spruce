@@ -234,6 +234,7 @@ export const tr = {
       NoUninstaller: 'Bu programın kaldırıcısı yok; buradan kaldırılamaz.',
       NeedsAdmin: 'Kaldırmak için yönetici izni gerekir.',
       OtherAccount: 'Başka bir kullanıcı hesabına kurulu; o hesaptan kaldırılabilir.',
+      Self: "PC Cleaner kendini kaldıramaz; Windows Ayarlar > Uygulamalar'dan kaldır.",
     } as Record<string, string>,
     protectedReason: (reason: string) => `Korunan geliştirici aracı: ${reason}`,
     dependentsLabel: 'Bunlar bu programa bağlı:',
