@@ -70,4 +70,20 @@ public class UninstallCleanupTests : IDisposable
         Assert.False(KeysExist());
         Assert.Contains("boom", File.ReadAllText(LogPath));
     }
+
+    [Fact]
+    public void Run_UnregisterFails_StillDeletesTaskAndReturnsZero()
+    {
+        _tasks.State = new TaskState(TaskPresence.Registered, "<x/>");
+        var reg = Registered();
+        _reg.Key.Dispose(); // the classes root is closed: Unregister throws ObjectDisposedException
+
+        var code = new UninstallCleanup(_tasks, reg, new RollingLog(LogPath)).Run();
+
+        Assert.Equal(0, code);
+        Assert.Equal(TaskPresence.Absent, _tasks.State.Presence);
+        var log = File.ReadAllText(LogPath);
+        Assert.Contains("Notification keys not removed", log);
+        Assert.Contains("Cleanup finished with 1 failure(s)", log);
+    }
 }
