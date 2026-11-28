@@ -182,6 +182,9 @@ public class AppIconServiceTests : IDisposable
     private readonly Dictionary<string, (long Length, DateTime LastWriteUtc)> _files = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _now = T0;
     private bool _elevated;
+    private Func<string, string?> _readText = _ => null;
+    private Func<string, IEnumerable<string>> _listFiles = _ => [];
+    private readonly List<string> _touched = [];
 
     public void Dispose() => _tree.Dispose();
 
@@ -189,7 +192,8 @@ public class AppIconServiceTests : IDisposable
 
     private AppIconService Service() => new(CacheDir, _extractor, () => _elevated, () => _now,
         root => root.Equals(@"C:\", StringComparison.OrdinalIgnoreCase) ? DriveType.Fixed : DriveType.Removable,
-        s => s, _ => null, _ => [], p => _files.TryGetValue(p, out var i) ? i : null);
+        s => s, p => { _touched.Add(p); return _readText(p); }, d => { _touched.Add(d); return _listFiles(d); },
+        p => _files.TryGetValue(p, out var i) ? i : null);
 
     private AppRecord App(string id = "a1-1", string exe = @"C:\P\acme.exe", long length = 1000)
     {
@@ -327,6 +331,73 @@ public class AppIconServiceTests : IDisposable
         Assert.Equal(2, _extractor.Calls.Count);
         Assert.True(File.Exists(Path.Combine(CacheDir, Key(@"C:\P\acme.exe", 0, Written) + ".png")));
         Assert.True(File.Exists(Path.Combine(CacheDir, Key(@"C:\P\acme.exe", 0, later) + ".png")));
+    }
+
+    [Fact]
+    public void StoreApps_OnlyFixedLocalPackagesAreRead()
+    {
+        const string manifest = """
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+              <Applications><Application Id="App"><VisualElements Square44x44Logo="Assets\Logo.png" /></Application></Applications>
+            </Package>
+            """;
+        _readText = p => p.EndsWith("AppxManifest.xml", StringComparison.OrdinalIgnoreCase) ? manifest : null;
+        _listFiles = d => [Path.Combine(d, "Logo.targetsize-48.png")];
+        var local = @"C:\Program Files\WindowsApps\Acme_1.0_x64__abc";
+        var logo = Path.Combine(local, "Assets", "Logo.targetsize-48.png");
+        _files[logo] = (500, Written);
+        _extractor.Result = Png;
+
+        var result = Service().GetDataUris([
+            IconTestApps.Store("a1-1", "Removable", @"E:\WindowsApps\Acme_1.0_x64__abc"),
+            IconTestApps.Store("a1-2", "Unc", @"\\srv\pkg"),
+            IconTestApps.Store("a1-3", "Device", @"\\?\C:\Program Files\WindowsApps\Acme_1.0_x64__abc"),
+            IconTestApps.Store("a1-4", "Acme", local),
+        ]);
+
+        Assert.Equal(["a1-4"], result.Keys);
+        Assert.All(_touched, p => Assert.StartsWith(local, p, StringComparison.OrdinalIgnoreCase));
+        Assert.NotEmpty(_touched);
+        Assert.Equal([(logo, 0, true, 64)], _extractor.Calls);
+    }
+
+    [Fact]
+    public void CacheHit_RefreshesLastWrite_SoInUseIconsAreKept()
+    {
+        _extractor.Result = Png;
+        var app = App();
+        var png = Path.Combine(CacheDir, Key(@"C:\P\acme.exe", 0, Written) + ".png");
+        Service().GetDataUris([app]);
+        Assert.Equal(T0, File.GetLastWriteTimeUtc(png));
+
+        _now = T0.AddDays(80);
+        Assert.Equal(DataUri(Png), Service().GetDataUris([app])["a1-1"]);
+        Assert.Equal(_now, File.GetLastWriteTimeUtc(png));
+
+        _now = T0.AddDays(100);
+        Assert.Equal(DataUri(Png), Service().GetDataUris([app])["a1-1"]);
+        Assert.True(File.Exists(png));
+        Assert.Single(_extractor.Calls);
+    }
+
+    [Fact]
+    public void LeftoverTempFiles_PrunedAfterOneDay()
+    {
+        Directory.CreateDirectory(CacheDir);
+        string Temp(string name, TimeSpan age)
+        {
+            var p = Path.Combine(CacheDir, name);
+            File.WriteAllBytes(p, [1]);
+            File.SetLastWriteTimeUtc(p, T0 - age);
+            return p;
+        }
+        var old = Temp("abc.png.0123.tmp", TimeSpan.FromDays(2));
+        var fresh = Temp("def.png.4567.tmp", TimeSpan.FromHours(1));
+
+        Service().GetDataUris([]);
+
+        Assert.False(File.Exists(old));
+        Assert.True(File.Exists(fresh));
     }
 
     private sealed class FakeExtractor : IIconExtractor

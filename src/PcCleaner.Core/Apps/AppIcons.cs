@@ -182,6 +182,7 @@ public sealed class AppIconService(
     private const long MaxSourceBytes = 64L * 1024 * 1024;
     private static readonly TimeSpan NoneMarkerLife = TimeSpan.FromDays(7);
     private static readonly TimeSpan CacheLife = TimeSpan.FromDays(90);
+    private static readonly TimeSpan TempLife = TimeSpan.FromDays(1);
 
     private readonly object _gate = new();
 
@@ -213,14 +214,22 @@ public sealed class AppIconService(
 
     private byte[]? Png(AppRecord app, DateTime now, bool elevated)
     {
-        var source = IconSources.For(app, expandEnv, readText, listFiles);
+        // Nothing off a fixed local disk is ever touched: not the package folder, its manifest or its assets either.
+        if (app.Kind == AppKind.Store && (app.Package?.InstalledLocation is not { } location || !Local(location))) return null;
+        var source = IconSources.For(app, expandEnv, p => Local(p) ? readText(p) : null, d => Local(d) ? listFiles(d) : []);
         if (source is null || !IconSources.IsReadableLocal(source.Path, driveType)) return null;
         if (fileInfo(source.Path) is not { } info || info.Length > MaxSourceBytes) return null;
 
         var key = Key(source, info.LastWriteUtc);
         var pngPath = Path.Combine(cacheDir, key + ".png");
         var nonePath = Path.Combine(cacheDir, key + ".none");
-        if (TryRead(pngPath) is { Length: > 0 } cached) return cached;
+        if (TryRead(pngPath) is { Length: > 0 } cached)
+        {
+            // An icon still in use is never pruned as old.
+            try { File.SetLastWriteTimeUtc(pngPath, now); }
+            catch (Exception) { }
+            return cached;
+        }
         if (!elevated && File.Exists(nonePath) && now - File.GetLastWriteTimeUtc(nonePath) < NoneMarkerLife) return null;
 
         var png = extractor.ExtractPng(source, IconSize);
@@ -232,6 +241,8 @@ public sealed class AppIconService(
         if (TryWrite(pngPath, png, now)) TryDelete(nonePath);
         return png;
     }
+
+    private bool Local(string path) => IconSources.IsReadableLocal(path, driveType);
 
     private static string Key(IconSource source, DateTime lastWriteUtc)
     {
@@ -278,10 +289,14 @@ public sealed class AppIconService(
         foreach (var file in files)
         {
             var ext = Path.GetExtension(file);
-            if (!ext.Equals(".png", StringComparison.OrdinalIgnoreCase) && !ext.Equals(".none", StringComparison.OrdinalIgnoreCase)) continue;
+            // A .tmp file is left only by a crash between writing and moving it into place.
+            TimeSpan? life = ext.Equals(".png", StringComparison.OrdinalIgnoreCase) || ext.Equals(".none", StringComparison.OrdinalIgnoreCase) ? CacheLife
+                : ext.Equals(".tmp", StringComparison.OrdinalIgnoreCase) ? TempLife
+                : null;
+            if (life is null) continue;
             try
             {
-                if (now - File.GetLastWriteTimeUtc(file) > CacheLife) File.Delete(file);
+                if (now - File.GetLastWriteTimeUtc(file) > life) File.Delete(file);
             }
             catch (Exception) { }
         }
