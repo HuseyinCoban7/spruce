@@ -13,6 +13,8 @@ import { useScan } from './shell/useScan'
 import { useUninstall } from './shell/useUninstall'
 import { tr } from './strings/tr'
 
+const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+
 const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 
 export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
@@ -100,6 +102,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
             </button>
           </div>
         )}
+        <div key={screen} className={prefersReducedMotion() ? undefined : 'screen-enter'}>
         {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} onRescan={scan.start} />}
         {screen === 'diskmap' && (
           <DiskMap
@@ -112,6 +115,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
         {screen === 'apps' && <Apps key={appsKey} bridge={bridge} uninstall={uninstall} onElevate={elevate} scanDoneCount={scanDoneCount} initialFilter={appsFilter} />}
         {screen === 'history' && <History bridge={bridge} onOpenFolder={openFolderInDiskMap} />}
         {screen === 'settings' && <Settings bridge={bridge} />}
+        </div>
       </div>
     </div>
   )

@@ -189,3 +189,33 @@ test('historyReset shows notice once', async () => {
   await user.click(screen.getByRole('button', { name: tr.toast.dismiss }))
   expect(screen.queryByText(tr.history.resetNotice)).toBeNull()
 })
+
+function mockReducedMotion(matches: boolean) {
+  const real = window.matchMedia
+  window.matchMedia = ((q: string) => ({ matches, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
+  return () => {
+    window.matchMedia = real
+  }
+}
+
+test('screen transition class is absent when reduced motion', async () => {
+  const restore = mockReducedMotion(true)
+  try {
+    setup()
+    await screen.findByText('C: 711,2 GB / 952,5 GB')
+    expect(document.querySelector('.screen-enter')).toBeNull()
+  } finally {
+    restore()
+  }
+})
+
+test('screen transition class is present when motion is allowed', async () => {
+  const restore = mockReducedMotion(false)
+  try {
+    setup()
+    await screen.findByText('C: 711,2 GB / 952,5 GB')
+    expect(document.querySelector('.screen-enter')).not.toBeNull()
+  } finally {
+    restore()
+  }
+})

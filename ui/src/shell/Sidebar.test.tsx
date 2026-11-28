@@ -64,3 +64,10 @@ test('sidebar lists Geçmiş between Uygulamalar and Ayarlar', async () => {
   await user.click(within(nav).getByRole('button', { name: tr.nav.history }))
   expect(onNavigate).toHaveBeenCalledWith('history')
 })
+
+test('Sidebar history item has an icon box', () => {
+  render(<Sidebar screen="suggestions" onNavigate={() => {}} info={INFO} onElevate={() => {}} />)
+  const item = screen.getByRole('button', { name: tr.nav.history })
+  expect(item).toHaveClass('nav-history')
+  expect(item.querySelector('.nav-icon svg')).not.toBeNull()
+})

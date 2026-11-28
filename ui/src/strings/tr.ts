@@ -24,6 +24,7 @@ const accusative = (n: number) => (n % 10 ? ACC_DIGIT[n % 10] : n % 100 ? ACC_TE
 
 export const tr = {
   app: { title: 'PC Cleaner' },
+  common: { loading: 'Yükleniyor…' },
   nav: {
     label: 'Ana menü',
     suggestions: 'Öneriler',
