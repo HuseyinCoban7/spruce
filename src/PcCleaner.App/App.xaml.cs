@@ -293,7 +293,7 @@ public partial class App : Application
         var router = new BridgeRouter(map, actions, protection, personal,
             appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore,
             suggestions: CreateSuggestions, apps: apps, history: history, historyBadPath: historyPath + ".bad",
-            schedule: schedule, startScreen: startScreen);
+            schedule: schedule, startScreen: startScreen, icons: CreateIconService(dataDir, appHost));
         // Brings the notification keys in line with the task: removed when it is gone, re-pointed when the app moved.
         _ = Task.Run(schedule.Reconcile);
 
@@ -320,6 +320,45 @@ public partial class App : Application
                 System.Diagnostics.Debug.WriteLine($"Instance pipe not started: {ex.Message}");
             }
         }
+    }
+
+    /// <summary>
+    /// Program icons, cached in <c>&lt;data&gt;\IkonOnbellegi</c>. That folder belongs to the service alone: it prunes old files
+    /// there. Every file-system callback answers "nothing" instead of throwing.
+    /// </summary>
+    private static AppIconService CreateIconService(string dataDir, AppHost appHost)
+    {
+        static DriveType? DriveTypeOf(string root)
+        {
+            try { return new DriveInfo(root).DriveType; }
+            catch (Exception) { return null; }
+        }
+
+        static string? ReadText(string path)
+        {
+            try { return File.ReadAllText(path); }
+            catch (Exception) { return null; }
+        }
+
+        static IEnumerable<string> ListFiles(string dir)
+        {
+            // Materialized here, so an error while enumerating is caught too.
+            try { return Directory.EnumerateFiles(dir).ToList(); }
+            catch (Exception) { return []; }
+        }
+
+        static (long Length, DateTime LastWriteUtc)? FileInfoOf(string path)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                return info.Exists ? (info.Length, info.LastWriteTimeUtc) : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        return new AppIconService(Path.Combine(dataDir, "IkonOnbellegi"), new WindowsIconExtractor(), () => appHost.IsElevated,
+            () => DateTime.UtcNow, DriveTypeOf, Environment.ExpandEnvironmentVariables, ReadText, ListFiles, FileInfoOf);
     }
 
     /// <param name="userSid">
