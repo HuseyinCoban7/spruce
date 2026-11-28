@@ -218,7 +218,7 @@ public sealed class AppIconService(
         if (app.Kind == AppKind.Store && (app.Package?.InstalledLocation is not { } location || !Local(location))) return null;
         var source = IconSources.For(app, expandEnv, p => Local(p) ? readText(p) : null, d => Local(d) ? listFiles(d) : []);
         if (source is null || !IconSources.IsReadableLocal(source.Path, driveType)) return null;
-        if (fileInfo(source.Path) is not { } info || info.Length > MaxSourceBytes) return null;
+        if (fileInfo(source.Path) is not { } info || (!IsMappedModule(source) && info.Length > MaxSourceBytes)) return null;
 
         var key = Key(source, info.LastWriteUtc);
         var pngPath = Path.Combine(cacheDir, key + ".png");
@@ -243,6 +243,14 @@ public sealed class AppIconService(
     }
 
     private bool Local(string path) => IconSources.IsReadableLocal(path, driveType);
+
+    /// <summary>
+    /// An exe / dll is mapped as a data module and only its icon resources are read, so its size does not matter. Every other
+    /// source is an image decoded whole into memory and is capped at <see cref="MaxSourceBytes"/>.
+    /// </summary>
+    private static bool IsMappedModule(IconSource source) =>
+        !source.IsPackageImage && Path.GetExtension(source.Path) is var ext
+        && (ext.Equals(".exe", StringComparison.OrdinalIgnoreCase) || ext.Equals(".dll", StringComparison.OrdinalIgnoreCase));
 
     private static string Key(IconSource source, DateTime lastWriteUtc)
     {

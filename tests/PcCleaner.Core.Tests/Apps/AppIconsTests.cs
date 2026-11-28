@@ -284,14 +284,46 @@ public class AppIconServiceTests : IDisposable
     }
 
     [Fact]
-    public void LargeFile_Skipped()
+    public void LargeImage_Skipped()
     {
+        // Images are decoded whole into memory: over 64 MB they are never read.
         _extractor.Result = Png;
-        var big = App("a1-1", @"C:\P\big.exe", 64L * 1024 * 1024 + 1);
-        var limit = App("a1-2", @"C:\P\limit.exe", 64L * 1024 * 1024);
-        var result = Service().GetDataUris([big, limit]);
+        var big = App("a1-1", @"C:\P\big.ico", 64L * 1024 * 1024 + 1);
+        var limit = App("a1-2", @"C:\P\limit.ico", 64L * 1024 * 1024);
+        var huge = App("a1-3", @"C:\P\huge.ico", 65L * 1024 * 1024);
+        var result = Service().GetDataUris([big, limit, huge]);
         Assert.Equal(["a1-2"], result.Keys);
-        Assert.Equal([(@"C:\P\limit.exe", 0, false, 64)], _extractor.Calls);
+        Assert.Equal([(@"C:\P\limit.ico", 0, false, 64)], _extractor.Calls);
+    }
+
+    [Fact]
+    public void LargePackageImage_Skipped()
+    {
+        const string manifest = """
+            <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10">
+              <Applications><Application Id="App"><VisualElements Square44x44Logo="Assets\Logo.png" /></Application></Applications>
+            </Package>
+            """;
+        _readText = p => p.EndsWith("AppxManifest.xml", StringComparison.OrdinalIgnoreCase) ? manifest : null;
+        _listFiles = d => [Path.Combine(d, "Logo.targetsize-48.png")];
+        var local = @"C:\Program Files\WindowsApps\Acme_1.0_x64__abc";
+        _files[Path.Combine(local, "Assets", "Logo.targetsize-48.png")] = (65L * 1024 * 1024, Written);
+        _extractor.Result = Png;
+
+        Assert.Empty(Service().GetDataUris([IconTestApps.Store("a1-1", "Acme", local)]));
+        Assert.Empty(_extractor.Calls);
+    }
+
+    [Fact]
+    public void LargeExecutable_ReadWithoutSizeCap()
+    {
+        // Executables are mapped as data modules and only their icon resources are touched: no size cap.
+        _extractor.Result = Png;
+        var exe = App("a1-1", @"C:\P\electron.exe", 200L * 1024 * 1024);
+        var dll = App("a1-2", @"C:\P\icons.DLL", 200L * 1024 * 1024);
+        var result = Service().GetDataUris([exe, dll]);
+        Assert.Equal(["a1-1", "a1-2"], result.Keys.Order());
+        Assert.Equal([(@"C:\P\electron.exe", 0, false, 64), (@"C:\P\icons.DLL", 0, false, 64)], _extractor.Calls);
     }
 
     [Fact]
