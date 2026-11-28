@@ -10,7 +10,10 @@ function toneOf(name: string): string {
   return `hsl(${h} 48% 40%)`
 }
 
-export function AppIcon({ name, large }: { name: string; large?: boolean }) {
+/** The program's own icon when the host delivered one, else a coloured initial. 30 px in the list, 48 px large. */
+export function AppIcon({ name, src, large }: { name: string; src?: string; large?: boolean }) {
+  const size = large ? 48 : 30
+  if (src) return <img className={`ap-ico${large ? ' large' : ''}`} src={src} alt="" width={size} height={size} />
   return (
     <span className={`ap-ico${large ? ' large' : ''}`} style={{ background: toneOf(name) } as CSSProperties} aria-hidden="true">
       {[...name.trim()][0]?.toLocaleUpperCase('tr-TR') ?? '?'}
@@ -24,9 +27,10 @@ export function AppList(props: {
   months: number
   now: Date
   elevated: boolean
+  icons: Record<string, string>
   onSelect(id: string): void
 }) {
-  const { apps, selectedId, months, now, elevated, onSelect } = props
+  const { apps, selectedId, months, now, elevated, icons, onSelect } = props
   return (
     <ul className="ap-list" aria-label={tr.apps.listLabel}>
       {apps.map((a) => (
@@ -39,7 +43,7 @@ export function AppList(props: {
             aria-pressed={a.id === selectedId}
             onClick={() => onSelect(a.id)}
           >
-            <AppIcon name={a.name} />
+            <AppIcon name={a.name} src={icons[a.id]} />
             <span className="ap-main">
               <span className="ap-name">
                 <span className="ap-title">{a.name}</span>

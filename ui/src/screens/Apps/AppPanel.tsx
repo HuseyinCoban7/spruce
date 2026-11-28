@@ -15,6 +15,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 export function AppPanel(props: {
   app: AppRow | null
+  icon?: string
   elevated: boolean
   now: Date
   onBack(): void
@@ -22,7 +23,7 @@ export function AppPanel(props: {
   onElevate(): void
   onOpen(app: AppRow): void
 }) {
-  const { app, elevated, now, onBack, onUninstall, onElevate, onOpen } = props
+  const { app, icon, elevated, now, onBack, onUninstall, onElevate, onOpen } = props
   const heading = useRef<HTMLHeadingElement>(null)
   const appId = app?.id
   // In the narrow layout the panel covers the list: move focus into it when a program is opened.
@@ -46,7 +47,7 @@ export function AppPanel(props: {
       ) : (
         <>
           <div className="ap-head">
-            <AppIcon name={app.name} large />
+            <AppIcon name={app.name} src={icon} large />
             <div>
               <h2 ref={heading} tabIndex={-1}>
                 {app.name}

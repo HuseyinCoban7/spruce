@@ -31,7 +31,13 @@ function setup(
   const onElevate = vi.fn()
   const ui = (count: number) => <Apps bridge={fake.bridge} uninstall={uninstall} onElevate={onElevate} scanDoneCount={count} />
   const view = render(ui(opts.scanDoneCount ?? 0))
-  return { fake, uninstall, onElevate, user: userEvent.setup(), rerenderWith: (n: number) => view.rerender(ui(n)) }
+  return {
+    fake,
+    uninstall,
+    onElevate,
+    user: userEvent.setup(),
+    rerenderWith: (n: number) => view.rerender(ui(n)),
+  }
 }
 
 const rows = () => within(screen.getByRole('list', { name: tr.apps.listLabel })).getAllByRole('listitem')
@@ -44,13 +50,99 @@ async function select(user: ReturnType<typeof userEvent.setup>, name: string) {
 describe('Apps screen', () => {
   test('renders header summary', async () => {
     setup()
-    expect(await screen.findByText(tr.apps.summary(6, 1, 420 * MB, 6))).toBeInTheDocument()
-    expect(screen.getByText("6 program · 1'i 6 aydır açılmadı (420,0 MB)")).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        tr.apps.summary(
+          6,
+          APPS.reduce((n, a) => n + (a.sizeBytes ?? 0), 0),
+        ),
+      ),
+    ).toBeInTheDocument()
+  })
+
+  test('header shows program count and total size', async () => {
+    setup([app('a', 'Alpha', { sizeBytes: 100 * MB }), app('b', 'Beta', { sizeBytes: 50 * MB }), app('c', 'Gamma', { sizeBytes: null })])
+    expect(await screen.findByText('3 program · 150,0 MB')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+  })
+
+  const PNG = (n: string) => `data:image/png;base64,${n}`
+  const iconOf = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) }).querySelector('.ap-ico')!
+
+  test('shows initials first then icons from apps.icons', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const { fake } = setup(APPS, {
+      'apps.icons': () => gate.then(() => ({ icons: { discord: PNG('AAA') } })),
+    })
+    await screen.findByRole('list', { name: tr.apps.listLabel })
+    expect(iconOf('Discord').tagName).toBe('SPAN')
+    expect(iconOf('Discord')).toHaveTextContent('D')
+    release()
+    await waitFor(() => expect(iconOf('Discord').tagName).toBe('IMG'))
+    expect(iconOf('Discord')).toHaveAttribute('src', PNG('AAA'))
+    expect(iconOf('Discord')).toHaveAttribute('width', '30')
+    expect(fake.calls).toContainEqual(['apps.icons', { generation: 1 }])
+  })
+
+  test('apps without icon keep initials', async () => {
+    setup(APPS, { 'apps.icons': () => ({ icons: { discord: PNG('AAA') } }) })
+    await waitFor(() => expect(iconOf('Discord').tagName).toBe('IMG'))
+    expect(iconOf('Zoom').tagName).toBe('SPAN')
+    expect(iconOf('Zoom')).toHaveTextContent('Z')
+  })
+
+  test('drops icons for a stale generation', async () => {
+    const { fake } = setup(APPS, {
+      'apps.icons': () => new BridgeError('stale', 'x'),
+    })
+    await waitFor(() => expect(fake.callsTo('apps.icons')).toBe(1))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(iconOf('Discord').tagName).toBe('SPAN')
+  })
+
+  test('an older icons answer is not applied after a newer list loaded', async () => {
+    let n = 0
+    let releaseOld!: () => void
+    const old = new Promise<void>((r) => (releaseOld = r))
+    const { rerenderWith, fake } = setup(APPS, {
+      'apps.list': () => listResult(APPS, { generation: ++n }),
+      'apps.icons': (p: { generation: number }) => (p.generation === 1 ? old.then(() => ({ icons: { discord: PNG('OLD') } })) : { icons: {} }),
+    })
+    await screen.findByRole('list', { name: tr.apps.listLabel })
+    rerenderWith(1)
+    await waitFor(() => expect(fake.callsTo('apps.icons')).toBe(2))
+    releaseOld()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(iconOf('Discord').tagName).toBe('SPAN')
+  })
+
+  test('panel and uninstall flow show the large icon', async () => {
+    const { user } = setup(APPS, {
+      'apps.icons': () => ({ icons: { discord: PNG('AAA') } }),
+    })
+    await select(user, 'Discord')
+    await waitFor(() => expect(panel().querySelector('img.ap-ico.large')).toHaveAttribute('width', '48'))
+
+    const fake = fakeBridge({
+      'apps.list': () => listResult(APPS),
+      'settings.get': () => ({ staleThresholdMonths: 6 }),
+      'apps.icons': () => ({ icons: { discord: PNG('AAA') } }),
+    })
+    const flow: UninstallApi = {
+      ...idleUninstall(),
+      state: { phase: 'confirm', app: DISCORD },
+    }
+    const { container } = render(<Apps bridge={fake.bridge} uninstall={flow} onElevate={vi.fn()} scanDoneCount={0} />)
+    await waitFor(() => expect(container.querySelector('img.ap-ico.large')).toHaveAttribute('src', PNG('AAA')))
   })
 
   test('search filters by name and publisher', async () => {
     const { user } = setup()
-    const search = await screen.findByRole('searchbox', { name: tr.apps.searchLabel })
+    const search = await screen.findByRole('searchbox', {
+      name: tr.apps.searchLabel,
+    })
     await user.type(search, 'disc')
     expect(rowNames()).toEqual(['Discord'])
     await user.clear(search)
@@ -132,7 +224,12 @@ describe('Apps screen', () => {
   })
 
   test('no uninstaller shows text, no button', async () => {
-    const { user } = setup([app('x', 'Odd Tool', { canUninstall: false, blockedReason: 'NoUninstaller' })])
+    const { user } = setup([
+      app('x', 'Odd Tool', {
+        canUninstall: false,
+        blockedReason: 'NoUninstaller',
+      }),
+    ])
     await select(user, 'Odd Tool')
     const p = within(panel())
     expect(p.getByText(tr.apps.blocked.NoUninstaller)).toBeInTheDocument()
@@ -141,7 +238,12 @@ describe('Apps screen', () => {
   })
 
   test('other account shows text', async () => {
-    const { user } = setup([app('x', 'Their App', { canUninstall: false, blockedReason: 'OtherAccount' })])
+    const { user } = setup([
+      app('x', 'Their App', {
+        canUninstall: false,
+        blockedReason: 'OtherAccount',
+      }),
+    ])
     await select(user, 'Their App')
     const p = within(panel())
     expect(p.getByText(tr.apps.blocked.OtherAccount)).toBeInTheDocument()
@@ -166,7 +268,9 @@ describe('Apps screen', () => {
   })
 
   test('stale error reloads list', async () => {
-    const { user, fake } = setup(APPS, { 'apps.openInExplorer': () => new BridgeError('stale', 'x') })
+    const { user, fake } = setup(APPS, {
+      'apps.openInExplorer': () => new BridgeError('stale', 'x'),
+    })
     await select(user, 'Discord')
     expect(fake.callsTo('apps.list')).toBe(1)
     await user.click(within(panel()).getByRole('button', { name: tr.apps.openInExplorer }))
@@ -181,9 +285,20 @@ describe('Apps screen', () => {
   })
 
   test('a scan finishing during an uninstall reloads only once the flow is back to idle', async () => {
-    const fake = fakeBridge({ 'apps.list': () => listResult(APPS), 'settings.get': () => ({ staleThresholdMonths: 6 }) })
+    const fake = fakeBridge({
+      'apps.list': () => listResult(APPS),
+      'settings.get': () => ({ staleThresholdMonths: 6 }),
+    })
     const idle = idleUninstall()
-    const running: UninstallApi = { ...idleUninstall(), state: { phase: 'running', app: DISCORD, sessionId: 's1', step: 'Uninstaller' } }
+    const running: UninstallApi = {
+      ...idleUninstall(),
+      state: {
+        phase: 'running',
+        app: DISCORD,
+        sessionId: 's1',
+        step: 'Uninstaller',
+      },
+    }
     const ui = (u: UninstallApi, n: number) => <Apps bridge={fake.bridge} uninstall={u} onElevate={vi.fn()} scanDoneCount={n} />
     const view = render(ui(idle, 0))
     await screen.findByRole('list', { name: tr.apps.listLabel })
@@ -201,8 +316,10 @@ describe('Apps screen', () => {
 
   test('shows an error with retry when the list fails', async () => {
     let fail = true
-    const { user, fake } = setup(APPS, { 'apps.list': () => (fail ? new BridgeError('internal', 'x') : listResult()) })
-    expect(await screen.findByRole('alert')).toHaveTextContent(tr.apps.loadFailed)
+    const { user, fake } = setup(APPS, {
+      'apps.list': () => (fail ? new BridgeError('internal', 'x') : listResult()),
+    })
+    expect(await screen.findByRole('status')).toHaveTextContent(tr.apps.loadFailed)
     fail = false
     await user.click(screen.getByRole('button', { name: tr.apps.retry }))
     expect(await screen.findByRole('list', { name: tr.apps.listLabel })).toBeInTheDocument()
@@ -220,7 +337,12 @@ describe('Apps screen', () => {
 describe('narrow overlay', () => {
   const realMatchMedia = window.matchMedia
   beforeEach(() => {
-    window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia
+    window.matchMedia = ((q: string) => ({
+      matches: true,
+      media: q,
+      addEventListener() {},
+      removeEventListener() {},
+    })) as unknown as typeof window.matchMedia
   })
   afterEach(() => {
     window.matchMedia = realMatchMedia

@@ -50,11 +50,13 @@ export function UninstallFlow({
   bridge,
   uninstall,
   elevated,
+  icons = {},
   onElevate,
 }: {
   bridge: Bridge
   uninstall: UninstallApi
   elevated: boolean
+  icons?: Record<string, string>
   onElevate(): void
 }) {
   const { state } = uninstall
@@ -99,7 +101,7 @@ export function UninstallFlow({
       body = (
         <div className="panel un-card">
           <div className="ap-head">
-            <AppIcon name={app.name} large />
+            <AppIcon name={app.name} src={icons[app.id]} large />
             <div>
               <h2 ref={heading} tabIndex={-1}>
                 {tr.uninstall.confirmTitle(app.name)}

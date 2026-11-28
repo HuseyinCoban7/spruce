@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Card } from '../../components/Card'
+import { EmptyState } from '../../components/EmptyState'
+import { PageHeader } from '../../components/PageHeader'
+import { Skeleton } from '../../components/Skeleton'
 import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
 import type { UninstallApi } from '../../shell/useUninstall'
 import { tr } from '../../strings/tr'
@@ -8,6 +12,7 @@ import { UninstallFlow } from './UninstallFlow'
 import { isUnused, sortApps, type AppsListResult, type Filter, type SortKey } from './types'
 
 const DEFAULT_MONTHS = 6
+const NO_ICONS: Record<string, string> = {}
 const NEVER = new Date(0) // placeholder before the first load, when there is nothing to age
 const SORTS: SortKey[] = ['size', 'lastUsed', 'installed']
 const FILTERS: Filter[] = ['all', 'unused', 'store']
@@ -24,6 +29,11 @@ interface Loaded {
 export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevate(): void; scanDoneCount: number; initialFilter?: Filter }) {
   const { bridge = defaultBridge, uninstall, onElevate, scanDoneCount, initialFilter } = props
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  // Icons come after the list, tagged with the list generation they belong to.
+  const [icons, setIcons] = useState<{
+    generation: number
+    byId: Record<string, string>
+  } | null>(null)
   const [failed, setFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -49,13 +59,14 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
   // Initial load, and again after every finished scan (sizes turn from estimated to measured).
   useEffect(() => {
     let live = true
-    Promise.all([
-      bridge.call<AppsListResult>('apps.list'),
-      bridge.call<{ staleThresholdMonths: number }>('settings.get').catch(() => null),
-    ]).then(
+    Promise.all([bridge.call<AppsListResult>('apps.list'), bridge.call<{ staleThresholdMonths: number }>('settings.get').catch(() => null)]).then(
       ([result, settings]) => {
         if (!live) return
-        setLoaded({ result, months: settings?.staleThresholdMonths ?? DEFAULT_MONTHS, now: new Date() })
+        setLoaded({
+          result,
+          months: settings?.staleThresholdMonths ?? DEFAULT_MONTHS,
+          now: new Date(),
+        })
         setFailed(false)
       },
       () => live && setFailed(true),
@@ -64,6 +75,22 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
       live = false
     }
   }, [bridge, scanKey, reloadKey])
+
+  // Program icons for each loaded list. A newer list (or unmount) cancels the older request; a stale or failed answer
+  // is dropped silently and the initials stay.
+  const generation = loaded?.result.generation
+  useEffect(() => {
+    if (generation === undefined) return
+    let live = true
+    bridge.call<{ icons: Record<string, string> }>('apps.icons', { generation }).then(
+      (r) => live && setIcons({ generation, byId: r.icons }),
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [bridge, loaded, generation])
+  const iconById = icons && icons.generation === generation ? icons.byId : NO_ICONS
 
   // Close the panel and put focus back on the row it was opened from.
   function closePanel() {
@@ -117,10 +144,14 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
     return sortApps(matches, sort)
   }, [apps, query, filter, sort, months, now])
 
-  const summary = useMemo(() => {
-    const idle = apps.filter((a) => isUnused(a, months, now))
-    return tr.apps.summary(apps.length, idle.length, idle.reduce((sum, a) => sum + (a.sizeBytes ?? 0), 0), months)
-  }, [apps, months, now])
+  const summary = useMemo(
+    () =>
+      tr.apps.summary(
+        apps.length,
+        apps.reduce((sum, a) => sum + (a.sizeBytes ?? 0), 0),
+      ),
+    [apps],
+  )
 
   // A reload may drop the selected program (uninstalled elsewhere): the panel then shows nothing.
   const selected = apps.find((a) => a.id === selectedId) ?? null
@@ -129,19 +160,16 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
   if (uninstall.state.phase !== 'idle') {
     return (
       <main className="screen apps">
-        <UninstallFlow bridge={bridge} uninstall={uninstall} elevated={loaded?.result.elevated ?? false} onElevate={onElevate} />
+        <UninstallFlow bridge={bridge} uninstall={uninstall} elevated={loaded?.result.elevated ?? false} icons={iconById} onElevate={onElevate} />
       </main>
     )
   }
 
   return (
     <main className="screen apps">
-      <div className="ap-top">
-        <h1>{tr.apps.heading}</h1>
-        {loaded && <span className="muted">{summary}</span>}
-      </div>
+      <PageHeader title={tr.apps.heading} subtitle={loaded ? summary : undefined} />
 
-      {(error || failed) && (
+      {(error || (failed && loaded)) && (
         <div className="toast error" role="alert">
           <span>{failed ? tr.apps.loadFailed : error}</span>
           {failed && (
@@ -165,12 +193,7 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
               >
                 {tr.apps.pendingReview}
               </button>
-              <button
-                type="button"
-                className="ghost small"
-                aria-label={tr.apps.pendingForgetFor(p.name)}
-                onClick={() => void forgetPending(p.sessionId)}
-              >
+              <button type="button" className="ghost small" aria-label={tr.apps.pendingForgetFor(p.name)} onClick={() => void forgetPending(p.sessionId)}>
                 {tr.apps.pendingForget}
               </button>
             </div>
@@ -179,7 +202,18 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
       )}
 
       {!loaded ? (
-        !failed && <p className="muted">{tr.apps.loading}</p>
+        failed ? (
+          <EmptyState
+            title={tr.apps.loadFailed}
+            action={
+              <button type="button" onClick={reload}>
+                {tr.apps.retry}
+              </button>
+            }
+          />
+        ) : (
+          <Skeleton rows={6} />
+        )
       ) : (
         <>
           <input
@@ -208,22 +242,26 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
           </div>
 
           <div className="ap-body">
-            <div className="ap-listbox" ref={listBox}>
-              {visible.length === 0 ? (
-                <p className="muted">{apps.length === 0 ? tr.apps.noApps : tr.apps.noMatch}</p>
-              ) : (
-                <AppList
-                  apps={visible}
-                  selectedId={selected?.id ?? null}
-                  months={months}
-                  now={now}
-                  elevated={loaded.result.elevated}
-                  onSelect={setSelectedId}
-                />
-              )}
-            </div>
+            <Card className="ap-listbox">
+              <div ref={listBox}>
+                {visible.length === 0 ? (
+                  <EmptyState title={apps.length === 0 ? tr.apps.noApps : tr.apps.noMatch} />
+                ) : (
+                  <AppList
+                    apps={visible}
+                    selectedId={selected?.id ?? null}
+                    months={months}
+                    now={now}
+                    elevated={loaded.result.elevated}
+                    icons={iconById}
+                    onSelect={setSelectedId}
+                  />
+                )}
+              </div>
+            </Card>
             <AppPanel
               app={selected}
+              icon={selected ? iconById[selected.id] : undefined}
               elevated={loaded.result.elevated}
               now={now}
               onBack={closePanel}
