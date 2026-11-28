@@ -17,6 +17,11 @@ const seconds = (s: number) => s.toFixed(1).replace('.', ',')
 const usage = (volume: string, usedBytes: number, totalBytes: number) =>
   `${volume.replace(/\\$/, '')} ${formatBytes(usedBytes)} / ${formatBytes(totalBytes)}`
 
+// Turkish accusative suffix after an apostrophe, by the last spoken digit: 1'i, 3'ü, 6'yı, 34'ü.
+const ACC_DIGIT = ['ü', 'i', 'yi', 'ü', 'ü', 'i', 'yı', 'yi', 'i', 'u']
+const ACC_TENS = ['', 'u', 'yi', 'u', 'ı', 'yi', 'ı', 'i', 'i', 'ı']
+const accusative = (n: number) => (n % 10 ? ACC_DIGIT[n % 10] : n % 100 ? ACC_TENS[Math.floor(n / 10) % 10] : 'ü')
+
 export const tr = {
   app: { title: 'PC Cleaner' },
   common: { loading: 'Yükleniyor…' },
@@ -173,8 +178,10 @@ export const tr = {
     heading: 'Uygulamalar',
     loadFailed: 'Uygulama listesi yüklenemedi',
     retry: 'Tekrar dene',
-    // "6 program · 3,3 GB"; programs with an unmeasured size add nothing to the total.
-    summary: (count: number, bytes: number) => `${count.toLocaleString('tr-TR')} program · ${formatBytes(bytes)}`,
+    // "6 program · 3,3 GB · 1'i 6 aydır açılmadı (420 MB)"; unmeasured sizes add nothing; the unused part only when there are any.
+    summary: (count: number, bytes: number, unused = 0, months = 0, unusedBytes = 0) =>
+      `${count.toLocaleString('tr-TR')} program · ${formatBytes(bytes)}` +
+      (unused > 0 ? ` · ${unused.toLocaleString('tr-TR')}'${accusative(unused)} ${months} aydır açılmadı (${formatBytes(unusedBytes)})` : ''),
     searchLabel: 'Program ara',
     searchPlaceholder: 'Ara…',
     sortLabel: 'Sıralama',

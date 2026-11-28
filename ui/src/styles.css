@@ -322,8 +322,6 @@ button.primary.danger-fill:hover:not(:disabled) { background: #fb9a9a; }
 .panel-title { margin-bottom: 14px; font-size: 12.5px; font-weight: 600; color: var(--muted); letter-spacing: 0.2px; }
 .panel-foot { margin-top: 10px; padding: 0 8px; color: var(--muted); font-size: 12px; }
 .dash-row { display: grid; grid-template-columns: 236px minmax(0, 1fr); gap: var(--s3); align-items: start; }
-.ap-listbox { padding: 0; gap: 0; overflow: hidden; }
-.ap-listbox .empty-state { border: 0; }
 .map-empty { display: grid; place-items: center; min-height: 180px; color: var(--muted); font-size: 15px; }
 .chart-empty { color: var(--muted); text-align: center; padding: 24px 0; }
 

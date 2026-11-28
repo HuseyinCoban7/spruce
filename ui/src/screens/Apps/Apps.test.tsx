@@ -48,16 +48,11 @@ async function select(user: ReturnType<typeof userEvent.setup>, name: string) {
 }
 
 describe('Apps screen', () => {
-  test('renders header summary', async () => {
+  test('renders header summary with the unused part', async () => {
     setup()
-    expect(
-      await screen.findByText(
-        tr.apps.summary(
-          6,
-          APPS.reduce((n, a) => n + (a.sizeBytes ?? 0), 0),
-        ),
-      ),
-    ).toBeInTheDocument()
+    const total = APPS.reduce((n, a) => n + (a.sizeBytes ?? 0), 0)
+    expect(await screen.findByText(tr.apps.summary(6, total, 1, 6, 420 * MB))).toBeInTheDocument()
+    expect(screen.getByText(/^6 program · 3,3 GB · 1'i 6 aydır açılmadı \(420,0 MB\)$/)).toBeInTheDocument()
   })
 
   test('header shows program count and total size', async () => {
