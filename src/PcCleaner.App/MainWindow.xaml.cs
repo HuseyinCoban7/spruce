@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Interop;
 
 namespace PcCleaner.App;
 
@@ -11,6 +12,8 @@ public partial class MainWindow : Window
         _host = host;
         InitializeComponent();
         Loaded += OnLoaded;
+        SourceInitialized += (_, _) => ApplyTitleBar();
+        Activated += (_, _) => ApplyTitleBar();
         Closed += (_, _) => _host.Detach();
     }
 
@@ -23,6 +26,8 @@ public partial class MainWindow : Window
         Topmost = true;
         Topmost = false;
     }
+
+    private void ApplyTitleBar() => DarkTitleBar.Apply(new WindowInteropHelper(this).Handle);
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {

@@ -56,7 +56,7 @@ public sealed class WebViewHost
         try
         {
             var env = await CoreWebView2Environment.CreateAsync(null, _userDataFolder);
-            webView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x1b, 0x1b, 0x1f);
+            webView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x11, 0x12, 0x16);
             await webView.EnsureCoreWebView2Async(env);
         }
         catch (WebView2RuntimeNotFoundException)

@@ -7,6 +7,9 @@ internal static class NativeMethods
     [DllImport("shell32.dll", EntryPoint = "SetCurrentProcessExplicitAppUserModelID", CharSet = CharSet.Unicode)]
     private static extern int SetAppUserModelId([MarshalAs(UnmanagedType.LPWStr)] string appId);
 
+    [DllImport("dwmapi.dll", EntryPoint = "DwmSetWindowAttribute")]
+    internal static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref uint value, int size);
+
     /// <summary>Sets the process AUMID. A failing HRESULT is only traced: the app works without it.</summary>
     public static void SetCurrentProcessExplicitAppUserModelID(string appId)
     {
