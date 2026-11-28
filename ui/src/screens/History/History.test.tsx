@@ -133,3 +133,13 @@ test('shows what was compared under the rows', async () => {
   const text = await screen.findByText(/karşılaştırıldı/)
   expect(text).toHaveTextContent(' ile ')
 })
+
+test('renders page header title with the period picker in its actions', async () => {
+  setup()
+  await screen.findByText(tr.history.growthTitle)
+  const h1 = screen.getByRole('heading', { level: 1, name: tr.history.heading })
+  const header = h1.closest('header.page-header')
+  expect(header).not.toBeNull()
+  expect(within(header as HTMLElement).getByRole('radiogroup', { name: tr.history.periodLabel })).toBeInTheDocument()
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+})

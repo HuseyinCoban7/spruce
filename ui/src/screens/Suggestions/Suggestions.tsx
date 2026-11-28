@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { BridgeError, type Bridge } from '../../bridge'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { EmptyState } from '../../components/EmptyState'
+import { PageHeader } from '../../components/PageHeader'
 import { formatBytes, shortenPath } from '../../format'
 import { AlertIcon, TrashIcon } from '../../shell/icons'
 import type { CleanApi } from '../../shell/useClean'
@@ -225,7 +227,7 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
 
   return (
     <main className="screen suggestions">
-      <h1 className="visually-hidden">{tr.suggestions.heading}</h1>
+      <PageHeader title={tr.suggestions.heading} />
       {/* Announces phase changes only; counters and totals change too often for a live region. */}
       <p className="visually-hidden" role="status">
         {statusText}
@@ -256,33 +258,37 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
       )}
 
       {view === 'scanFailed' && (
-        <section className="hero hero-failed" aria-label={tr.suggestions.heroLabel}>
-          <div className="hero-body">
-            <p className="hero-label">{tr.suggestions.failedLabel}</p>
-            <p className="hero-message">{tr.scan.failed(scan.error ?? tr.error.internal)}</p>
-          </div>
-          <button type="button" className="primary hero-action" disabled={busy} onClick={rescan}>
-            {tr.suggestions.retry}
-          </button>
+        <section aria-label={tr.suggestions.heroLabel}>
+          <EmptyState
+            title={tr.suggestions.failedLabel}
+            text={tr.scan.failed(scan.error ?? tr.error.internal)}
+            action={
+              <button type="button" className="primary" disabled={busy} onClick={rescan}>
+                {tr.suggestions.retry}
+              </button>
+            }
+          />
         </section>
       )}
 
       {view === 'loadFailed' && (
-        <section className="hero hero-failed" aria-label={tr.suggestions.heroLabel}>
-          <div className="hero-body">
-            <p className="hero-label">{tr.suggestions.loadFailed}</p>
-            <p className="hero-message">{loadError}</p>
-          </div>
-          <button
-            type="button"
-            className="primary hero-action"
-            onClick={() => {
-              setStatus('loading')
-              void load()
-            }}
-          >
-            {tr.suggestions.retry}
-          </button>
+        <section aria-label={tr.suggestions.heroLabel}>
+          <EmptyState
+            title={tr.suggestions.loadFailed}
+            text={loadError}
+            action={
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  setStatus('loading')
+                  void load()
+                }}
+              >
+                {tr.suggestions.retry}
+              </button>
+            }
+          />
         </section>
       )}
 
@@ -322,15 +328,17 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
       )}
 
       {view === 'none' && (
-        <section className="hero" aria-label={tr.suggestions.heroLabel}>
-          <div className="hero-body">
-            <p className="hero-label">{tr.suggestions.noneLabel}</p>
-            <p className="hero-message">{tr.suggestions.noneHint}</p>
-            {scanMeta}
-          </div>
-          <button type="button" className="primary hero-action" disabled={busy} onClick={rescan}>
-            {tr.suggestions.rescan}
-          </button>
+        <section aria-label={tr.suggestions.heroLabel}>
+          <EmptyState
+            title={tr.suggestions.noneLabel}
+            text={tr.suggestions.noneHint}
+            action={
+              <button type="button" className="primary" disabled={busy} onClick={rescan}>
+                {tr.suggestions.rescan}
+              </button>
+            }
+          />
+          {scanMeta}
         </section>
       )}
 

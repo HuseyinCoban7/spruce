@@ -411,3 +411,10 @@ test('a busy host shows the clean_busy message', async () => {
   expect(await screen.findByText(tr.error.clean_busy)).toBeInTheDocument()
   expect(await screen.findByText(tr.suggestions.safeLabel)).toBeInTheDocument()
 })
+
+test('renders page header title', async () => {
+  await ready()
+  const h1 = screen.getByRole('heading', { level: 1, name: tr.suggestions.heading })
+  expect(h1.closest('header.page-header')).not.toBeNull()
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+})

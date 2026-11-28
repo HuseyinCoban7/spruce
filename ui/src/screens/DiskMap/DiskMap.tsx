@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
+import { Card } from '../../components/Card'
+import { EmptyState } from '../../components/EmptyState'
+import { PageHeader } from '../../components/PageHeader'
 import { formatBytes, shortenPath } from '../../format'
 import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
@@ -156,7 +159,7 @@ export default function DiskMap({
 
   return (
     <main className="screen diskmap">
-      <h1>{tr.diskMap.heading}</h1>
+      <PageHeader title={tr.diskMap.heading} />
 
       {toast && (
         <div className={`toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'}>
@@ -168,7 +171,7 @@ export default function DiskMap({
       )}
 
       {scanning ? (
-        <section className="map-state">
+        <Card className="map-state">
           <p className="map-state-title">
             <span className="pulse" aria-hidden="true" />
             {tr.diskMap.scanning}
@@ -180,7 +183,7 @@ export default function DiskMap({
             </p>
           )}
           {scan.fallback && <p className="note warn">{tr.scan.fallbackStarted}</p>}
-        </section>
+        </Card>
       ) : view ? (
         <Dashboard
           view={view}
@@ -191,27 +194,22 @@ export default function DiskMap({
           onProtect={addProtection}
         />
       ) : scan.phase === 'failed' ? (
-        <section className="map-state">
-          <p className="map-state-title">{tr.scan.failed(scan.error ?? tr.error.internal)}</p>
-        </section>
+        <EmptyState title={tr.scan.failed(scan.error ?? tr.error.internal)} />
       ) : waiting ? (
-        <section className="map-state">
-          <p className="map-state-title">{tr.diskMap.waiting}</p>
-          <p className="map-state-meta">{tr.diskMap.waitingHint}</p>
-        </section>
+        <EmptyState title={tr.diskMap.waiting} text={tr.diskMap.waitingHint} />
       ) : loadError ? (
-        <section className="map-state">
+        <Card className="map-state">
           <p className="map-state-title" role="alert">
             {loadError.text}
           </p>
-          <button type="button" onClick={() => void load(loadError.crumbs)}>
-            {tr.diskMap.retry}
-          </button>
-        </section>
+          <div>
+            <button type="button" onClick={() => void load(loadError.crumbs)}>
+              {tr.diskMap.retry}
+            </button>
+          </div>
+        </Card>
       ) : (
-        <section className="map-state">
-          <p className="map-state-meta">{tr.diskMap.loading}</p>
-        </section>
+        <EmptyState title={tr.diskMap.loading} />
       )}
     </main>
   )
@@ -239,16 +237,10 @@ function Dashboard(props: {
       {listing.sizeBytes > 0 ? (
         <>
           <div className="dash-row">
-            <section className="panel types-panel" aria-labelledby="dm-types">
-              <h2 id="dm-types" className="panel-title">
-                {tr.diskMap.typesHeading}
-              </h2>
+            <Card className="types-panel" title={tr.diskMap.typesHeading} aria-label={tr.diskMap.typesHeading}>
               <CategoryDonut categories={listing.breakdown.categories} total={listing.sizeBytes} />
-            </section>
-            <section className="panel bars-panel" aria-labelledby="dm-bars">
-              <h2 id="dm-bars" className="panel-title">
-                {tr.diskMap.barsHeading}
-              </h2>
+            </Card>
+            <Card className="bars-panel" title={tr.diskMap.barsHeading} aria-label={tr.diskMap.barsHeading}>
               <TopBars
                 items={listing.items}
                 rest={listing.rest}
@@ -260,19 +252,14 @@ function Dashboard(props: {
               {listing.smallFilesCount > 0 && (
                 <p className="panel-foot">{tr.diskMap.smallFiles(listing.smallFilesCount, listing.smallFilesBytes)}</p>
               )}
-            </section>
+            </Card>
           </div>
-          <section className="panel ages-panel" aria-labelledby="dm-ages">
-            <h2 id="dm-ages" className="panel-title">
-              {tr.diskMap.agesHeading}
-            </h2>
+          <Card className="ages-panel" title={tr.diskMap.agesHeading} aria-label={tr.diskMap.agesHeading}>
             <AgeHistogram ages={listing.breakdown.ages} />
-          </section>
+          </Card>
         </>
       ) : (
-        <section className="panel map-empty">
-          <p>{tr.diskMap.emptyFolder}</p>
-        </section>
+        <EmptyState title={tr.diskMap.emptyFolder} />
       )}
     </>
   )

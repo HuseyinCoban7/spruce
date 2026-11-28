@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { BridgeError, type Bridge } from '../../bridge'
+import { Card } from '../../components/Card'
 import { Segmented } from '../../components/Segmented'
 import { tr } from '../../strings/tr'
 
@@ -122,10 +123,7 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
   }
 
   return (
-    <section className={`panel${scheduleOn ? '' : ' dim'}`} aria-labelledby="settings-notifications">
-      <h2 id="settings-notifications" className="panel-title">
-        {tr.notifications.title}
-      </h2>
+    <Card title={tr.notifications.title} aria-label={tr.notifications.title} className={scheduleOn ? undefined : 'dim'}>
       {!scheduleOn && <p className="muted">{tr.notifications.needsSchedule}</p>}
       {row(
         tr.notifications.growth,
@@ -171,6 +169,6 @@ export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; sche
           {error}
         </p>
       )}
-    </section>
+    </Card>
   )
 }

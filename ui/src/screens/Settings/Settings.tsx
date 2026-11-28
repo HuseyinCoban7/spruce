@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
+import { Card } from '../../components/Card'
+import { PageHeader } from '../../components/PageHeader'
 import { tr } from '../../strings/tr'
 import { NotificationsCard } from './NotificationsCard'
 import { ScheduleCard } from './ScheduleCard'
@@ -94,7 +96,7 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
 
   return (
     <main className="screen settings">
-      <h1>{tr.settings.heading}</h1>
+      <PageHeader title={tr.settings.heading} />
 
       {error && (
         <div className="toast error" role="alert">
@@ -102,10 +104,7 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
         </div>
       )}
 
-      <section className="panel" aria-labelledby="settings-stale">
-        <h2 id="settings-stale" className="panel-title">
-          {tr.settings.staleTitle}
-        </h2>
+      <Card title={tr.settings.staleTitle} aria-label={tr.settings.staleTitle}>
         <p className="muted">{tr.settings.staleHint}</p>
         <div className="seg-row">
           <div className="segmented" role="radiogroup" aria-label={tr.settings.staleTitle}>
@@ -131,15 +130,12 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
             {saved ? tr.settings.saved : ''}
           </span>
         </div>
-      </section>
+      </Card>
 
       <ScheduleCard bridge={bridge} onChange={setScheduleOn} />
       <NotificationsCard bridge={bridge} scheduleOn={scheduleOn} />
 
-      <section className="panel" aria-labelledby="settings-protection">
-        <h2 id="settings-protection" className="panel-title">
-          {tr.settings.protectionTitle}
-        </h2>
+      <Card title={tr.settings.protectionTitle} aria-label={tr.settings.protectionTitle}>
         {paths === null ? (
           <p className="muted">{tr.settings.loading}</p>
         ) : paths.length === 0 ? (
@@ -158,7 +154,7 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
             ))}
           </ul>
         )}
-      </section>
+      </Card>
     </main>
   )
 }

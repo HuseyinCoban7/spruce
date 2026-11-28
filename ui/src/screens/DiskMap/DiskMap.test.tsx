@@ -265,3 +265,10 @@ test('initialPath not_found falls back to root with notice', async () => {
   expect(within(crumbs()).getByText('C:\\')).toHaveAttribute('aria-current', 'page')
   await waitFor(() => expect(onUsed).toHaveBeenCalledOnce())
 })
+
+test('renders page header title', async () => {
+  await loaded()
+  const h1 = screen.getByRole('heading', { level: 1, name: tr.diskMap.heading })
+  expect(h1.closest('header.page-header')).not.toBeNull()
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+})

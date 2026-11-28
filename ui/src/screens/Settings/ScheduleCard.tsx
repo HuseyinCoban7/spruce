@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { BridgeError, type Bridge } from '../../bridge'
+import { Card } from '../../components/Card'
 import { Segmented } from '../../components/Segmented'
 import { tr } from '../../strings/tr'
 
@@ -74,10 +75,7 @@ export function ScheduleCard({ bridge, onChange }: Props): JSX.Element {
   const locked = info === null || unknown || info.otherAccount
 
   return (
-    <section className="panel" aria-labelledby="settings-schedule">
-      <h2 id="settings-schedule" className="panel-title">
-        {tr.schedule.cardTitle}
-      </h2>
+    <Card title={tr.schedule.cardTitle} aria-label={tr.schedule.cardTitle}>
       <div className="seg-row">
         <Segmented label={tr.schedule.cardTitle} options={OPTIONS} value={freq} onChange={(v) => void choose(v)} disabled={locked} />
       </div>
@@ -99,6 +97,6 @@ export function ScheduleCard({ bridge, onChange }: Props): JSX.Element {
           {error}
         </p>
       )}
-    </section>
+    </Card>
   )
 }

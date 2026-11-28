@@ -84,3 +84,11 @@ test('empty protection list shows hint', async () => {
   setup({}, [])
   expect(await screen.findByText(tr.settings.protectionEmpty)).toBeInTheDocument()
 })
+
+test('renders page header title', async () => {
+  setup()
+  await screen.findByRole('radiogroup', { name: tr.settings.staleTitle })
+  const h1 = screen.getByRole('heading', { level: 1, name: tr.settings.heading })
+  expect(h1.closest('header.page-header')).not.toBeNull()
+  expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+})

@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
+import { Card } from '../../components/Card'
+import { EmptyState } from '../../components/EmptyState'
+import { PageHeader } from '../../components/PageHeader'
+import { Skeleton } from '../../components/Skeleton'
 import { formatBytes } from '../../format'
 import { tr } from '../../strings/tr'
 import { GrowthList } from './GrowthList'
@@ -62,27 +66,29 @@ export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bri
 
   return (
     <main className="screen history">
-      <div className="hist-head">
-        <h1>{tr.history.heading}</h1>
-        <div className="segmented" role="radiogroup" aria-label={tr.history.periodLabel}>
-          {PERIODS.map((p, i) => (
-            <button
-              key={p}
-              ref={(el) => {
-                radios.current[i] = el
-              }}
-              type="button"
-              role="radio"
-              aria-checked={period === p}
-              tabIndex={period === p ? 0 : -1}
-              onClick={() => setPeriod(p)}
-              onKeyDown={(e) => onKeyDown(e, i)}
-            >
-              {tr.history.periods[p]}
-            </button>
-          ))}
-        </div>
-      </div>
+      <PageHeader
+        title={tr.history.heading}
+        actions={
+          <div className="segmented" role="radiogroup" aria-label={tr.history.periodLabel}>
+            {PERIODS.map((p, i) => (
+              <button
+                key={p}
+                ref={(el) => {
+                  radios.current[i] = el
+                }}
+                type="button"
+                role="radio"
+                aria-checked={period === p}
+                tabIndex={period === p ? 0 : -1}
+                onClick={() => setPeriod(p)}
+                onKeyDown={(e) => onKeyDown(e, i)}
+              >
+                {tr.history.periods[p]}
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {error && (
         <div className="toast error" role="alert">
@@ -94,47 +100,46 @@ export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bri
       )}
 
       {!view ? (
-        !error && <p className="muted">{tr.diskMap.loading}</p>
+        !error && <Skeleton rows={4} />
       ) : view.points.length === 0 ? (
-        <section className="panel map-empty">
-          {/* usedBytes comes from the newest record overall: set means older records exist outside this period. */}
-          <p>{view.usedBytes === null ? tr.history.empty : tr.history.emptyPeriod}</p>
-        </section>
+        // usedBytes comes from the newest record overall: set means older records exist outside this period.
+        <EmptyState title={view.usedBytes === null ? tr.history.empty : tr.history.emptyPeriod} />
       ) : (
         <>
           <div className="hist-cards">
-            <div className="hist-card">
+            <Card className="hist-card">
               <span className="hist-label">{tr.history.used}</span>
               <span className="hist-value">{view.usedBytes === null ? '—' : formatBytes(view.usedBytes)}</span>
-            </div>
-            <div className="hist-card">
+            </Card>
+            <Card className="hist-card">
               <span className="hist-label">{tr.history.change(period)}</span>
               <span className={`hist-value ${changeClass}`}>{changeText}</span>
-            </div>
-            <div className="hist-card">
+            </Card>
+            <Card className="hist-card">
               <span className="hist-label">{tr.history.free}</span>
               <span className="hist-value">{view.freeBytes === null ? '—' : formatBytes(view.freeBytes)}</span>
               <span className="hist-sub">{tr.history.threshold(Math.round(view.lowSpaceThresholdBytes / GB))}</span>
-            </div>
+            </Card>
           </div>
 
-          <section className="panel" aria-labelledby="hist-chart">
-            <h2 id="hist-chart" className="panel-title">
-              {tr.history.chartTitle} <span className="hist-hint">· {tr.history.chartHint}</span>
-            </h2>
+          <Card
+            title={
+              <>
+                {tr.history.chartTitle} <span className="hist-hint">· {tr.history.chartHint}</span>
+              </>
+            }
+            aria-label={tr.history.chartTitle}
+          >
             <UsageChart points={view.points} thresholdBytes={view.lowSpaceThresholdBytes} />
-          </section>
+          </Card>
 
-          <section className="panel" aria-labelledby="hist-growth">
-            <h2 id="hist-growth" className="panel-title">
-              {tr.history.growthTitle}
-            </h2>
+          <Card title={tr.history.growthTitle} aria-label={tr.history.growthTitle}>
             {view.note === 'Single' ? (
-              <p className="muted">{tr.history.single}</p>
+              <EmptyState title={tr.history.single} />
             ) : view.note === 'NoComparable' ? (
-              <p className="muted">{tr.history.noComparable}</p>
+              <EmptyState title={tr.history.noComparable} />
             ) : view.growth.length === 0 ? (
-              <p className="muted">{tr.history.noGrowth}</p>
+              <EmptyState title={tr.history.noGrowth} />
             ) : (
               <GrowthList
                 rows={view.growth}
@@ -143,7 +148,7 @@ export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bri
                 onOpen={onOpenFolder}
               />
             )}
-          </section>
+          </Card>
         </>
       )}
     </main>
