@@ -47,12 +47,14 @@ public sealed partial class BridgeRouter
     /// <param name="schedule">Scheduled-scan service; null: schedule.* and notifications.test fail with <c>internal</c>.</param>
     /// <param name="historyBadPath">The <c>.bad</c> file a corrupt database was moved to; used to announce a reset once.</param>
     /// <param name="startScreen">The screen this launch asked for (<c>pccleaner:&lt;screen&gt;</c>); reported by app.info.</param>
+    /// <param name="icons">Program icon service; null: apps.icons fails with <c>internal</c>.</param>
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
                         PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
                         string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null,
                         UninstallService? apps = null, HistoryService? history = null, string? historyBadPath = null,
-                        ScheduleService? schedule = null, string? startScreen = null)
+                        ScheduleService? schedule = null, string? startScreen = null, AppIconService? icons = null)
     {
+        _icons = icons;
         _startScreen = startScreen;
         _schedule = schedule;
         _history = history;
@@ -126,6 +128,7 @@ public sealed partial class BridgeRouter
         "apps.openBackupFolder" => Task.Run(() => AppsOpenBackupFolder(p)),
         "apps.openInExplorer" => Task.Run(() => AppsOpenInExplorer(p)),
         "apps.openLeftoverInExplorer" => Task.Run(() => AppsOpenLeftoverInExplorer(p)),
+        "apps.icons" => Task.Run(() => AppsIcons(p)),
         _ => throw new BridgeException("unknown_method", $"Unknown method '{method}'"),
     };
 
