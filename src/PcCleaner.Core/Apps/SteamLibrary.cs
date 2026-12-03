@@ -13,7 +13,7 @@ public static class Vdf
         try
         {
             var pos = 0;
-            var result = ReadBlock(text ?? "", ref pos, nested: false);
+            var result = ReadBlock(text ?? "", ref pos, depth: 0);
             return result ?? Empty();
         }
         catch (FormatException)
@@ -24,8 +24,12 @@ public static class Vdf
 
     private static Dictionary<string, object> Empty() => new(StringComparer.OrdinalIgnoreCase);
 
-    private static Dictionary<string, object>? ReadBlock(string s, ref int pos, bool nested)
+    private const int MaxDepth = 64;
+
+    private static Dictionary<string, object>? ReadBlock(string s, ref int pos, int depth)
     {
+        if (depth > MaxDepth) throw new FormatException("nesting too deep");
+        var nested = depth > 0;
         var map = Empty();
         while (true)
         {
@@ -45,7 +49,7 @@ public static class Vdf
             if (valIsBrace)
             {
                 if (val != "{") throw new FormatException("unexpected brace");
-                map[key] = ReadBlock(s, ref pos, nested: true)!;
+                map[key] = ReadBlock(s, ref pos, depth + 1)!;
             }
             else map[key] = val;
         }
@@ -116,7 +120,7 @@ public sealed partial class SteamLibrary
         return m.Success ? m.Groups[1].Value : null;
     }
 
-    [GeneratedRegex(@"^Steam App (\d+)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^Steam App ([0-9]+)$", RegexOptions.CultureInvariant)]
     private static partial Regex SteamKeyName();
 
     private IReadOnlyDictionary<string, SteamApp> Load()
@@ -124,30 +128,45 @@ public sealed partial class SteamLibrary
         var result = new Dictionary<string, SteamApp>(StringComparer.Ordinal);
         try
         {
+            LoadInto(result);
+        }
+        catch (Exception)
+        {
+            // Injected delegates may throw anything; keep what was found so Lazy never caches an exception.
+        }
+        return result;
+    }
+
+    private void LoadInto(Dictionary<string, SteamApp> result)
+    {
+        {
             var root = _steamRoot();
-            if (string.IsNullOrWhiteSpace(root)) return result;
+            if (string.IsNullOrWhiteSpace(root)) return;
             var text = _readText(Path.Combine(root, "steamapps", "libraryfolders.vdf"));
-            if (text is null) return result;
+            if (text is null) return;
             if (!Vdf.Parse(text).TryGetValue("libraryfolders", out var lf) || lf is not IReadOnlyDictionary<string, object> libs)
-                return result;
+                return;
 
             foreach (var entry in libs.Values)
             {
-                var (path, ids) = ReadLibraryEntry(entry);
-                if (string.IsNullOrWhiteSpace(path) || _driveType(path) != DriveType.Fixed || !_dirExists(path)) continue;
-                foreach (var id in ids)
+                try
                 {
-                    if (result.ContainsKey(id)) continue;
-                    var app = ReadManifest(path, id);
-                    if (app is not null) result[id] = app;
+                    var (path, ids) = ReadLibraryEntry(entry);
+                    if (string.IsNullOrWhiteSpace(path) || _driveType(path) != DriveType.Fixed || !_dirExists(path)) continue;
+                    foreach (var id in ids)
+                    {
+                        if (result.ContainsKey(id)) continue;
+                        try
+                        {
+                            var app = ReadManifest(path, id);
+                            if (app is not null) result[id] = app;
+                        }
+                        catch (Exception) { /* skip this manifest */ }
+                    }
                 }
+                catch (Exception) { /* skip this library */ }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-            // Unreadable Steam data: report what was found so far.
-        }
-        return result;
     }
 
     // New format: block with "path" and "apps"; legacy format: the value is the path itself (no app list).
@@ -179,11 +198,22 @@ public sealed partial class SteamLibrary
             && secs > 0 && secs <= 253402300799L)
             played = DateTimeOffset.FromUnixTimeSeconds(secs).UtcDateTime;
 
+        var common = Path.GetFullPath(Path.Combine(libraryPath, "steamapps", "common"));
+        var folder = Path.GetFullPath(Path.Combine(common, dir));
+        if (!string.Equals(Path.GetDirectoryName(folder), common.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return null;
         return new SteamApp(id, Path.Combine(libraryPath, "steamapps", "common", dir), size, played);
     }
 
+    private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
     // installdir must be one folder name: no separators, no "..", no rooted path.
     private static bool IsPlainFolderName(string name) =>
-        name.Length > 0 && name is not ("." or "..") && name.IndexOfAny(['\\', '/', ':']) < 0
+        name.Length > 0 && name.Trim('.', ' ').Length > 0 && !name.EndsWith('.') && !name.EndsWith(' ')
+        && !ReservedNames.Contains(name.Split('.')[0].TrimEnd(' ')) && name.IndexOfAny(['\\', '/', ':']) < 0
         && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
 }

@@ -129,4 +129,76 @@ public sealed class SteamLibraryTests
         lib.Apps(); var after = reads; lib.Apps();
         Assert.Equal(after, reads);
     }
+
+    [Fact]
+    public void Parse_DeepNesting_ReturnsEmptyWithoutCrash() =>
+        Assert.Empty(Vdf.Parse(string.Concat(Enumerable.Repeat("\"a\"{", 100_000))));
+
+    [Fact]
+    public void Parse_EscapedQuoteAndBackslash_Unescaped()
+    {
+        var v = Vdf.Parse("\"k\" \"a\\\\b\\\"c\"");
+        Assert.Equal("a\\b\"c", v["k"]);
+    }
+
+    [Fact]
+    public void Apps_AppIdMismatch_Skipped()
+    {
+        var f = Files();
+        f[@"C:\Steam\steamapps\appmanifest_730.acf"] = Manifest("999", "X", "1", "1");
+        Assert.DoesNotContain("730", Make(f).Apps().Keys);
+    }
+
+    [Fact]
+    public void Apps_DirExistsFalse_Skipped()
+    {
+        var f = Files();
+        var lib = new SteamLibrary(() => Root, p => f.GetValueOrDefault(p), _ => DriveType.Fixed, p => !p.StartsWith('D'));
+        Assert.Equal(["730"], lib.Apps().Keys);
+    }
+
+    [Fact]
+    public void Apps_ThrowingLibrary_DoesNotDropOthers()
+    {
+        var f = Files();
+        var lib = new SteamLibrary(() => Root, p => f.GetValueOrDefault(p),
+            p => p.StartsWith('C') ? throw new InvalidOperationException() : DriveType.Fixed, _ => true);
+        Assert.Equal(["578080"], lib.Apps().Keys);
+    }
+
+    [Fact]
+    public void Apps_ThrowingReader_NotCached()
+    {
+        var lib = new SteamLibrary(() => throw new InvalidOperationException(), _ => null, _ => null, _ => true);
+        Assert.Empty(lib.Apps());
+        Assert.Empty(lib.Apps());
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("-5")]
+    [InlineData("")]
+    public void Apps_BadSizeOnDisk_IsNull(string size)
+    {
+        var f = Files();
+        f[@"C:\Steam\steamapps\appmanifest_730.acf"] = Manifest("730", "G", size, "1");
+        Assert.Null(Make(f).Apps()["730"].SizeOnDisk);
+    }
+
+    [Theory]
+    [InlineData("Game.")]
+    [InlineData("Game ")]
+    [InlineData("...")]
+    [InlineData(" . ")]
+    [InlineData("CON")]
+    [InlineData("nul")]
+    [InlineData("com1.txt")]
+    [InlineData("LPT9")]
+    [InlineData("a:b")]
+    public void Apps_UnsafeInstallDir_Rejected(string dir)
+    {
+        var f = Files();
+        f[@"C:\Steam\steamapps\appmanifest_730.acf"] = Manifest("730", dir, "1", "1");
+        Assert.DoesNotContain("730", Make(f).Apps().Keys);
+    }
 }
