@@ -189,6 +189,25 @@ describe('Apps screen', () => {
     expect(within(panel()).getByText('Ölçüldü')).toBeInTheDocument()
   })
 
+  test('panel shows also-registered names', async () => {
+    const { user } = setup([
+      app('fc', 'EA SPORTS FC 27', {
+        alsoRegisteredAs: [
+          { name: 'FC 27', kind: 'Classic' },
+          { name: 'FC 27 Shell', kind: 'Store' },
+        ],
+      }),
+      app('z', 'Zoom'),
+    ])
+    await select(user, 'EA SPORTS FC 27')
+    expect(tr.apps.alsoRegisteredAs).toBe('Ayrıca şu adla kayıtlı:')
+    const list = within(panel()).getByRole('list', { name: tr.apps.alsoRegisteredAs })
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['FC 27', 'FC 27 Shell · Store'])
+
+    await select(user, 'Zoom')
+    expect(within(panel()).queryByText(tr.apps.alsoRegisteredAs)).not.toBeInTheDocument()
+  })
+
   test('protected app panel shows warning with dependents', async () => {
     const { user } = setup()
     await select(user, 'Java 11')

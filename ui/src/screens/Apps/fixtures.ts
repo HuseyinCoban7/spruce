@@ -25,6 +25,7 @@ export function app(id: string, name: string, extra: Partial<AppRow> = {}): AppR
     olderVersion: false,
     canUninstall: true,
     blockedReason: null,
+    alsoRegisteredAs: [],
     ...extra,
   }
 }

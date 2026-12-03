@@ -225,6 +225,8 @@ export const tr = {
     location: 'Konum',
     installKindLabel: 'Kurulum türü',
     installKind: { User: 'Kullanıcıya', Machine: 'Makineye (tüm kullanıcılar)', Store: 'Microsoft Store' } as Record<string, string>,
+    // One program registered more than once (e.g. by Steam and by its publisher): the other names of the merged row.
+    alsoRegisteredAs: 'Ayrıca şu adla kayıtlı:',
     uninstall: 'Kaldır…',
     uninstallHint: 'Kaldırınca kalıntılar taranır; ayarlar ve kişisel veri seçili gelmez.',
     openInExplorer: "Explorer'da aç",
@@ -307,6 +309,7 @@ export const tr = {
       DanglingStartup: 'Açılışta çalışıyor ama dosyası artık yok',
       DanglingTask: 'Görevin çalıştıracağı dosya artık yok',
       DanglingService: 'Servisin dosyası artık yok',
+      SiblingEntry: 'Programın ikinci kaydı; kaldırıcısı yok',
     } as Record<string, string>,
     labelUnknown: 'Bilinmiyor',
     reasonUnknown: 'Programdan kalmış',

@@ -75,6 +75,19 @@ export function AppPanel(props: {
             <Row label={tr.apps.installKindLabel}>{tr.apps.installKind[app.kind === 'Store' ? 'Store' : app.scope]}</Row>
           </dl>
 
+          {app.alsoRegisteredAs.length > 0 && (
+            <div className="ap-also">
+              <div id="ap-also-label">{tr.apps.alsoRegisteredAs}</div>
+              <ul aria-labelledby="ap-also-label">
+                {app.alsoRegisteredAs.map((s, i) => (
+                  <li key={i}>
+                    {s.name}
+                    {s.kind === 'Store' && <span className="muted"> · {tr.apps.tagStore}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {app.protection && (
             <div className="ap-warn" role="note">
               <b>{tr.apps.protectedReason(app.protection.reason)}</b>

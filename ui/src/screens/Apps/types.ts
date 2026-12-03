@@ -19,6 +19,8 @@ export interface AppRow {
   olderVersion: boolean
   canUninstall: boolean
   blockedReason: BlockedReason | null
+  /** The program's other registrations, merged into this row. */
+  alsoRegisteredAs: { name: string; kind: AppKind }[]
 }
 
 export interface PendingSession {
