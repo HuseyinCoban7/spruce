@@ -127,4 +127,14 @@ public class StartupArgsTests
     [Fact]
     public void IsUninstallCleanup_IgnoredForProtocolLaunch() =>
         Assert.False(StartupArgs.IsUninstallCleanup(["pccleaner:gecmis", "--uninstall-cleanup"]));
+
+    [Fact]
+    public void IsUninstallDeleteData_OnlyWithTheCleanupFlag()
+    {
+        Assert.True(StartupArgs.IsUninstallDeleteData(["--uninstall-cleanup", "--delete-data"]));
+        Assert.False(StartupArgs.IsUninstallDeleteData(["--uninstall-cleanup"]));
+        Assert.False(StartupArgs.IsUninstallDeleteData(["--delete-data"]));
+        Assert.False(StartupArgs.IsUninstallDeleteData(["--uninstall-cleanup", "--delete-data=1"]));
+        Assert.False(StartupArgs.IsUninstallDeleteData(["pccleaner:gecmis", "--uninstall-cleanup", "--delete-data"]));
+    }
 }

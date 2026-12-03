@@ -54,7 +54,7 @@ public partial class App : Application
 
         if (StartupArgs.IsUninstallCleanup(e.Args))
         {
-            RunUninstallCleanup(dataDir);
+            RunUninstallCleanup(dataDir, e.Args);
             return;
         }
 
@@ -110,7 +110,8 @@ public partial class App : Application
     /// The elevated copy's start (spec §2.5 F1). A variable that loads foreign code into .NET (a profiler, extra dependencies)
     /// ends it with a warning (the headless scan with <see cref="HeadlessExit.UnsafeEnvironment"/>, no dialog). Otherwise the
     /// WebView2 variables and the data-folder override are cleared: the elevated copy always uses the default data folder.
-    /// The uninstaller's cleanup is not refused (it must never block an uninstall); it is scrubbed like the rest.
+    /// The uninstaller's cleanup is scrubbed like the rest; its refusal is <see cref="UninstallCleanup.Execute"/>'s (an exit
+    /// code, no dialog: the uninstaller runs it hidden and must never be blocked).
     /// </summary>
     /// <returns>False when the process is shutting down.</returns>
     private bool ScrubElevatedEnvironment(string[] args)
@@ -133,23 +134,60 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// The uninstaller's cleanup: no window, no dialog, settings untouched. An invalid data-dir override must not block
-    /// the uninstall, so it falls back to the default folder (only the log goes there). Always exits 0.
+    /// The uninstaller's cleanup: no window, no dialog, settings untouched. The Program Files uninstaller starts it as
+    /// administrator (R30): elevated, it refuses to run when the environment would load foreign code (exit
+    /// <see cref="UninstallCleanup.UnsafeEnvironment"/>), and writes its log only into a checked data folder (spec §2.5 F3).
+    /// An invalid data-dir override must not block the uninstall, so it falls back to the default folder (only the log goes
+    /// there). With <c>--delete-data</c> (the user's yes to the data question) the default data folder is emptied except
+    /// Yedekler, through pinned no-follow handles (<see cref="UninstallData"/>). Otherwise exits 0.
     /// </summary>
-    private void RunUninstallCleanup(string? dataDir)
+    private void RunUninstallCleanup(string? dataDir, string[] args)
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        dataDir ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCCleaner");
-        var code = 0;
+        var defaultDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCCleaner");
+        dataDir ??= defaultDataDir;
+        var elevated = new AppHost(null).IsElevated;
+        var code = UninstallCleanup.Ok;
         try
         {
-            var log = new RollingLog(Path.Combine(dataDir, "Kayitlar", "kaldirma.log"));
-            var registration = new NotificationRegistration(Registry.CurrentUser.CreateSubKey(@"Software\Classes"),
-                Environment.ProcessPath!, Path.Combine(AppContext.BaseDirectory, "notify.png"));
-            code = new UninstallCleanup(new WindowsTaskScheduler(), registration, log).Run();
+            code = UninstallCleanup.Execute(elevated, Environment.GetEnvironmentVariable, () =>
+            {
+                var result = UninstallCleanup.Ok;
+                try
+                {
+                    var registration = new NotificationRegistration(Registry.CurrentUser.CreateSubKey(@"Software\Classes"),
+                        Environment.ProcessPath!, Path.Combine(AppContext.BaseDirectory, "notify.png"));
+                    result = new UninstallCleanup(new WindowsTaskScheduler(), registration, UninstallLog(dataDir, elevated)).Run();
+                }
+                finally
+                {
+                    // The log folder's pin and sentinel must be gone before the data folder is emptied.
+                    ReleaseDataPins();
+                }
+                if (StartupArgs.IsUninstallDeleteData(args))
+                {
+                    // Always the default folder (the old uninstaller ignored PCCLEANER_DATA_DIR too).
+                    using var identity = WindowsIdentity.GetCurrent();
+                    if (!UninstallData.DeleteExceptBackups(defaultDataDir, identity.User!.Value))
+                        System.Diagnostics.Debug.WriteLine("Uninstall: the data folder was not fully deleted");
+                }
+                return result;
+            });
         }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Uninstall cleanup failed: {ex}"); }
         Shutdown(code);
+    }
+
+    /// <summary>
+    /// The cleanup's log, <c>Kayitlar\kaldirma.log</c>. Elevated, only an existing data folder is used, and only when it and
+    /// its log folder pass the same check as the headless scan's (pinned in <see cref="_dataPins"/>); else no log.
+    /// </summary>
+    private RollingLog? UninstallLog(string dataDir, bool elevated)
+    {
+        if (elevated && (!Directory.Exists(dataDir)
+            || CheckDataFolder(dataDir, [DataDirectory.Logs]) is not { RootTrusted: true } trust || !trust.Trusts(DataDirectory.Logs)))
+            return null;
+        return new RollingLog(Path.Combine(dataDir, DataDirectory.Logs, "kaldirma.log"));
     }
 
     /// <summary>

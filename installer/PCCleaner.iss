@@ -1,19 +1,22 @@
-﻿; PC Cleaner per-user installer (Inno Setup 6). Build with build\setup.ps1, which passes /DMyAppVersion=<csproj Version>.
+﻿; PC Cleaner installer (Inno Setup 6): per-machine, in Program Files. Build with build\setup.ps1, which passes /DMyAppVersion=<csproj Version>.
 
 #ifndef MyAppVersion
   #error MyAppVersion is not defined. Build with build\setup.ps1 (ISCC /DMyAppVersion=<version>).
 #endif
 
 [Setup]
-; Inno writes the HKCU uninstall key as "<AppId>_is1" = SelfIdentity.InnoUninstallKeyName. "{{" escapes the brace.
+; Inno writes the HKLM uninstall key as "<AppId>_is1" = SelfIdentity.InnoUninstallKeyName. "{{" escapes the brace.
 AppId={{6E1B2C47-8D3A-4F59-9A2E-5C7D41B0F3A8}
 AppName=PC Cleaner
 AppVersion={#MyAppVersion}
 AppPublisher=PC Cleaner
-DefaultDirName={localappdata}\Programs\PC Cleaner
-; Fixed per-user folder: [InstallDelete] wipes {app}\wwwroot and {app}\runtimes, which must only ever be ours.
+; Spec §2.5 F1 / §6.6: only administrators can change the files, so the app may offer "Yönetici olarak yeniden başlat".
+; 64-bit install mode below makes {autopf} C:\Program Files, the folder InstallLocation.IsProtected checks.
+DefaultDirName={autopf}\PC Cleaner
+; Fixed folder: [InstallDelete] wipes {app}\wwwroot and {app}\runtimes, which must only ever be ours.
 DisableDirPage=yes
-PrivilegesRequired=lowest
+UsePreviousAppDir=no
+PrivilegesRequired=admin
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\PcCleaner.App.exe
 UninstallDisplayName=PC Cleaner
@@ -49,104 +52,77 @@ Source: "..\artifacts\publish\*"; DestDir: "{app}"; Flags: recursesubdirs ignore
 Name: "{autoprograms}\PC Cleaner"; Filename: "{app}\PcCleaner.App.exe"; AppUserModelID: "PcCleaner.App"
 Name: "{autodesktop}\PC Cleaner"; Filename: "{app}\PcCleaner.App.exe"; AppUserModelID: "PcCleaner.App"; Tasks: desktopicon
 
-[Registry]
-; Fallback for an uninstall where the exe cannot run --uninstall-cleanup: never created here, only removed.
-Root: HKCU; Subkey: "Software\Classes\pccleaner"; Flags: uninsdeletekey dontcreatekey
-Root: HKCU; Subkey: "Software\Classes\AppUserModelId\PcCleaner.App"; Flags: uninsdeletekey dontcreatekey
-
 [Run]
-Filename: "{app}\PcCleaner.App.exe"; Description: "PC Cleaner'ı başlat"; Flags: nowait postinstall skipifsilent
+; Never elevated: the app opens with the user's own rights, as from the Start menu.
+Filename: "{app}\PcCleaner.App.exe"; Description: "PC Cleaner'ı başlat"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
-[UninstallRun]
-; Runs before the files are removed: deletes the scheduled task and the notification/protocol keys.
-Filename: "{app}\PcCleaner.App.exe"; Parameters: "--uninstall-cleanup"; Flags: runhidden waituntilterminated; RunOnceId: "CleanupTaskAndKeys"
+; No [UninstallRun], no [UninstallDelete] and no HKCU [Registry] entries (R29, R30): the uninstaller runs as administrator,
+; so it never deletes or writes anything in a user-writable place itself. The app's --uninstall-cleanup does that
+; (started from CurUninstallStepChanged below), through pinned handles that never follow links.
 
 [Code]
 const
-  { FILE_ATTRIBUTE_REPARSE_POINT: junctions and symbolic links, which are removed, never descended. }
-  ReparsePointAttribute = $400;
+  { The per-user install of Plans 1-6 (PrivilegesRequired=lowest, %LOCALAPPDATA%\Programs\PC Cleaner): same AppId, HKCU. }
+  OldUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E1B2C47-8D3A-4F59-9A2E-5C7D41B0F3A8}_is1';
 
-function DesktopRuntime10Installed(): Boolean;
+{ Spec §6.6: the old per-user install is removed silently before the files are copied. It is the original user's install,
+  so its own uninstaller runs with that user's (normally non-elevated) rights. A silent uninstall never deletes the data
+  (%LOCALAPPDATA%\PCCleaner); its --uninstall-cleanup removes the scheduled task and the notification keys. HKCU here is
+  the account that confirmed UAC: with another administrator account (over-the-shoulder) the old install is not seen and
+  stays. A failure is logged and the install goes on. }
+procedure RemoveOldPerUserInstall();
 var
-  FindRec: TFindRec;
+  UninstallString: String;
+  ResultCode: Integer;
 begin
-  Result := False;
-  if FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App\10.*'), FindRec) then
+  if not RegQueryStringValue(HKCU, OldUninstallKey, 'UninstallString', UninstallString) then
+    Exit;
+  UninstallString := RemoveQuotes(UninstallString);
+  if not FileExists(UninstallString) then
   begin
-    try
-      repeat
-        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-          Result := True;
-      until Result or not FindNext(FindRec);
-    finally
-      FindClose(FindRec);
-    end;
+    Log('Old per-user uninstaller not found: ' + UninstallString);
+    Exit;
+  end;
+  try
+    if ExecAsOriginalUser(UninstallString, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE,
+                          ewWaitUntilTerminated, ResultCode) then
+      Log('Old per-user install removed, exit code ' + IntToStr(ResultCode))
+    else
+      Log('Old per-user uninstaller could not start: ' + SysErrorMessage(ResultCode));
+  except
+    Log('Old per-user uninstaller failed: ' + GetExceptionMessage);
   end;
 end;
 
-function InitializeSetup(): Boolean;
+procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  Result := DesktopRuntime10Installed();
-  if not Result then
-    SuppressibleMsgBox('PC Cleaner için .NET 10 Masaüstü Çalışma Ortamı gerekiyor. ' +
-      'https://dotnet.microsoft.com/download/dotnet/10.0 adresinden kurup setup''ı yeniden çalıştır.',
-      mbError, MB_OK, IDOK);
-end;
-
-{ Deletes everything under %LOCALAPPDATA%\PCCleaner except the Yedekler folder (registry backups of removed programs).
-  PCCLEANER_DATA_DIR is deliberately ignored: the uninstaller only cleans the default data folder. }
-procedure DeleteUserDataExceptBackups();
-var
-  DataDir: String;
-  ItemPath: String;
-  FindRec: TFindRec;
-begin
-  DataDir := ExpandConstant('{localappdata}\PCCleaner');
-  if FindFirst(DataDir + '\*', FindRec) then
-  begin
-    try
-      repeat
-        if (FindRec.Name <> '.') and (FindRec.Name <> '..') and (CompareText(FindRec.Name, 'Yedekler') <> 0) then
-        begin
-          ItemPath := DataDir + '\' + FindRec.Name;
-          if (FindRec.Attributes and ReparsePointAttribute) <> 0 then
-          begin
-            { Remove only the link itself; its target may lie outside the data folder. }
-            if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-              RemoveDir(ItemPath)
-            else
-              DeleteFile(ItemPath);
-          end
-          else if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
-            DelTree(ItemPath, True, True, True)
-          else
-            DeleteFile(ItemPath);
-        end;
-      until not FindNext(FindRec);
-    finally
-      FindClose(FindRec);
-    end;
-  end;
-  { Fails harmlessly while Yedekler (or anything that could not be deleted) remains. }
-  RemoveDir(DataDir);
+  if CurStep = ssInstall then
+    RemoveOldPerUserInstall();
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
+  Params: String;
   ResultCode: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin
-    { Fallback for when the exe cannot run --uninstall-cleanup. The task may already be gone, so the result is ignored. }
-    Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "PC Cleaner zamanlanmış tarama" /F', '',
-      SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  end;
-  if CurUninstallStep = usPostUninstall then
-  begin
+    { Asked before the files go: the app removes the data, so it must still be there. }
+    Params := '--uninstall-cleanup';
     if (not UninstallSilent) and
        (MsgBox('Geçmiş ve ayarlar da silinsin mi?' + #13#10 + #13#10 +
                'Kaldırılan programların yedekleri (Yedekler klasörü) silinmez.',
                mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
-      DeleteUserDataExceptBackups();
+      Params := Params + ' --delete-data';
+    { Removes the scheduled task and the notification keys, and after a yes the data folder except Yedekler, of the
+      account that confirmed UAC. It refuses (non-zero exit) when the environment would load foreign code into it. A
+      failure or a non-zero exit never blocks the uninstall. }
+    if not Exec(ExpandConstant('{app}\PcCleaner.App.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+      Log('PC Cleaner cleanup could not start: ' + SysErrorMessage(ResultCode))
+    else if ResultCode <> 0 then
+      Log('PC Cleaner cleanup exit code ' + IntToStr(ResultCode));
+    { Fallback for when the exe cannot run the cleanup. The task may already be gone, so the result is ignored. }
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "PC Cleaner zamanlanmış tarama" /F', '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 end;

@@ -31,11 +31,12 @@ Yalnızca `http://localhost:<port>` ve `http://127.0.0.1:<port>` kabul edilir.
 
 ## Kurulum
 
-PC Cleaner tek bir setup dosyasıyla kullanıcıya özel kurulur (`%LOCALAPPDATA%\Programs\PC Cleaner`); kurulum ve kaldırma
-yönetici izni (UAC) istemez.
+PC Cleaner tek bir setup dosyasıyla bilgisayara kurulur: `C:\Program Files\PC Cleaner`. Kurulum ve kaldırma bir kez yönetici
+izni (UAC) ister; program her zamanki gibi UAC istemeden, kendi hesabınızın yetkisiyle açılır. Program klasörünü yalnız
+yöneticiler değiştirebildiği için "Yönetici olarak yeniden başlat" yalnız bu kurulu sürümde kullanılabilir.
 
-**Gereksinim:** [.NET 10 Masaüstü Çalışma Ortamı](https://dotnet.microsoft.com/download/dotnet/10.0) (Desktop Runtime x64).
-Setup'a gömülü değildir; kurulu değilse setup indirme bağlantısını gösterip durur.
+**Gereksinim:** yok. .NET çalışma ortamı setup'ın içindedir (ayrıca .NET kurmak gerekmez). Arayüz Windows 11'de hazır gelen
+Microsoft Edge WebView2 çalışma ortamını kullanır.
 
 **Setup'ı üretme:**
 
@@ -43,15 +44,24 @@ Setup'a gömülü değildir; kurulu değilse setup indirme bağlantısını gös
    ```
    winget install --id JRSoftware.InnoSetup -e --scope user
    ```
-2. Depo kökünde derleme betiğini çalıştırın (arayüzü derler, uygulamayı yayımlar, setup'ı üretir):
+2. Depo kökünde derleme betiğini çalıştırın (arayüzü derler, uygulamayı .NET çalışma ortamıyla birlikte yayımlar, setup'ı üretir):
    ```
    powershell -ExecutionPolicy Bypass -File .\build\setup.ps1
    ```
    Sonuç: `artifacts\PCCleaner-Setup-<sürüm>.exe` (sürüm `src/PcCleaner.App/PcCleaner.App.csproj` içindeki `<Version>`).
    ISCC.exe başka bir yerdeyse `-IsccPath <yol>` ile verin.
 
-**Kurma:** `PCCleaner-Setup-<sürüm>.exe` dosyasını çalıştırın. Başlat menüsüne "PC Cleaner" kısayolu eklenir; masaüstü
-kısayolu isteğe bağlıdır (varsayılan kapalı). Son ekrandaki "PC Cleaner'ı başlat" kutusuyla program hemen açılır.
+**Kurma:** `PCCleaner-Setup-<sürüm>.exe` dosyasını çalıştırın ve UAC isteğini onaylayın. Başlat menüsüne "PC Cleaner" kısayolu
+eklenir; masaüstü kısayolu isteğe bağlıdır (varsayılan kapalı). Son ekrandaki "PC Cleaner'ı başlat" kutusuyla program hemen
+(yönetici olmadan) açılır. Ayarlar, geçmiş ve yedekler eskisi gibi `%LOCALAPPDATA%\PCCleaner` altındadır.
+
+**Eski kurulumdan geçiş:** Önceki sürümler kullanıcıya özel kuruluyordu (`%LOCALAPPDATA%\Programs\PC Cleaner`). Yeni setup onu
+bulursa önce kendisi sessizce kaldırır, sonra yenisini `C:\Program Files\PC Cleaner` altına kurar. Ayarlarınız, geçmişiniz ve
+yedekleriniz silinmez. Sessiz kaldırma zamanlanmış tarama görevini ve bildirim kayıtlarını siler: zamanlanmış tarama
+kullanıyorsanız Ayarlar'dan yeniden açın (Ayarlar "Görev eski bir konumu gösteriyor" diyorsa "Onar"a basın). Görev çubuğuna
+sabitlenmiş eski simge artık çalışmaz; kaldırıp Başlat menüsündeki yeni kısayoldan yeniden sabitleyin. Eski kurulum
+kaldırılamazsa (ya da UAC'yi başka bir yönetici hesabıyla onayladıysanız) setup yine de devam eder; eski "PC Cleaner"
+girdisini Ayarlar > Uygulamalar > Yüklü uygulamalar'dan elle kaldırın.
 
 **Görev çubuğuna sabitleme:** Başlat menüsündeki "PC Cleaner" kısayoluna sağ tıklayıp "Görev çubuğuna sabitle"yi seçin
 ya da program açıkken görev çubuğundaki simgesine sağ tıklayıp sabitleyin. Sabitlenen simge, açık pencere ve bildirimler
@@ -60,11 +70,30 @@ tek simge altında toplanır.
 **Güncelleme:** Yeni sürümün setup'ını eskisinin üstüne kurun; aynı klasör kullanılır, ayarlar, geçmiş ve zamanlanmış tarama
 korunur. Program ya da sessiz tarama açıksa setup önce kapatmanızı ister.
 
-**Kaldırma:** Windows Ayarlar > Uygulamalar > Yüklü uygulamalar'dan "PC Cleaner"ı kaldırın (ya da Başlat menüsünden).
-Zamanlanmış tarama görevi ve bildirim kayıtları her zaman silinir. Kaldırıcı ardından "Geçmiş ve ayarlar da silinsin mi?"
-diye sorar (varsayılan **Hayır**); Evet derseniz `%LOCALAPPDATA%\PCCleaner` altındaki her şey silinir. Kaldırılan
-programların registry yedekleri (`Yedekler` klasörü) her durumda kalır. PC Cleaner kendi Uygulamalar ekranından kendini
-kaldıramaz.
+**Kaldırma:** Windows Ayarlar > Uygulamalar > Yüklü uygulamalar'dan "PC Cleaner"ı kaldırın (ya da Başlat menüsünden) ve UAC
+isteğini onaylayın. Kaldırıcı önce "Geçmiş ve ayarlar da silinsin mi?" diye sorar (varsayılan **Hayır**). Ardından zamanlanmış
+tarama görevi ve bildirim kayıtları her zaman silinir; Evet dediyseniz `%LOCALAPPDATA%\PCCleaner` altındaki her şey de silinir.
+Kaldırılan programların registry yedekleri (`Yedekler` klasörü) her durumda kalır. Silme işini kaldırıcı değil PC Cleaner'ın
+kendisi yapar: veri klasörü bir bağlantıysa ya da başka bir hesaba aitse hiçbir şeye dokunmaz, içindeki bağlantıları izlemez.
+
+Kaldırıcı, UAC'yi onaylayan hesabın verisini temizler. UAC'yi başka bir yönetici hesabının parolasıyla onayladıysanız kendi veri
+klasörünüz (`C:\Users\<kullanıcı adınız>\AppData\Local\PCCleaner`) ve bildirim kayıtlarınız yerinde kalır; istemiyorsanız
+klasörü elle silin. Ortamda .NET'e dışarıdan kod yükleten bir değişken tanımlıysa (`DOTNET_STARTUP_HOOKS`,
+`DOTNET_ADDITIONAL_DEPS`, profil oluşturucu) temizlik güvenlik nedeniyle atlanır; program yine kaldırılır, zamanlanmış görev de
+silinir. PC Cleaner kendi Uygulamalar ekranından kendini kaldıramaz.
+
+**Elle kontrol listesi** (Program Files kurulumu; gerçek UAC ve gerçek sistem gerektiği için otomatik testlerde yapılmaz):
+
+1. Eski kullanıcıya özel kurulum varken yeni setup'ı çalıştırın: UAC yalnız bir kez sorulmalı.
+2. Ayarlar > Uygulamalar > Yüklü uygulamalar'da tek bir "PC Cleaner" görünmeli; program `C:\Program Files\PC Cleaner` altında
+   olmalı, `%LOCALAPPDATA%\Programs\PC Cleaner` kalmamalı.
+3. Program açılınca ayarlar, geçmiş ve koruma listesi eskisi gibi durmalı (`%LOCALAPPDATA%\PCCleaner` silinmemeli).
+4. Zamanlanmış tarama açıktıysa Ayarlar'da durumuna bakın; gerekiyorsa yeniden açın ya da "Onar"a basın.
+5. Başlat menüsündeki "PC Cleaner" kısayolu programı açmalı; görev çubuğu sabitlemesini yenileyin.
+6. Uygulamalar ekranında PC Cleaner'ın kendi satırı kaldırılamaz olarak görünmeli.
+7. "Yönetici olarak yeniden başlat" artık etkin olmalı (UAC ister).
+8. Kaldırırken soruya Evet deyin: `%LOCALAPPDATA%\PCCleaner` içinde yalnız `Yedekler` kalmalı (yedek yoksa klasör de silinmeli);
+   zamanlanmış görev ve `HKCU\Software\Classes\pccleaner` kaydı gitmeli.
 
 ## Ekranlar
 

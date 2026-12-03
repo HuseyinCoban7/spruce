@@ -15,10 +15,10 @@ public class ElevatedEnvironmentTests
     [InlineData("CORECLR_ENABLE_PROFILING", "01", "CORECLR_ENABLE_PROFILING")]   // parsed as a number: still on
     [InlineData("CORECLR_ENABLE_PROFILING", "0x1", "CORECLR_ENABLE_PROFILING")]
     [InlineData("COR_ENABLE_PROFILING", " 2 ", "COR_ENABLE_PROFILING")]
-    [InlineData("DOTNET_ROOT", @"C:\x\dotnet", "DOTNET_ROOT")]
-    [InlineData("DOTNET_ROOT(x86)", @"C:\x\dotnet", "DOTNET_ROOT(x86)")]
-    [InlineData("DOTNET_ROOT_X64", @"C:\x\dotnet", "DOTNET_ROOT_X64")]
-    [InlineData("DOTNET_ROOT", " ", null)]
+    // R28: the app is published self-contained, so DOTNET_ROOT* cannot bring in another runtime; developers keep them.
+    [InlineData("DOTNET_ROOT", @"C:\x\dotnet", null)]
+    [InlineData("DOTNET_ROOT(x86)", @"C:\x\dotnet", null)]
+    [InlineData("DOTNET_ROOT_X64", @"C:\x\dotnet", null)]
     [InlineData("CORECLR_ENABLE_PROFILING", "0", null)]  // profiler switched off
     [InlineData("CORECLR_ENABLE_PROFILING", " 0 ", null)]
     [InlineData("COR_ENABLE_PROFILING", "", null)]

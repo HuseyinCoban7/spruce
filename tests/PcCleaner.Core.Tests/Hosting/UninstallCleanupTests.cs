@@ -72,6 +72,51 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
+    public void Run_NoLog_StillCleansUp()
+    {
+        _tasks.State = new TaskState(TaskPresence.Registered, "<x/>");
+        var reg = Registered();
+
+        Assert.Equal(UninstallCleanup.Ok, new UninstallCleanup(_tasks, reg, null).Run());
+
+        Assert.Equal(TaskPresence.Absent, _tasks.State.Presence);
+        Assert.False(KeysExist());
+    }
+
+    // R30: the Program Files uninstaller runs the cleanup as administrator; a foreign-code variable refuses it.
+    [Theory]
+    [InlineData("DOTNET_STARTUP_HOOKS", @"C:\x\hook.dll")]
+    [InlineData("CORECLR_ENABLE_PROFILING", "1")]
+    [InlineData("DOTNET_ADDITIONAL_DEPS", @"C:\x\deps.json")]
+    public void Execute_ElevatedWithDangerousEnvironment_Refused(string name, string value)
+    {
+        var ran = false;
+
+        var code = UninstallCleanup.Execute(true, n => n == name ? value : null, () => { ran = true; return 0; });
+
+        Assert.Equal(UninstallCleanup.UnsafeEnvironment, code);
+        Assert.NotEqual(UninstallCleanup.Ok, code);
+        Assert.False(ran);
+    }
+
+    [Fact]
+    public void Execute_ElevatedCleanEnvironment_Runs()
+    {
+        var ran = false;
+        Assert.Equal(UninstallCleanup.Ok, UninstallCleanup.Execute(true, _ => null, () => { ran = true; return 0; }));
+        Assert.True(ran);
+    }
+
+    // Not elevated (an old per-user uninstaller, a developer): the variables gain nothing, so the cleanup runs.
+    [Fact]
+    public void Execute_NotElevated_RunsEvenWithDangerousEnvironment()
+    {
+        var ran = false;
+        UninstallCleanup.Execute(false, n => n == "DOTNET_STARTUP_HOOKS" ? "x" : null, () => { ran = true; return 0; });
+        Assert.True(ran);
+    }
+
+    [Fact]
     public void Run_UnregisterFails_StillDeletesTaskAndReturnsZero()
     {
         _tasks.State = new TaskState(TaskPresence.Registered, "<x/>");

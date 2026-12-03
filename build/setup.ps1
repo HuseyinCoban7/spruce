@@ -52,9 +52,11 @@ if (Test-Path -LiteralPath $publishDir) {
     Remove-Item -LiteralPath $publishDir -Recurse -Force
 }
 
-# win-x64 puts the native WebView2Loader.dll and e_sqlite3.dll beside the exe instead of a runtimes\ tree;
-# the .NET 10 Desktop Runtime is a prerequisite, so the app stays framework-dependent.
-& dotnet publish (Join-Path $root 'src\PcCleaner.App') -c Release -r win-x64 --self-contained false -o $publishDir
+# win-x64 puts the native WebView2Loader.dll and e_sqlite3.dll beside the exe instead of a runtimes\ tree.
+# Self-contained (R25): the .NET runtime is installed with the app in Program Files, so DOTNET_ROOT* in the user's
+# environment cannot point an elevated copy at another runtime, and no Desktop Runtime prerequisite is needed.
+# No trimming (WPF and WebView2 break) and no single-file: the plain folder is what the installer copies.
+& dotnet publish (Join-Path $root 'src\PcCleaner.App') -c Release -r win-x64 --self-contained true -o $publishDir
 Assert-ExitCode 'dotnet publish'
 
 & $iscc "/DMyAppVersion=$version" (Join-Path $root 'installer\PCCleaner.iss')

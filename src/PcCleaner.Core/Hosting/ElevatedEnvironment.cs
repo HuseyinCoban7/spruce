@@ -20,15 +20,14 @@ public static class ElevatedEnvironment
     private static readonly string[] ProfilerSwitches = ["CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING"];
 
     /// <summary>
-    /// Any non-blank value loads foreign code: a startup hook, extra dependencies, or another .NET runtime for the apphost
-    /// (defence in depth: a framework-dependent apphost has already used <c>DOTNET_ROOT*</c> before managed code runs).
+    /// Any non-blank value loads foreign code: a startup hook or extra dependencies. <c>DOTNET_ROOT*</c> is not listed
+    /// (R28): the installed app is self-contained and carries its own runtime, so those variables do not reach it.
     /// </summary>
-    private static readonly string[] CodePathVars =
-        ["DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS", "DOTNET_ROOT", "DOTNET_ROOT(x86)", "DOTNET_ROOT_X64"];
+    private static readonly string[] CodePathVars = ["DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS"];
 
     /// <summary>
-    /// The first variable that loads foreign code into a .NET process (a profiler, a startup hook, extra dependencies,
-    /// another runtime), or null. They act before managed code runs, so the elevated copy can only refuse to go on.
+    /// The first variable that loads foreign code into a .NET process (a profiler, a startup hook, extra dependencies),
+    /// or null. They act before managed code runs, so the elevated copy can only refuse to go on.
     /// </summary>
     public static string? FirstDangerous(Func<string, string?> getEnv)
     {

@@ -72,7 +72,8 @@ public sealed class DataFolderPins : IDisposable
         }
     }
 
-    private static string? Owner(SafeFileHandle h)
+    /// <summary>The owner SID (<c>S-1-…</c>) of the object behind <paramref name="h"/> (opened with <c>READ_CONTROL</c>), or null.</summary>
+    internal static string? Owner(SafeFileHandle h)
     {
         if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, out var owner, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out var sd) != 0)
             return null;

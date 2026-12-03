@@ -33,6 +33,13 @@ public static partial class StartupArgs
     public static bool IsUninstallCleanup(string[] args) =>
         !IsProtocolLaunch(args) && args.Contains("--uninstall-cleanup", StringComparer.Ordinal);
 
+    /// <summary>
+    /// True for <c>--uninstall-cleanup --delete-data</c>: the user answered yes to the uninstaller's data question. The exact
+    /// <c>--delete-data</c> argument counts only together with <see cref="IsUninstallCleanup"/>.
+    /// </summary>
+    public static bool IsUninstallDeleteData(string[] args) =>
+        IsUninstallCleanup(args) && args.Contains("--delete-data", StringComparer.Ordinal);
+
     private const string ScreenScheme = "pccleaner:";
     private const int MaxScreenArgLength = 64;
 

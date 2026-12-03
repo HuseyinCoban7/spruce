@@ -554,6 +554,17 @@ public class AppCatalogTests : IDisposable
         Assert.Equal(BlockedReason.Self, Single(Make(new FakeInventory(e), selfFolder: Dir("other"))).Blocked);
     }
 
+    // Task 8: the Program Files install writes the same key name under HKLM (64-bit view).
+    [Fact]
+    public void Refresh_InnoSelfKeyUnderHklm_BlockedSelf()
+    {
+        var e = Entry("PC Cleaner", location: @"C:\Program Files\PC Cleaner", scope: InstallScope.Machine) with
+        {
+            Key = new UninstallKeyRef(RegistryHive.LocalMachine, RegistryView.Registry64, SelfKeyPath),
+        };
+        Assert.Equal(BlockedReason.Self, Single(Make(new FakeInventory(e), elevated: true, selfFolder: Dir("other"))).Blocked);
+    }
+
     [Fact]
     public void Refresh_InstallFolderIsSelfFolder_BlockedSelf()
     {
