@@ -313,7 +313,7 @@ describe('Apps screen', () => {
     const { user, fake } = setup(APPS, {
       'apps.list': () => (fail ? new BridgeError('internal', 'x') : listResult()),
     })
-    expect(await screen.findByRole('status')).toHaveTextContent(tr.apps.loadFailed)
+    expect(await screen.findByRole('alert')).toHaveTextContent(tr.apps.loadFailed)
     fail = false
     await user.click(screen.getByRole('button', { name: tr.apps.retry }))
     expect(await screen.findByRole('list', { name: tr.apps.listLabel })).toBeInTheDocument()

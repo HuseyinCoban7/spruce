@@ -74,6 +74,12 @@ test('no_scan from the host shows the gentle waiting state, not an error', async
   expect(screen.queryByText(tr.error.no_scan)).toBeNull()
 })
 
+test('a failed scan shows the failure as an alert', async () => {
+  const { fake } = setup({ phase: 'failed', filesSeen: 0, bytesSeen: 0, error: 'disk gone' })
+  expect(await screen.findByRole('alert')).toHaveTextContent(tr.scan.failed('disk gone'))
+  expect(fake.callsTo('disk.children')).toBe(0)
+})
+
 test('clicking a folder bar drills into it and updates breadcrumb and charts', async () => {
   const user = userEvent.setup()
   const { fake } = await loaded()

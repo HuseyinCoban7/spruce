@@ -147,6 +147,8 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--s2); padding: var(--s6) var(--s5); text-align: center; border: 1px dashed var(--border); border-radius: var(--radius-card); }
 .empty-icon { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; border-radius: var(--radius-card); background: var(--accent-soft); color: var(--accent); }
 .empty-title { color: var(--text-strong); font-size: 15px; font-weight: 600; }
+.empty-state.error { border: 1px solid rgba(248, 113, 113, 0.35); }
+.empty-state.error .empty-icon { background: rgba(248, 113, 113, 0.12); color: var(--danger); }
 .empty-text { color: var(--muted); font-size: 12px; }
 .empty-action { margin-top: var(--s2); }
 .skeleton-row { border-radius: var(--radius-btn); background: var(--panel-2); margin-bottom: var(--s2); animation: skeleton-pulse 1.4s ease-in-out infinite; }

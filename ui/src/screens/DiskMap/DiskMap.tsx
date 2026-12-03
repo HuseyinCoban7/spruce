@@ -194,7 +194,7 @@ export default function DiskMap({
           onProtect={addProtection}
         />
       ) : scan.phase === 'failed' ? (
-        <EmptyState title={tr.scan.failed(scan.error ?? tr.error.internal)} />
+        <EmptyState tone="error" title={tr.scan.failed(scan.error ?? tr.error.internal)} />
       ) : waiting ? (
         <EmptyState title={tr.diskMap.waiting} text={tr.diskMap.waitingHint} />
       ) : loadError ? (

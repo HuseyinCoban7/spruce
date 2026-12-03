@@ -200,6 +200,7 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
       {!loaded ? (
         failed ? (
           <EmptyState
+            tone="error"
             title={tr.apps.loadFailed}
             action={
               <button type="button" onClick={reload}>

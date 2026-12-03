@@ -36,6 +36,17 @@ test('EmptyState has status role and texts', () => {
   expect(box).toHaveTextContent('Burada bir şey yok')
   expect(screen.getByTestId('ic')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Tara' })).toBeInTheDocument()
+  expect(box).not.toHaveClass('error')
+})
+
+test('EmptyState with error tone is an alert with a warning icon', () => {
+  render(<EmptyState tone="error" title="Yüklenemedi" text="Bir hata oldu" />)
+  const box = screen.getByRole('alert')
+  expect(box).toHaveClass('empty-state', 'error')
+  expect(box).toHaveTextContent('Yüklenemedi')
+  expect(box).toHaveTextContent('Bir hata oldu')
+  expect(box.querySelector('.empty-icon svg')).not.toBeNull()
+  expect(screen.queryByRole('status')).toBeNull()
 })
 
 test('Skeleton renders N rows and an accessible loading text', () => {

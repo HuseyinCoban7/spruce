@@ -215,8 +215,9 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
         : cleaning.phase === 'over' && cleaning.outcome.kind === 'failed'
           ? tr.clean.failedLabel
           : tr.clean.doneLabel,
-    loadFailed: tr.suggestions.loadFailed,
-    scanFailed: tr.suggestions.failedLabel,
+    // Failures are announced by their alert below; saying them here too would read them twice.
+    loadFailed: '',
+    scanFailed: '',
     scanning: tr.scan.scanning,
     ready: tr.suggestions.readyLabel,
     none: tr.suggestions.noneLabel,
@@ -260,6 +261,7 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
       {view === 'scanFailed' && (
         <section aria-label={tr.suggestions.heroLabel}>
           <EmptyState
+            tone="error"
             title={tr.suggestions.failedLabel}
             text={tr.scan.failed(scan.error ?? tr.error.internal)}
             action={
@@ -274,6 +276,7 @@ export function Suggestions({ bridge, scan, clean, onRescan }: Props): JSX.Eleme
       {view === 'loadFailed' && (
         <section aria-label={tr.suggestions.heroLabel}>
           <EmptyState
+            tone="error"
             title={tr.suggestions.loadFailed}
             text={loadError}
             action={

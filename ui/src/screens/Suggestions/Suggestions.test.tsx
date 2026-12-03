@@ -399,9 +399,22 @@ test('a failed suggestions.get offers Tekrar dene', async () => {
   const { user } = setup({ 'suggestions.get': () => (fail ? new BridgeError('internal', 'boom') : SET) })
   await waitFor(() => expect(within(hero()).getByText(tr.suggestions.loadFailed)).toBeInTheDocument())
   expect(within(hero()).getByText(tr.error.internal)).toBeInTheDocument()
+  // The failure is announced once, by the alert; the hidden status line stays silent.
+  expect(screen.getByRole('alert')).toHaveTextContent(tr.suggestions.loadFailed)
+  expect(screen.queryAllByRole('status').filter((s) => s.textContent?.includes(tr.suggestions.loadFailed))).toHaveLength(0)
   fail = false
   await user.click(within(hero()).getByRole('button', { name: tr.suggestions.retry }))
   expect(await screen.findByText(tr.suggestions.safeLabel)).toBeInTheDocument()
+})
+
+test('a failed scan is one alert with retry, not also a status announcement', async () => {
+  const { user, onRescan } = setup({}, { phase: 'failed', filesSeen: 0, bytesSeen: 0, error: 'disk gone' })
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(tr.suggestions.failedLabel)
+  expect(alert).toHaveTextContent(tr.scan.failed('disk gone'))
+  expect(screen.queryAllByRole('status').filter((s) => s.textContent?.includes(tr.suggestions.failedLabel))).toHaveLength(0)
+  await user.click(within(alert).getByRole('button', { name: tr.suggestions.retry }))
+  expect(onRescan).toHaveBeenCalledOnce()
 })
 
 test('a busy host shows the clean_busy message', async () => {
