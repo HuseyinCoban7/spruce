@@ -90,6 +90,44 @@ public class WindowsFinalPathTests : IDisposable
         Assert.True(File.Exists(Path.Combine(bin, "dir", "x.bin")));
     }
 
+    // R18 (elevated): the item can still be moved out of its user-owned parent, but the emptied parent cannot be turned
+    // into a junction in place while the result is held.
+    [Fact]
+    public void Pin_Sealed_EmptiedParentCannotBecomeJunction()
+    {
+        var file = _t.File(@"user\old\victim.dat", 10);
+        var parent = Path.GetDirectoryName(file)!;
+        var target = Path.Combine(_t.Root, "privileged");
+        Directory.CreateDirectory(target);
+        using (var pin = WindowsFinalPath.Pin(file, sealParent: true))
+        {
+            Assert.NotNull(pin.FinalPath);
+            File.Move(file, Path.Combine(_t.Root, "moved.dat"));
+            Assert.Throws<System.ComponentModel.Win32Exception>(() => MountPoint.Set(parent, target));
+        }
+        Assert.Empty(Directory.EnumerateFileSystemEntries(parent));
+    }
+
+    // The normal copy (same user, nothing to gain) keeps the plain pin: no file is planted next to the item.
+    [Fact]
+    public void Pin_NotSealed_PlantsNothing()
+    {
+        var file = _t.File(@"user\old\victim.dat", 10);
+        using var pin = WindowsFinalPath.Pin(file);
+        Assert.Equal([file], Directory.GetFiles(Path.GetDirectoryName(file)!));
+    }
+
+    [Fact]
+    public void Pin_Sealed_SentinelFails_HasNoFinalPath()
+    {
+        var file = _t.File(@"user\old\victim.dat", 10);
+        _t.DenyCreate(@"user\old");
+        using var pin = WindowsFinalPath.Pin(file, sealParent: true);
+        Assert.Null(pin.FinalPath);
+        Assert.Equal(GuardResult.Skip("changed"),
+            RecycleGuard.Decide(pin.ExpectedPath, pin.FinalPath, pin.AnyReparseAbove, _ => false, _ => false, true));
+    }
+
     [ShortNamesFact]
     public void Pin_ShortNameSpelling_ExpectedIsTheLongForm()
     {

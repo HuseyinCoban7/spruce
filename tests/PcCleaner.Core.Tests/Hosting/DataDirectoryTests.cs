@@ -102,6 +102,19 @@ public class DataDirectoryTrustTests
         Assert.False(trust.Trusts(DataDirectory.Icons));
     }
 
+    // R18: a trusted subfolder is also sealed (kept non-empty); one that cannot be sealed is not used.
+    [Fact]
+    public void Check_SealsTrustedSubfolders_UnsealableUntrusted()
+    {
+        var sealedDirs = new List<string>();
+        var sessions = Path.Combine(Data, DataDirectory.Sessions);
+        var backups = Path.Combine(Data, DataDirectory.Backups);
+        var trust = DataDirectory.Check(Data, [DataDirectory.Icons, DataDirectory.Backups, DataDirectory.Sessions],
+            p => p == backups, _ => Me, Me, _ => { }, p => { sealedDirs.Add(p); return p != sessions; });
+        Assert.Equal([DataDirectory.Backups, DataDirectory.Sessions], trust.Untrusted);
+        Assert.Equal([Path.Combine(Data, DataDirectory.Icons), sessions], sealedDirs); // a linked folder is never sealed
+    }
+
     [Fact]
     public void Trusted_EverythingTrusted() => Assert.True(DataFolderTrust.All.Trusts(DataDirectory.Icons));
 }
@@ -150,6 +163,32 @@ public class DataFolderPinsTests : IDisposable
         Assert.Contains(pins.OwnerSid(dir), new[] { Me, DataDirectory.AdministratorsSid });
         Assert.Null(pins.OwnerSid(Path.Combine(_t.Root, "missing")));
         Assert.True(pins.IsReparse(Path.Combine(_t.Root, "missing"))); // cannot be opened: treated as not what it seems
+    }
+
+    [Fact]
+    public void Seal_CheckedFolderCannotBecomeJunction_UntilDisposed()
+    {
+        var dir = Path.Combine(_t.Root, "Kaldirma");
+        var target = Path.Combine(_t.Root, "privileged");
+        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(target);
+        using (var pins = new DataFolderPins())
+        {
+            Assert.False(pins.IsReparse(dir));
+            Assert.True(pins.Seal(dir));
+            Assert.Throws<System.ComponentModel.Win32Exception>(() => MountPoint.Set(dir, target));
+        }
+        Assert.Empty(Directory.EnumerateFileSystemEntries(dir));
+    }
+
+    [Fact]
+    public void Seal_CannotPlant_False()
+    {
+        var dir = Path.Combine(_t.Root, "Kaldirma");
+        Directory.CreateDirectory(dir);
+        _t.DenyCreate("Kaldirma");
+        using var pins = new DataFolderPins();
+        Assert.False(pins.Seal(dir));
     }
 
     // Once checked, a trusted folder stays put for the session: it cannot be renamed away and replaced by a link.

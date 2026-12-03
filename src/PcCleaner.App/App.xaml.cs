@@ -38,6 +38,9 @@ public partial class App : Application
     /// </summary>
     private DataFolderPins? _dataPins;
 
+    /// <summary>The elevated copy's fresh, admin-only WebView2 profile (R20); removed at exit. Null in the normal copy.</summary>
+    private string? _adminProfile;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -208,6 +211,7 @@ public partial class App : Application
         ReleaseUiInstance();
         _dataPins?.Dispose();
         _dataPins = null;
+        RemoveAdminProfile();
         base.OnExit(e);
     }
 
@@ -266,13 +270,21 @@ public partial class App : Application
         var dataTrust = DataFolderTrust.All;
         if (appHost.IsElevated)
         {
-            var webView = Path.GetFileName(WebViewDataFolder.Get(dataDir, elevated: true));
-            dataTrust = CheckDataFolder(dataDir, [DataDirectory.Icons, DataDirectory.Backups, DataDirectory.Sessions, webView]);
-            // Settings, history and the browser profile live there: without them the elevated window cannot run at all.
-            if (!dataTrust.RootTrusted || !dataTrust.Trusts(webView))
+            dataTrust = CheckDataFolder(dataDir, [DataDirectory.Icons, DataDirectory.Backups, DataDirectory.Sessions]);
+            // Settings and history live there: without it the elevated window cannot run at all.
+            if (!dataTrust.RootTrusted)
             {
-                var bad = dataTrust.RootTrusted ? Path.Combine(dataDir, webView) : dataDir;
-                MessageBox.Show($"Güvenlik nedeniyle yönetici modunda açılamadı: veri klasörü ({bad}) bir bağlantı ya da başka bir hesaba ait.",
+                MessageBox.Show($"Güvenlik nedeniyle yönetici modunda açılamadı: veri klasörü ({dataDir}) bir bağlantı ya da başka bir hesaba ait.",
+                    "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown();
+                return;
+            }
+            // R20: never the user-writable profile; a fresh folder only Administrators and SYSTEM can use, pinned for the session.
+            try { _adminProfile = WebViewDataFolder.CreateAdminProfile(dataDir); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _adminProfile = null; }
+            if (_adminProfile is null || _dataPins!.IsReparse(_adminProfile))
+            {
+                MessageBox.Show("Güvenlik nedeniyle yönetici modunda açılamadı: tarayıcı profili klasörü oluşturulamadı.",
                     "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown();
                 return;
@@ -292,7 +304,7 @@ public partial class App : Application
         var personal = new PersonalDataClassifier(env);
         var recycleBin = new ShellRecycleBin();
         var recycleBinInfo = new ShellRecycleBinInfo();
-        var actions = new DiskActions(protection, personal, recycleBin);
+        var actions = new DiskActions(protection, personal, recycleBin, elevated: appHost.IsElevated);
         var map = new DiskMapService();
 
         // Created on first use, off the UI thread (resolving the npm / pip cache roots runs those tools); shared by the
@@ -334,7 +346,7 @@ public partial class App : Application
 
         // Elevated and non-elevated instances never share a WebView2 profile: the old instance's
         // browser processes may still hold the non-elevated folder right after an elevated relaunch.
-        var host = new WebViewHost(router, WebViewDataFolder.Get(dataDir, appHost.IsElevated));
+        var host = new WebViewHost(router, _adminProfile ?? WebViewDataFolder.Get(dataDir));
         var window = new MainWindow(host);
         window.Show();
 
@@ -359,7 +371,7 @@ public partial class App : Application
 
     /// <summary>
     /// The elevated copy's check of its data folder (spec §2.5 F3), through handles kept in <see cref="_dataPins"/> for the
-    /// session. A missing folder is created first, so it is checked (and pinned) too.
+    /// session; each trusted subfolder is also sealed (R18). A missing folder is created first, so it is checked (and pinned) too.
     /// </summary>
     private DataFolderTrust CheckDataFolder(string dataDir, IReadOnlyList<string> subfolders)
     {
@@ -368,7 +380,18 @@ public partial class App : Application
         _dataPins ??= new DataFolderPins();
         using var identity = WindowsIdentity.GetCurrent();
         return DataDirectory.Check(dataDir, subfolders, _dataPins.IsReparse, _dataPins.OwnerSid, identity.User!.Value,
-            p => Directory.CreateDirectory(p));
+            p => Directory.CreateDirectory(p), _dataPins.Seal);
+    }
+
+    /// <summary>
+    /// Deletes the elevated copy's WebView2 profile (R20). Its browser processes may still be closing and holding files: a few
+    /// short retries, then it is left (the user cannot read or change it).
+    /// </summary>
+    private void RemoveAdminProfile()
+    {
+        if (_adminProfile is null) return;
+        for (var attempt = 0; attempt < 10 && !WebViewDataFolder.RemoveAdminProfile(_adminProfile); attempt++) Thread.Sleep(300);
+        _adminProfile = null;
     }
 
     /// <summary>What the elevated copy turns off for this session, one entry per untrusted subfolder it uses.</summary>

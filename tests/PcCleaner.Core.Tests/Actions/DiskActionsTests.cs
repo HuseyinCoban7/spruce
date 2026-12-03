@@ -94,6 +94,53 @@ public class DiskActionsTests : IDisposable
         Assert.Equal([file], bin.Sent);
     }
 
+    // R18: the elevated copy keeps a sentinel in the item's parent until the bin call returns.
+    [Fact]
+    public void Elevated_ParentHoldsSentinelDuringTheBinCall()
+    {
+        using var t = new TempTree();
+        var file = t.File(@"userdir\old\a.dat", 10);
+        var parent = Path.GetDirectoryName(file)!;
+        var seen = new List<string>();
+        var bin = new CallbackRecycleBin(() => seen.AddRange(Directory.GetFiles(parent).Select(Path.GetFileName)!));
+        var a = Elevated(bin);
+
+        Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(file, 10, true).Outcome);
+        Assert.Equal(2, seen.Count);
+        Assert.Contains("a.dat", seen);
+        Assert.Equal([file], Directory.GetFiles(parent)); // the sentinel is gone afterwards
+    }
+
+    [Fact]
+    public void Elevated_SentinelCannotBePlanted_IsChanged_BinNotCalled()
+    {
+        using var t = new TempTree();
+        var file = t.File(@"userdir\old\a.dat", 10);
+        t.DenyCreate(@"userdir\old");
+        var bin = new FakeRecycleBin();
+        Assert.Equal(DeleteOutcome.Changed, Elevated(bin).SendToRecycleBin(file, 10, true).Outcome);
+        Assert.Empty(bin.Sent);
+    }
+
+    [Fact]
+    public void NotElevated_SentinelNotNeeded_IsRecycled()
+    {
+        using var t = new TempTree();
+        var file = t.File(@"userdir\old\a.dat", 10);
+        t.DenyCreate(@"userdir\old");
+        var (a, bin) = Make(realPaths: true);
+        Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(file, 10, true).Outcome);
+        Assert.Equal([file], bin.Sent);
+    }
+
+    private DiskActions Elevated(IRecycleBin bin)
+    {
+        var settings = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+        _files.Add(settings);
+        var env = new FakeEnvironmentInfo();
+        return new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin, elevated: true);
+    }
+
     [Fact]
     public void Guard_HandleHeldUntilTheBinCallReturns()
     {

@@ -14,8 +14,12 @@ public sealed class DiskActions
     private readonly Func<string, long> _measure;
     private readonly Func<string, PinnedPath> _pin;
 
-    public DiskActions(ProtectionService protection, PersonalDataClassifier personal, IRecycleBin bin)
-        : this(protection, personal, bin, p => File.Exists(p) || Directory.Exists(p), MeasureOnDisk) { }
+    /// <param name="elevated">
+    /// The elevated copy: the item's parent is also sealed for the bin call (R18; an item whose parent cannot be sealed is
+    /// skipped as changed). The normal copy acts for the same user, so there is no privilege to gain and no seal.
+    /// </param>
+    public DiskActions(ProtectionService protection, PersonalDataClassifier personal, IRecycleBin bin, bool elevated = false)
+        : this(protection, personal, bin, p => File.Exists(p) || Directory.Exists(p), MeasureOnDisk, p => WindowsFinalPath.Pin(p, sealParent: elevated)) { }
 
     /// <param name="pin">
     /// Opens the item for the last check before the bin call (spec §6.5); null = <see cref="WindowsFinalPath.Pin"/>. Tests on
@@ -25,7 +29,7 @@ public sealed class DiskActions
         Func<string, PinnedPath>? pin = null)
     {
         _measure = measure;
-        _pin = pin ?? WindowsFinalPath.Pin;
+        _pin = pin ?? (p => WindowsFinalPath.Pin(p));
         _protection = protection;
         _personal = personal;
         _bin = bin;

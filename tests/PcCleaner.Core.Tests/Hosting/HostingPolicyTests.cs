@@ -34,9 +34,5 @@ public class HostingPolicyTests
     public void DevUiUrl_RejectsEverythingElse(string? value) => Assert.False(DevUiUrl.TryParse(value, out _));
 
     [Fact]
-    public void WebViewDataFolder_IsSeparateWhenElevated()
-    {
-        Assert.Equal(Path.Combine(@"C:\d", "WebView2"), WebViewDataFolder.Get(@"C:\d", elevated: false));
-        Assert.Equal(Path.Combine(@"C:\d", "WebView2-admin"), WebViewDataFolder.Get(@"C:\d", elevated: true));
-    }
+    public void WebViewDataFolder_NormalProfile() => Assert.Equal(Path.Combine(@"C:\d", "WebView2"), WebViewDataFolder.Get(@"C:\d"));
 }

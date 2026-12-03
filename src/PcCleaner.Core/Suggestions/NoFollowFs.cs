@@ -23,6 +23,7 @@ internal static class NoFollowFs
     private const uint FILE_READ_ATTRIBUTES = 0x0080;
     private const uint FILE_WRITE_ATTRIBUTES = 0x0100;
     private const uint DELETE = 0x00010000;
+    private const uint READ_CONTROL = 0x00020000;
     private const uint SYNCHRONIZE = 0x00100000;
 
     private const uint FILE_SHARE_READ = 0x1;
@@ -101,10 +102,11 @@ internal static class NoFollowFs
 
     /// <summary>
     /// A directory handle that pins the folder: no <c>FILE_SHARE_DELETE</c>, so it cannot be renamed, deleted or
-    /// swapped for a link while the handle is open.
+    /// swapped for a link while the handle is open. <paramref name="readControl"/> adds <c>READ_CONTROL</c> (its owner
+    /// and DACL can then be read through the handle).
     /// </summary>
-    public static SafeFileHandle OpenPinnedDirectory(string path, out int error) =>
-        Open(path, FILE_LIST_DIRECTORY | SYNCHRONIZE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, out error);
+    public static SafeFileHandle OpenPinnedDirectory(string path, out int error, bool readControl = false) =>
+        Open(path, FILE_LIST_DIRECTORY | SYNCHRONIZE | FILE_READ_ATTRIBUTES | (readControl ? READ_CONTROL : 0), FILE_SHARE_READ | FILE_SHARE_WRITE, out error);
 
     /// <summary>Attribute probe only (no data access, so it never conflicts with another process's share mode).</summary>
     public static SafeFileHandle OpenProbe(string path, out int error) =>

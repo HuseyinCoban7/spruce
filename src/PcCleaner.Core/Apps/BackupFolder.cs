@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
+using PcCleaner.Core.Suggestions;
 
 namespace PcCleaner.Core.Apps;
 
@@ -63,31 +65,68 @@ public sealed record BackupManifestEntry(string Kind, string Source, string File
 /// files and a <c>manifest.json</c>. Every file name comes from a counter and a fixed kind, so nothing is ever written
 /// outside the folder whatever the source names are. Backups are never deleted by the app.
 /// </summary>
-public sealed class BackupFolder
+public sealed class BackupFolder : IDisposable
 {
     private const int MaxNameLength = 60;
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private readonly string _programName;
     private readonly List<BackupManifestEntry> _entries = [];
+    private readonly SafeFileHandle _pin;
+    private readonly FileStream _sentinel;
     private int _counter;
 
-    private BackupFolder(string path, string programName)
+    private BackupFolder(string path, string programName, SafeFileHandle pin, FileStream sentinel)
     {
         Path = path;
         _programName = programName;
+        _pin = pin;
+        _sentinel = sentinel;
     }
 
     public string Path { get; }
 
+    /// <summary>
+    /// Creates the run's folder directly in <paramref name="backupsRoot"/> and holds it until disposed (R18): opened without
+    /// following links and pinned (no rename, no delete), its final path checked to lie directly in the root's, and kept
+    /// non-empty by a <see cref="FolderSentinel"/>, so it cannot become a link while backups (reg.exe export included) are
+    /// written into it by path. <see cref="IOException"/> when the root is a link or the folder cannot be secured.
+    /// </summary>
     public static BackupFolder Create(string backupsRoot, string programName, DateTime nowLocal)
     {
         var root = System.IO.Path.GetFullPath(backupsRoot);
+        Directory.CreateDirectory(root);
+        string rootFinal;
+        using (var r = NoFollowFs.OpenProbe(root, out _))
+        {
+            if (r.IsInvalid || NoFollowFs.Attributes(r) is not { } a
+                || (a & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory
+                || NoFollowFs.FinalPath(r) is not { } f)
+                throw new IOException("The backups folder is not a plain folder");
+            rootFinal = f;
+        }
+
         var name = nowLocal.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + SafeName(programName);
         var path = System.IO.Path.Combine(root, name);
         for (var i = 2; Directory.Exists(path) || File.Exists(path); i++) path = System.IO.Path.Combine(root, name + "-" + i);
         Directory.CreateDirectory(path);
-        return new BackupFolder(path, programName ?? "");
+
+        var pin = NoFollowFs.OpenPinnedDirectory(path, out _);
+        if (!pin.IsInvalid && NoFollowFs.FinalPath(pin) is { } final
+            && string.Equals(System.IO.Path.GetDirectoryName(final), rootFinal, StringComparison.OrdinalIgnoreCase)
+            && FolderSentinel.Plant(pin, path) is { } sentinel)
+            return new BackupFolder(path, programName ?? "", pin, sentinel);
+
+        pin.Dispose();
+        try { Directory.Delete(path, recursive: false); } catch (Exception) { /* not ours to clean up further */ }
+        throw new IOException("The backup folder could not be secured");
+    }
+
+    /// <summary>Releases the folder (its pin and sentinel). The backups stay.</summary>
+    public void Dispose()
+    {
+        _sentinel.Dispose();
+        _pin.Dispose();
     }
 
     /// <summary>Exports the key with <paramref name="exporter"/>; the file path, or null when the export failed (nothing left behind).</summary>

@@ -7,7 +7,7 @@ namespace PcCleaner.Core.Tests.Fakes;
 public sealed class TempTree : IDisposable
 {
     private readonly List<string> _junctions = new();
-    private readonly List<string> _denied = new();
+    private readonly List<(string Dir, FileSystemRights Rights)> _denied = new();
 
     public string Root { get; }
 
@@ -49,25 +49,30 @@ public sealed class TempTree : IDisposable
         return link;
     }
 
-    public void DenyList(string relDir)
+    public void DenyList(string relDir) => Deny(relDir, FileSystemRights.ListDirectory);
+
+    /// <summary>Nothing can be created in the folder (a file planted there fails).</summary>
+    public void DenyCreate(string relDir) => Deny(relDir, FileSystemRights.CreateFiles);
+
+    private void Deny(string relDir, FileSystemRights rights)
     {
         var dir = Path.Combine(Root, relDir);
         var user = WindowsIdentity.GetCurrent().User!;
         var info = new DirectoryInfo(dir);
         var sec = info.GetAccessControl();
-        sec.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.ListDirectory, AccessControlType.Deny));
+        sec.AddAccessRule(new FileSystemAccessRule(user, rights, AccessControlType.Deny));
         info.SetAccessControl(sec);
-        _denied.Add(dir);
+        _denied.Add((dir, rights));
     }
 
     public void Dispose()
     {
         var user = WindowsIdentity.GetCurrent().User!;
-        foreach (var dir in _denied)
+        foreach (var (dir, rights) in _denied)
         {
             var info = new DirectoryInfo(dir);
             var sec = info.GetAccessControl();
-            sec.RemoveAccessRule(new FileSystemAccessRule(user, FileSystemRights.ListDirectory, AccessControlType.Deny));
+            sec.RemoveAccessRule(new FileSystemAccessRule(user, rights, AccessControlType.Deny));
             info.SetAccessControl(sec);
         }
         foreach (var link in _junctions)

@@ -8,13 +8,16 @@ namespace PcCleaner.Core.Actions;
 /// One item held for a Recycle Bin call (spec §6.5): where it was asked for, where it really is and whether a folder on the
 /// way is a link. Disposing releases the handles; until then no folder above the item can be renamed or deleted.
 /// </summary>
-internal sealed class PinnedPath(string expectedPath, string? finalPath, bool anyReparseAbove, IReadOnlyList<SafeFileHandle>? handles = null)
+internal sealed class PinnedPath(string expectedPath, string? finalPath, bool anyReparseAbove, IReadOnlyList<IDisposable>? handles = null)
     : IDisposable
 {
     /// <summary>The requested path, 8.3 segments expanded where they resolve.</summary>
     public string ExpectedPath { get; } = expectedPath;
 
-    /// <summary>The handle's final path (<c>\\?\C:\…</c>); null when the item or a folder above it could not be opened.</summary>
+    /// <summary>
+    /// The handle's final path (<c>\\?\C:\…</c>); null when the item or a folder above it could not be opened, or the parent
+    /// could not be sealed.
+    /// </summary>
     public string? FinalPath { get; } = finalPath;
 
     public bool AnyReparseAbove { get; } = anyReparseAbove;
@@ -38,9 +41,11 @@ internal static class WindowsFinalPath
     /// held; a folder that is itself a link sets <see cref="PinnedPath.AnyReparseAbove"/>. Then opens the item itself
     /// without following a link and reads its final path (<c>GetFinalPathNameByHandle</c>, DOS volume name). The item's own
     /// handle reads attributes only and shares delete: the shell must still be able to move the item into the bin.
-    /// A folder or item that cannot be opened leaves <see cref="PinnedPath.FinalPath"/> null.
+    /// With <paramref name="sealParent"/> (the elevated copy, R18) the parent also gets a <see cref="FolderSentinel"/>: the
+    /// item could still be moved out of it, but the emptied parent cannot be turned into a link in place.
+    /// A folder or item that cannot be opened, or a parent that cannot be sealed, leaves <see cref="PinnedPath.FinalPath"/> null.
     /// </summary>
-    public static PinnedPath Pin(string path)
+    public static PinnedPath Pin(string path, bool sealParent = false)
     {
         string full;
         try { full = Path.GetFullPath(path); }
@@ -51,10 +56,11 @@ internal static class WindowsFinalPath
         for (var d = Path.GetDirectoryName(full); !string.IsNullOrEmpty(d) && !PathUtil.IsDriveRoot(d); d = Path.GetDirectoryName(d)) above.Add(d);
         above.Reverse();
 
-        var handles = new List<SafeFileHandle>();
+        var handles = new List<IDisposable>();
         try
         {
             var reparseAbove = false;
+            SafeFileHandle? parent = null;
             foreach (var dir in above)
             {
                 var h = NoFollowFs.OpenPinnedDirectory(dir, out _);
@@ -64,7 +70,15 @@ internal static class WindowsFinalPath
                     return new PinnedPath(expected, null, reparseAbove, handles);
                 }
                 handles.Add(h);
+                parent = h;
                 if (NoFollowFs.Attributes(h) is not { } attrs || (attrs & FileAttributes.ReparsePoint) != 0) reparseAbove = true;
+            }
+
+            if (sealParent && parent is not null)
+            {
+                if (FolderSentinel.Plant(parent, above[^1]) is not { } sentinel)
+                    return new PinnedPath(expected, null, reparseAbove, handles);
+                handles.Add(sentinel);
             }
 
             var item = NoFollowFs.OpenProbe(full, out _);

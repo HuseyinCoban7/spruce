@@ -48,11 +48,12 @@ public static partial class DataDirectory
 
     /// <summary>
     /// The elevated copy's check of its data folder (spec §2.5 F3): the folder itself first; only when it is trusted is each
-    /// of <paramref name="subfolders"/> created (<paramref name="create"/>) and checked. A subfolder that cannot be created
-    /// is untrusted too.
+    /// of <paramref name="subfolders"/> created (<paramref name="create"/>) and checked, then sealed with
+    /// <paramref name="seal"/> when given (R18: kept non-empty so it cannot become a link in place). A subfolder that cannot
+    /// be created or sealed is untrusted too.
     /// </summary>
     public static DataFolderTrust Check(string dataDir, IReadOnlyList<string> subfolders, Func<string, bool> isReparse,
-        Func<string, string?> ownerSid, string currentSid, Action<string> create)
+        Func<string, string?> ownerSid, string currentSid, Action<string> create, Func<string, bool>? seal = null)
     {
         if (!IsTrusted(dataDir, isReparse, ownerSid, currentSid)) return new DataFolderTrust(false, subfolders);
         var untrusted = new List<string>();
@@ -63,7 +64,7 @@ public static partial class DataDirectory
             try
             {
                 create(dir);
-                ok = IsTrusted(dir, isReparse, ownerSid, currentSid);
+                ok = IsTrusted(dir, isReparse, ownerSid, currentSid) && (seal is null || seal(dir));
             }
             catch (Exception) { ok = false; }
             if (!ok) untrusted.Add(name);

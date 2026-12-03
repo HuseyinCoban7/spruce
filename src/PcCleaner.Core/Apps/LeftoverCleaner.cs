@@ -161,10 +161,14 @@ public sealed class LeftoverCleaner
             };
         }
 
-        /// <summary>The backup folder's path when something was backed up; an unused (empty) folder is removed.</summary>
+        /// <summary>
+        /// Releases the backup folder (held for the whole pass, R18). Its path when something was backed up; an unused (empty)
+        /// folder is removed.
+        /// </summary>
         public string? FinishBackups()
         {
             if (_folder is null) return null;
+            _folder.Dispose();
             if (BackedUp > 0) return _folder.Path;
             try { Directory.Delete(_folder.Path, recursive: false); } catch (Exception) { /* not empty or gone: leave it */ }
             return null;

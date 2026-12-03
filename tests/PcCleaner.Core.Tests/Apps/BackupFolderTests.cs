@@ -12,9 +12,20 @@ public class BackupFolderTests : IDisposable
     private static readonly DateTime Now = new(2026, 11, 26, 14, 5, 9);
     private readonly TempTree _t = new();
 
-    public void Dispose() => _t.Dispose();
+    private readonly List<BackupFolder> _folders = [];
 
-    private BackupFolder Folder(string name = "Discord") => BackupFolder.Create(_t.Root, name, Now);
+    public void Dispose()
+    {
+        foreach (var f in _folders) f.Dispose();
+        _t.Dispose();
+    }
+
+    private BackupFolder Folder(string name = "Discord")
+    {
+        var f = BackupFolder.Create(_t.Root, name, Now);
+        _folders.Add(f);
+        return f;
+    }
 
     private static string ReadUtf16(string file)
     {
@@ -55,6 +66,62 @@ public class BackupFolderTests : IDisposable
         Assert.True(Directory.Exists(b.Path));
     }
 
+    // R18: the run folder is new and empty, so same-user malware could turn it into a junction in place while reg.exe
+    // writes there. It is opened without following links, pinned and kept non-empty by a sentinel for the whole run.
+    [Fact]
+    public void Create_RunFolderHeld_CannotBecomeJunction_UntilDisposed()
+    {
+        var target = Path.Combine(_t.Root, "privileged");
+        Directory.CreateDirectory(target);
+        var f = Folder();
+
+        Assert.Throws<System.ComponentModel.Win32Exception>(() => MountPoint.Set(f.Path, target));
+        Assert.ThrowsAny<IOException>(() => Directory.Move(f.Path, f.Path + "-moved"));
+        var sentinel = Assert.Single(Directory.GetFiles(f.Path));
+        Assert.True(File.GetAttributes(sentinel).HasFlag(FileAttributes.Hidden));
+
+        f.Dispose();
+        Assert.Empty(Directory.EnumerateFileSystemEntries(f.Path));
+        Directory.Delete(f.Path);
+    }
+
+    // Yedekler itself a link: the new folder would not lie in it.
+    [Fact]
+    public void Create_BackupsRootIsJunction_Refused()
+    {
+        var target = Path.Combine(_t.Root, "privileged");
+        Directory.CreateDirectory(target);
+        var link = _t.Junction("Yedekler", "privileged");
+
+        Assert.ThrowsAny<IOException>(() => BackupFolder.Create(link, "Discord", Now));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(target));
+    }
+
+    [Fact]
+    public void Create_SentinelCannotBePlanted_Refused()
+    {
+        var root = Path.Combine(_t.Root, "Yedekler");
+        Directory.CreateDirectory(root);
+        // Run folders inherit the deny: nothing can be created inside them.
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var info = new DirectoryInfo(root);
+        var sec = info.GetAccessControl();
+        var rule = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.CreateFiles,
+            System.Security.AccessControl.InheritanceFlags.ContainerInherit, System.Security.AccessControl.PropagationFlags.InheritOnly,
+            System.Security.AccessControl.AccessControlType.Deny);
+        sec.AddAccessRule(rule);
+        info.SetAccessControl(sec);
+        try
+        {
+            Assert.ThrowsAny<IOException>(() => BackupFolder.Create(root, "Discord", Now));
+        }
+        finally
+        {
+            sec.RemoveAccessRule(rule);
+            info.SetAccessControl(sec);
+        }
+    }
+
     [Fact]
     public void WriteValue_FormatsRegSz()
     {
@@ -77,6 +144,7 @@ public class BackupFolderTests : IDisposable
         var f = Folder();
 
         Assert.Throws<ArgumentException>(() => f.WriteValue(Value(name), RegistryValueKind.String, "cmd"));
+        f.Dispose(); // releases the run's sentinel
         Assert.Empty(Directory.EnumerateFiles(f.Path));
     }
 
@@ -132,6 +200,7 @@ public class BackupFolderTests : IDisposable
         Directory.CreateDirectory(Path.Combine(f.Path, "manifest.json.tmp"));
 
         f.Add(new BackupManifestEntry("value", @"HKCU\Run\Discord", "001-value.reg"));
+        f.Dispose();
 
         Assert.True(File.Exists(Path.Combine(f.Path, "manifest.json")));
         Assert.Equal(["manifest.json", "manifest.json.tmp"], Directory.EnumerateFileSystemEntries(f.Path).Select(Path.GetFileName).Order());
