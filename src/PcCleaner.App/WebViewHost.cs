@@ -82,6 +82,9 @@ public sealed class WebViewHost
         core.SetVirtualHostNameToFolderMapping(VirtualHost, WwwRoot, CoreWebView2HostResourceAccessKind.Deny);
 
         core.NavigationStarting += OnNavigationStarting;
+        // Spec §2.5 F6, with the CSP in index.html: no frame leaves the app's origin and nothing is downloaded.
+        core.FrameNavigationStarting += OnNavigationStarting;
+        core.DownloadStarting += OnDownloadStarting;
         core.NewWindowRequested += OnNewWindowRequested;
         core.WebMessageReceived += OnWebMessageReceived;
         _router.EventEmitted += OnRouterEvent;
@@ -97,6 +100,8 @@ public sealed class WebViewHost
         {
             core.WebMessageReceived -= OnWebMessageReceived;
             core.NavigationStarting -= OnNavigationStarting;
+            core.FrameNavigationStarting -= OnNavigationStarting;
+            core.DownloadStarting -= OnDownloadStarting;
             core.NewWindowRequested -= OnNewWindowRequested;
         }
     }
@@ -104,6 +109,12 @@ public sealed class WebViewHost
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
         if (!BridgeOriginPolicy.IsAllowed(e.Uri, _expectedOrigin)) e.Cancel = true;
+    }
+
+    private static void OnDownloadStarting(object? sender, CoreWebView2DownloadStartingEventArgs e)
+    {
+        e.Cancel = true;
+        e.Handled = true; // no download UI either
     }
 
     private static void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)

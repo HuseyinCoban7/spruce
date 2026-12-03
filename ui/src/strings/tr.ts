@@ -11,6 +11,9 @@ const scannerNames: Record<string, string> = {
 
 const kindNames = { Manual: 'elle', Scheduled: 'zamanlanmış' }
 
+// Only the copy installed under Program Files may restart as administrator (spec §2.5 F1).
+const elevateUnavailable = 'Yönetici modu yalnızca kurulu sürümde kullanılabilir.'
+
 const seconds = (s: number) => s.toFixed(1).replace('.', ',')
 
 // "C: 711,2 GB / 952,5 GB"
@@ -40,6 +43,7 @@ export const tr = {
     elevate: 'Hızlı tarama',
     elevateHint:
       'Uygulamayı yönetici olarak yeniden başlatır. Hızlı tarama (MFT) yalnızca yönetici izniyle çalışır ve çok daha hızlıdır.',
+    elevateUnavailable,
   },
   suggestions: {
     heading: 'Öneriler',
@@ -241,6 +245,7 @@ export const tr = {
       NeedsAdmin: 'Kaldırmak için yönetici izni gerekir.',
       OtherAccount: 'Başka bir kullanıcı hesabına kurulu; o hesaptan kaldırılabilir.',
       Self: "PC Cleaner kendini kaldıramaz; Windows Ayarlar > Uygulamalar'dan kaldır.",
+      UserScopeElevated: 'Bu program senin hesabına kurulu; normal modda kaldır.',
     } as Record<string, string>,
     protectedReason: (reason: string) => `Korunan geliştirici aracı: ${reason}`,
     dependentsLabel: 'Bunlar bu programa bağlı:',
@@ -469,6 +474,7 @@ export const tr = {
     uninstall_busy: 'Başka bir kaldırma sürüyor; bitmesini bekle.',
     other_account: 'Başka bir yönetici hesabıyla açıldın; görev kendi hesabından açılmalı.',
     schedule_failed: 'Zamanlanmış görev kaydedilemedi.',
+    elevate_unavailable: elevateUnavailable,
     internal: 'Beklenmeyen bir hata oluştu.',
   } as Record<string, string>,
 } as const

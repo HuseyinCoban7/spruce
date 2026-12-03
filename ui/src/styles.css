@@ -124,7 +124,7 @@ button.link:hover:not(:disabled) { background: none; text-decoration: underline;
 
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 .drive { display: flex; flex-direction: column; gap: 7px; }
-.drive-text { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.drive-text, .elevate-note { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .drive-bar { height: 5px; border-radius: 3px; background: var(--hover); overflow: hidden; }
 .drive-bar > div { height: 100%; border-radius: 3px; background: var(--brand); }
 .elevate { display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--accent); background: rgba(61, 214, 198, 0.08); border-color: rgba(61, 214, 198, 0.22); }
@@ -283,7 +283,7 @@ button.primary.danger-fill:hover:not(:disabled) { background: #fb9a9a; }
   .nav-item { justify-content: center; padding: 8px; }
   .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .sidebar-foot { padding: 8px 0; width: 100%; }
-  .drive-text { display: none; }
+  .drive-text, .elevate-note { display: none; }
   .elevate { padding: 6px; }
   .screen { padding: 20px 16px 40px; }
   .orb { display: none; }

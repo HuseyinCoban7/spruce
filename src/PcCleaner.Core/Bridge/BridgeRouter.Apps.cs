@@ -14,6 +14,8 @@ public sealed partial class BridgeRouter
 
     private object RestartElevated()
     {
+        // F1: a copy the user can change (development build, per-user install) is never elevated; the UI says so up front.
+        if (!_host.CanElevate) throw new BridgeException("elevate_unavailable", "Only the copy installed under Program Files can be elevated");
         // Restarting would end this process while it waits for (and then verifies) an uninstaller, or mid-clean.
         if (_apps?.IsWaiting == true) throw new BridgeException("uninstall_busy", "An uninstall is in progress");
         lock (_stateGate)

@@ -777,6 +777,35 @@ public class LeftoverScannerTests : IDisposable
     }
 
     [Fact]
+    public void Leftovers_ElevatedLoadedSession_CappedAtSuspicious()
+    {
+        // F5: a session file read from disk may have been written by anyone. The elevated copy lists its install folder and
+        // its sibling uninstall keys, but never preselects them; the normal copy and a snapshot built in this process are unchanged.
+        var folder = Dir(Path.Combine(Pf, "Backup Agent"));
+        FileAt(Path.Combine(folder, "agent.dll"));
+        var key = WowUninstall + @"\{AGENT}";
+        _reg.AddKey(RegistryHive.LocalMachine, key, ("DisplayName", "Agent Helper"));
+        var snap = Snap(folder, display: "Backup Agent", publisher: "Agent Corp", exes: [], siblings: [ClassicSibling("Agent Helper", key)]);
+        LeftoverItem Folder(IReadOnlyList<LeftoverItem> items) => Assert.Single(items, i => i.Reason == LeftoverReason.InstallFolder);
+        LeftoverItem Sibling(IReadOnlyList<LeftoverItem> items) => Assert.Single(items, i => i.Reason == LeftoverReason.SiblingEntry);
+
+        var loaded = Scanner().Scan(snap, [], elevated: true, snapshotTrusted: false);
+        Assert.All([Folder(loaded), Sibling(loaded)], i =>
+        {
+            Assert.Equal(LeftoverLabel.Suspicious, i.Label);
+            Assert.True(i.Selectable);
+            Assert.False(i.DefaultSelected);
+        });
+
+        var own = Scanner().Scan(snap, [], elevated: true, snapshotTrusted: true);
+        Assert.All([Folder(own), Sibling(own)], i => Assert.True(i.DefaultSelected));
+
+        // The normal copy cannot select admin rows anyway; its labels stay as they were.
+        var normal = Scanner().Scan(snap, [], elevated: false, snapshotTrusted: false);
+        Assert.All([Folder(normal), Sibling(normal)], i => Assert.Equal(LeftoverLabel.Certain, i.Label));
+    }
+
+    [Fact]
     public void Scan_RegistryPartial_NotListed()
     {
         _reg.AddKey(RegistryHive.LocalMachine, @"SOFTWARE\DiscordPTB");

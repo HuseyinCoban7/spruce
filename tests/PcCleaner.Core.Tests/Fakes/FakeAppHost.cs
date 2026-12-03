@@ -6,6 +6,7 @@ public sealed class FakeAppHost : IAppHost
 {
     public bool IsElevated { get; init; } = true;
     public bool IsOtherAccount { get; init; }
+    public bool CanElevate { get; init; } = true;
     public bool RestartResult { get; init; } = true;
     public int RestartCalls { get; private set; }
     public bool RestartElevated() { RestartCalls++; return RestartResult; }

@@ -8,7 +8,7 @@ import { tr } from './strings/tr'
 import { fakeBridge } from './testing/fakeBridge'
 
 const GB = 1024 ** 3
-const INFO = { isElevated: true, volume: 'C:\\', freeBytes: 241.3 * GB, totalBytes: 952.5 * GB }
+const INFO = { isElevated: true, canElevate: true, volume: 'C:\\', freeBytes: 241.3 * GB, totalBytes: 952.5 * GB }
 const DONE = { rootPath: 'C:\\', totalBytes: 690.3 * GB, elapsedMs: 78_900, scannerName: 'MFT', skippedCount: 0, fallbackReason: null }
 
 function setup(extra: Record<string, (p: unknown) => unknown> = {}) {

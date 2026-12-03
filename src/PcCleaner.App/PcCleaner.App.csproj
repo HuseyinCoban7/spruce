@@ -10,6 +10,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Generated from assets/icon by the ui "icon" npm script; embedded in the exe and used as the window icon. -->
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- Spec §2.5 F1: DOTNET_STARTUP_HOOKS (inherited from the user's environment) must not run code in the elevated copy. -->
+    <StartupHookSupport>false</StartupHookSupport>
   </PropertyGroup>
 
   <ItemGroup>

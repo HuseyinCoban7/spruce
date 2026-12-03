@@ -5,7 +5,7 @@ import { tr } from '../strings/tr'
 import { Sidebar } from './Sidebar'
 
 const GB = 1024 ** 3
-const INFO = { isElevated: true, volume: 'C:\\', freeBytes: 241.3 * GB, totalBytes: 952.5 * GB }
+const INFO = { isElevated: true, canElevate: true, volume: 'C:\\', freeBytes: 241.3 * GB, totalBytes: 952.5 * GB }
 
 test('sidebar marks the current screen and navigates', async () => {
   const user = userEvent.setup()
@@ -45,6 +45,23 @@ test('sidebar shows elevate button only when not elevated', async () => {
   rerender(<Sidebar screen="diskmap" onNavigate={() => {}} info={null} onElevate={onElevate} />)
   expect(screen.queryByRole('button', { name: tr.shell.elevate })).not.toBeInTheDocument()
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+})
+
+test('elevate button disabled with explanation when canElevate false', async () => {
+  // F1: the development build (or any copy outside Program Files) is never relaunched elevated.
+  const user = userEvent.setup()
+  const onElevate = vi.fn()
+  render(
+    <Sidebar screen="diskmap" onNavigate={() => {}} info={{ ...INFO, isElevated: false, canElevate: false }} onElevate={onElevate} />,
+  )
+  const btn = screen.getByRole('button', { name: tr.shell.elevate })
+  expect(btn).toBeDisabled()
+  expect(btn).toHaveAccessibleDescription(tr.shell.elevateUnavailable)
+  expect(btn).toHaveAttribute('title', tr.shell.elevateUnavailable)
+  expect(screen.getByText(tr.shell.elevateUnavailable)).toBeInTheDocument()
+  await user.click(btn)
+  expect(onElevate).not.toHaveBeenCalled()
+  expect(tr.shell.elevateUnavailable).toBe('Yönetici modu yalnızca kurulu sürümde kullanılabilir.')
 })
 
 test('sidebar lists Geçmiş between Uygulamalar and Ayarlar', async () => {

@@ -71,11 +71,29 @@ export function Sidebar(props: {
         ) : (
           <span className="drive-text">{tr.shell.infoLoading}</span>
         )}
-        {info && !info.isElevated && (
+        {info && !info.isElevated && info.canElevate && (
           <button type="button" className="elevate" title={tr.shell.elevateHint} onClick={onElevate}>
             <BoltIcon />
             <span className="nav-label">{tr.shell.elevate}</span>
           </button>
+        )}
+        {/* A copy outside Program Files (the development build) is never elevated: the offer stays, explained (F1). */}
+        {info && !info.isElevated && !info.canElevate && (
+          <>
+            <button
+              type="button"
+              className="elevate"
+              title={tr.shell.elevateUnavailable}
+              aria-describedby="elevate-note"
+              disabled
+            >
+              <BoltIcon />
+              <span className="nav-label">{tr.shell.elevate}</span>
+            </button>
+            <span id="elevate-note" className="elevate-note">
+              {tr.shell.elevateUnavailable}
+            </span>
+          </>
         )}
       </div>
     </aside>

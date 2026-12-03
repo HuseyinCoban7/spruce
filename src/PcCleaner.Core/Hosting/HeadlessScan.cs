@@ -15,6 +15,9 @@ public static class HeadlessExit
 
     /// <summary><c>PCCLEANER_DATA_DIR</c> is set but not a fully qualified drive path; nothing was read or written.</summary>
     public const int InvalidDataDir = 4;
+
+    /// <summary>Started elevated with a variable that loads foreign code into .NET (spec §2.5 F1); nothing was read or written.</summary>
+    public const int UnsafeEnvironment = 5;
 }
 
 /// <summary>

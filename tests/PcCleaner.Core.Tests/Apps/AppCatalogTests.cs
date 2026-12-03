@@ -527,6 +527,24 @@ public class AppCatalogTests : IDisposable
         Assert.Null(Of(Entry("A", scope: InstallScope.Machine), elevated: true));
     }
 
+    [Fact]
+    public void Catalog_ElevatedUserScope_Blocked()
+    {
+        // F4: the elevated copy would run a per-user (HKCU, user-writable) uninstall command as administrator.
+        BlockedReason? Of(UninstallEntry e, bool elevated, bool other = false) => Single(Make(new FakeInventory(e), elevated: elevated, other: other)).Blocked;
+
+        Assert.Equal(BlockedReason.UserScopeElevated, Of(Entry("A"), elevated: true));
+        Assert.Null(Of(Entry("A"), elevated: false));
+        Assert.Null(Of(Entry("A", scope: InstallScope.Machine), elevated: true));
+        // Stronger reasons first.
+        Assert.Equal(BlockedReason.NoUninstaller, Of(Entry("A", uninstall: null), elevated: true));
+        Assert.Equal(BlockedReason.OtherAccount, Of(Entry("A"), elevated: true, other: true));
+
+        // A Store package runs no command from the registry: removing it stays allowed in the elevated copy.
+        var pkg = new StorePackageInfo("Fam.App_1.0_x64__abc", "Fam_abc", "Fam App", null, null, null, null);
+        Assert.Null(Single(Make(new FakeInventory(), new FakeStore(pkg), elevated: true)).Blocked);
+    }
+
     private const string SelfKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + SelfIdentity.InnoUninstallKeyName;
 
     [Fact]

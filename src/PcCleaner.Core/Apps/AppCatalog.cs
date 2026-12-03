@@ -7,7 +7,11 @@ namespace PcCleaner.Core.Apps;
 
 public enum SizeSource { Measured, Estimated, Unknown }
 
-public enum BlockedReason { NoUninstaller, NeedsAdmin, OtherAccount, Self }
+/// <summary>
+/// Why an app cannot be removed from this window. <see cref="UserScopeElevated"/>: a per-user (HKCU) classic entry in the
+/// elevated copy, whose user-writable uninstall command would run as administrator (spec §2.5 F4); the normal window removes it.
+/// </summary>
+public enum BlockedReason { NoUninstaller, NeedsAdmin, OtherAccount, Self, UserScopeElevated }
 
 /// <summary>Why an app must not be removed lightly; <see cref="Dependents"/> are the env variables that point into its folder, e.g. ["JAVA_HOME","PATH"].</summary>
 public sealed record AppProtection(ProtectionReason Reason, string Rule, IReadOnlyList<string> Dependents);
@@ -169,7 +173,9 @@ public sealed class AppCatalog(
 
         BlockedReason? blocked = IsSelf(e, folder) ? BlockedReason.Self
             : string.IsNullOrWhiteSpace(e.UninstallString) || e.NoRemove ? BlockedReason.NoUninstaller
-            : BlockedOf(e.Scope, elevated, other);
+            : BlockedOf(e.Scope, elevated, other)
+            // F4: a per-user entry lives in the user-writable HKCU; elevated, its command would run as administrator.
+            ?? (elevated && e.Scope == InstallScope.User ? BlockedReason.UserScopeElevated : null);
 
         return new AppRecord("", AppKind.Classic, e.DisplayName, e.Publisher, e.DisplayVersion, e.Scope,
             size, source, e.InstallDate, LastUsed(usage, folder, exes, _ => game?.LastPlayedUtc), folder, exes,

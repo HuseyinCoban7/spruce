@@ -110,10 +110,15 @@ public sealed class LeftoverScanner
     /// <param name="inventoryComplete">
     /// False when the registry inventory could not be read (R53): every row found by a name match is capped at Suspicious.
     /// </param>
+    /// <param name="snapshotTrusted">
+    /// False when the snapshot was read from a session file (written by an earlier process, or by anyone who can write the
+    /// user's data folder) rather than built by this process. The elevated copy then caps the rows the snapshot names by
+    /// location (its install folder and sibling uninstall keys) at Suspicious: listed, never preselected (spec §2.5 F5).
+    /// </param>
     public IReadOnlyList<LeftoverItem> Scan(UninstallSnapshot snap, IReadOnlyList<InstalledProgram> remaining, bool elevated,
-        bool inventoryComplete = true)
+        bool inventoryComplete = true, bool snapshotTrusted = true)
     {
-        var pass = new Pass(this, snap, remaining, inventoryComplete);
+        var pass = new Pass(this, snap, remaining, inventoryComplete, capSnapshotLocations: elevated && !snapshotTrusted);
         pass.Run();
         return pass.Rows
             .OrderBy(r => r.Group)
@@ -145,6 +150,8 @@ public sealed class LeftoverScanner
         private readonly InstalledProgram[] _others;
         /// <summary>False when the registry inventory was unreadable: <see cref="_others"/> may miss a program sharing a name.</summary>
         private readonly bool _inventoryComplete;
+        /// <summary>The elevated copy scans a snapshot it did not build (F5): its install folder and sibling keys are Suspicious.</summary>
+        private readonly bool _capSnapshotLocations;
         /// <summary>Null when the developer cache roots could not be read: then no file or folder is listed.</summary>
         private readonly string[]? _excluded;
         private readonly HashSet<string> _seenPaths = new(StringComparer.OrdinalIgnoreCase);
@@ -153,11 +160,13 @@ public sealed class LeftoverScanner
 
         public List<Row> Rows { get; } = [];
 
-        public Pass(LeftoverScanner s, UninstallSnapshot snap, IReadOnlyList<InstalledProgram>? remaining, bool inventoryComplete)
+        public Pass(LeftoverScanner s, UninstallSnapshot snap, IReadOnlyList<InstalledProgram>? remaining, bool inventoryComplete,
+            bool capSnapshotLocations)
         {
             _s = s;
             _snap = snap;
             _inventoryComplete = inventoryComplete;
+            _capSnapshotLocations = capSnapshotLocations;
             var product = string.IsNullOrWhiteSpace(snap.ProductName) ? OwnershipMatcher.ProductName(snap.DisplayName ?? "") : snap.ProductName;
             var bare = new OwnershipIdentity(product, snap.Publisher, []);
             // An exe name identifies the program only when it is related to the product or publisher name: "Update.exe",
@@ -203,9 +212,9 @@ public sealed class LeftoverScanner
         {
             if (string.IsNullOrWhiteSpace(_snap.InstallFolder) || Absolute(_snap.InstallFolder) is not { } path) return;
             // An install folder among the user's settings or game data is never preselected; nor is one only guessed from the
-            // icon / uninstaller exe (R12): it may be another program's.
+            // icon / uninstaller exe (R12): it may be another program's; nor one the elevated copy read from a session file (F5).
             var label = Under(path, _s._roaming) || Under(path, _s._localLow) ? LeftoverLabel.Personal
-                : _snap.InstallFolderGuessed ? LeftoverLabel.Suspicious
+                : _snap.InstallFolderGuessed || _capSnapshotLocations ? LeftoverLabel.Suspicious
                 : LeftoverLabel.Certain;
             TryFile(path, isDir: true, label, LeftoverReason.InstallFolder, LeftoverGroup.Files, LeftoverKind.Folder,
                 owner: Path.GetFileName(path), checkWindowsName: true, ideWaiver: false);
@@ -459,8 +468,9 @@ public sealed class LeftoverScanner
                 if (s?.Key is not { } k || SiblingKeys.Leftover(_snap.Siblings, k.Hive, k.View, k.SubKeyPath, _s._registry) is null) continue;
                 if (!_seenKeys.Add(k.Hive + "\\" + k.SubKeyPath)) continue;
                 Rows.Add(new Row(LeftoverGroup.Registry, LeftoverKind.RegKey, s.Name.Trim(), HiveName(k.Hive) + "\\" + k.SubKeyPath, null,
-                    LeftoverLabel.Certain, LeftoverReason.SiblingEntry, RequiresAdmin: k.Hive == RegistryHive.LocalMachine,
-                    IsPersonalFolder: false, ProtectionWaiver.None, null, Blocked: false, new RegKeyTarget(k.Hive, k.View, k.SubKeyPath)));
+                    _capSnapshotLocations ? LeftoverLabel.Suspicious : LeftoverLabel.Certain, LeftoverReason.SiblingEntry,
+                    RequiresAdmin: k.Hive == RegistryHive.LocalMachine, IsPersonalFolder: false, ProtectionWaiver.None, null, Blocked: false,
+                    new RegKeyTarget(k.Hive, k.View, k.SubKeyPath)));
             }
         }
 

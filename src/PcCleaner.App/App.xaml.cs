@@ -45,6 +45,10 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Spec §2.5 F1: an elevated copy inherits the user's environment, partly from the user-writable HKCU\Environment.
+        // Checked and scrubbed first: before the data folder is resolved and before any WebView2 environment exists.
+        if (new AppHost(null).IsElevated && !ScrubElevatedEnvironment(e.Args)) return;
+
         var dataDir = DataDirectory.Resolve(Environment.GetEnvironmentVariable,
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 
@@ -100,6 +104,32 @@ public partial class App : Application
                 MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
         }
+    }
+
+    /// <summary>
+    /// The elevated copy's start (spec §2.5 F1). A variable that loads foreign code into .NET (a profiler, extra dependencies)
+    /// ends it with a warning (the headless scan with <see cref="HeadlessExit.UnsafeEnvironment"/>, no dialog). Otherwise the
+    /// WebView2 variables and the data-folder override are cleared: the elevated copy always uses the default data folder.
+    /// The uninstaller's cleanup is not refused (it must never block an uninstall); it is scrubbed like the rest.
+    /// </summary>
+    /// <returns>False when the process is shutting down.</returns>
+    private bool ScrubElevatedEnvironment(string[] args)
+    {
+        if (!StartupArgs.IsUninstallCleanup(args) && ElevatedEnvironment.FirstDangerous(Environment.GetEnvironmentVariable) is { } name)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            if (StartupArgs.IsHeadless(args))
+            {
+                Shutdown(HeadlessExit.UnsafeEnvironment);
+                return false;
+            }
+            MessageBox.Show($"Güvenlik nedeniyle yönetici modunda açılamadı: ortamda {name} tanımlı.",
+                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown();
+            return false;
+        }
+        ElevatedEnvironment.Scrub(Environment.SetEnvironmentVariable);
+        return true;
     }
 
     /// <summary>

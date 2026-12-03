@@ -1,7 +1,7 @@
 export type InstallScope = 'User' | 'Machine'
 export type AppKind = 'Classic' | 'Store'
 export type SizeSource = 'Measured' | 'Estimated' | 'Unknown'
-export type BlockedReason = 'NoUninstaller' | 'NeedsAdmin' | 'OtherAccount' | 'Self'
+export type BlockedReason = 'NoUninstaller' | 'NeedsAdmin' | 'OtherAccount' | 'Self' | 'UserScopeElevated'
 
 export interface AppRow {
   id: string

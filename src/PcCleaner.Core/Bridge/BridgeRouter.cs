@@ -135,7 +135,7 @@ public sealed partial class BridgeRouter
     private object AppInfo()
     {
         var (free, total) = _host.GetVolumeSpace(_scanRoot);
-        return new { isElevated = _host.IsElevated, volume = _scanRoot, freeBytes = free, totalBytes = total, historyReset = HistoryReset(),
+        return new { isElevated = _host.IsElevated, canElevate = _host.CanElevate, volume = _scanRoot, freeBytes = free, totalBytes = total, historyReset = HistoryReset(),
             startScreen = _startScreen };
     }
 

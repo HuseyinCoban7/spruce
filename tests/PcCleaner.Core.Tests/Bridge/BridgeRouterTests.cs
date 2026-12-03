@@ -298,6 +298,14 @@ public class BridgeRouterTests : IDisposable
         Assert.Equal(5000, res.GetProperty("totalBytes").GetInt64());
     }
 
+    [Fact]
+    public async Task AppInfo_ReportsCanElevate()
+    {
+        Assert.True(Result(await R().HandleAsync(Req("app.info", null))).GetProperty("canElevate").GetBoolean());
+        var dev = Make(host: new FakeAppHost { IsElevated = false, CanElevate = false });
+        Assert.False(Result(await dev.Router.HandleAsync(Req("app.info", null))).GetProperty("canElevate").GetBoolean());
+    }
+
     /// <summary>app.info reads the disk and the history database: it must never run on the caller's (UI) thread.</summary>
     [Fact]
     public async Task AppInfo_DoesNotBlockTheCallingThread()
@@ -323,6 +331,15 @@ public class BridgeRouterTests : IDisposable
         var m = Make(host: new FakeAppHost { RestartResult = false });
         Assert.False(Result(await m.Router.HandleAsync(Req("app.restartElevated", null))).GetProperty("accepted").GetBoolean());
         Assert.Equal(1, m.Host.RestartCalls);
+    }
+
+    [Fact]
+    public async Task RestartElevated_NotInstalled_Refused()
+    {
+        // F1: only a copy under Program Files (writable only by administrators) may be elevated.
+        var m = Make(host: new FakeAppHost { IsElevated = false, CanElevate = false });
+        Assert.Equal("elevate_unavailable", ErrCode(await m.Router.HandleAsync(Req("app.restartElevated", null))));
+        Assert.Equal(0, m.Host.RestartCalls);
     }
 
     [Fact]

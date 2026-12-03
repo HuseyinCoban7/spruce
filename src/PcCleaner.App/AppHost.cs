@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Principal;
 using System.Windows;
 using PcCleaner.Core.Bridge;
+using PcCleaner.Core.Hosting;
 
 namespace PcCleaner.App;
 
@@ -37,8 +38,16 @@ public sealed class AppHost(string? originalSid) : IAppHost
     public bool IsOtherAccount =>
         IsElevated && originalSid is not null && !string.Equals(originalSid, CurrentSid(), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Only the copy installed under Program Files may be elevated (spec §2.5 F1): anywhere else the user, and so any program
+    /// they run, can replace the exe or a DLL next to it before the elevated copy loads them.
+    /// </summary>
+    public bool CanElevate =>
+        InstallLocation.IsProtected(Environment.ProcessPath, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+
     public bool RestartElevated()
     {
+        if (!CanElevate) return false;
         try
         {
             // The elevated instance compares its own account with this one (IsOtherAccount).

@@ -51,6 +51,11 @@ public sealed class UninstallService
     private bool _cleaning;
     private readonly Dictionary<string, Scans> _scans = new();
     private readonly object _scanLock = new(); // one leftover scan at a time: the cache never mixes two scans of a session
+    /// <summary>
+    /// The snapshots this process built, by session id (spec §2.5 F5): only these are trusted. A session file can be changed
+    /// by anyone who can write the user's data folder, so a session started here is always scanned from its snapshot in memory.
+    /// </summary>
+    private readonly Dictionary<string, UninstallSnapshot> _built = new();
     private int _scanNumber;
 
     /// <summary>The latest scan of a session (what a clean may select) and every row any scan of it listed (what may be opened).</summary>
@@ -141,10 +146,12 @@ public sealed class UninstallService
         {
             var now = DateTime.UtcNow;
             session = new UninstallSession(id, _snapshots.Build(app), SessionStep.UninstallerRunning, false, false, null, now, now);
+            lock (_gate) _built[id] = session.Snapshot;
             _sessions.Save(session); // written before the uninstaller runs
         }
         catch
         {
+            lock (_gate) _built.Remove(id);
             EndRun();
             throw;
         }
@@ -324,6 +331,7 @@ public sealed class UninstallService
         {
             if (_runningId == sessionId || _cleaning) throw new UninstallBusyException();
             _scans.Remove(sessionId);
+            _built.Remove(sessionId);
         }
         _sessions.Delete(sessionId);
     }
@@ -355,6 +363,8 @@ public sealed class UninstallService
     private UninstallSession LoadReady(string sessionId)
     {
         var s = Recover(_sessions.Load(sessionId) ?? throw new SessionNotFoundException());
+        lock (_gate)
+            if (_built.TryGetValue(sessionId, out var own)) s = s with { Snapshot = own };
         if (s.Step is not (SessionStep.Removed or SessionStep.Cleaned)) throw new SessionNotReadyException(s.Step);
         if (_cleaner.IsStillInstalled(s.Snapshot))
         {
@@ -371,14 +381,19 @@ public sealed class UninstallService
         catch (Exception e) { Debug.WriteLine($"Session save failed: {e.Message}"); }
     }
 
-    /// <summary>Scans with a fresh scanner and caches the rows under ids no earlier scan used. Caller holds <see cref="_scanLock"/>.</summary>
+    /// <summary>
+    /// Scans with a fresh scanner and caches the rows under ids no earlier scan used. Caller holds <see cref="_scanLock"/>.
+    /// A snapshot this process did not build is scanned as untrusted (F5).
+    /// </summary>
     private IReadOnlyList<LeftoverItem> ScanAndCache(string sessionId, UninstallSnapshot snap)
     {
         var elevated = Safe(_isElevated, false);
+        bool trusted;
+        lock (_gate) trusted = _built.TryGetValue(sessionId, out var own) && ReferenceEquals(own, snap);
         // Unreadable: nothing is known about other programs, so name matches are capped (R53).
         var remaining = Safe(_remainingPrograms, null) ?? new RemainingPrograms([], Complete: false);
         var n = Interlocked.Increment(ref _scanNumber);
-        var items = _scannerFor(elevated).Scan(snap, remaining.Programs ?? [], elevated, remaining.Complete)
+        var items = _scannerFor(elevated).Scan(snap, remaining.Programs ?? [], elevated, remaining.Complete, snapshotTrusted: trusted)
             .Select(i => i with { Id = $"s{n}-{i.Id}" }).ToList();
         lock (_gate)
         {

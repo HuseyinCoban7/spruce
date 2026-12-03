@@ -265,6 +265,53 @@ public class UninstallServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Leftovers_ElevatedLoadedSession_CappedAtSuspicious()
+    {
+        // F5: a session file read from disk may have been written by anyone. The elevated copy still lists its install folder,
+        // but no longer preselects it; the session it built itself stays as it was.
+        var folder = _rig.Folder(Path.Combine(_rig.Env.ProgramFiles!, "Zoom"));
+        _rig.AddApp("Zoom", InstallScope.Machine, location: folder);
+        _rig.Elevated = true;
+        var s = _rig.Service();
+        var (id, _) = await Uninstall(s, "Zoom");
+        var own = Assert.Single(s.Leftovers(id).Items, i => i.Reason == LeftoverReason.InstallFolder);
+        Assert.Equal(LeftoverLabel.Certain, own.Label);
+        Assert.True(own.DefaultSelected);
+
+        var fresh = _rig.Service();
+        var row = Assert.Single(fresh.Leftovers(id).Items, i => i.Reason == LeftoverReason.InstallFolder);
+        Assert.Equal(LeftoverLabel.Suspicious, row.Label);
+        Assert.True(row.Selectable);
+        Assert.False(row.DefaultSelected);
+
+        // The normal copy's labels are unchanged (it cannot select admin rows anyway).
+        _rig.Elevated = false;
+        Assert.Equal(LeftoverLabel.Certain, Assert.Single(_rig.Service().Leftovers(id).Items, i => i.Reason == LeftoverReason.InstallFolder).Label);
+    }
+
+    [Fact]
+    public async Task Leftovers_OwnSession_RescannedFromTheSnapshotBuiltHere()
+    {
+        // The elevated copy trusts only the snapshot it built: a session file changed on disk meanwhile is not what it rescans.
+        var folder = _rig.Folder(Path.Combine(_rig.Env.ProgramFiles!, "Zoom"));
+        var other = _rig.Folder(Path.Combine(_rig.Env.ProgramFiles!, "Other Tool"));
+        _rig.AddApp("Zoom", InstallScope.Machine, location: folder);
+        _rig.Elevated = true;
+        var s = _rig.Service();
+        var (id, _) = await Uninstall(s, "Zoom");
+        var file = Path.Combine(_rig.SessionsDir, id + ".json");
+        var json = File.ReadAllText(file);
+        var encoded = System.Text.Json.JsonSerializer.Serialize(folder);
+        Assert.Contains(encoded, json);
+        File.WriteAllText(file, json.Replace(encoded, System.Text.Json.JsonSerializer.Serialize(other)));
+
+        var own = Assert.Single(s.Leftovers(id).Items, i => i.Reason == LeftoverReason.InstallFolder);
+        s.Clean(id, [own.Id], personalConfirmed: false, progress: null); // rescans after the clean
+
+        Assert.DoesNotContain(s.Leftovers(id).Items, i => i.Target is FileTarget f && f.Path.Equals(other, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task Dismiss_DeletesFile()
     {
         _rig.AddApp();
