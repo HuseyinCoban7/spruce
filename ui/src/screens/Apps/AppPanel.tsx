@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { ElevateButton } from '../../components/ElevateButton'
 import { ageOf, formatBytes, shortDate } from '../../format'
 import { tr } from '../../strings/tr'
 import { AppIcon } from './AppList'
@@ -17,13 +18,15 @@ export function AppPanel(props: {
   app: AppRow | null
   icon?: string
   elevated: boolean
+  /** False outside Program Files: the elevate button is disabled with the reason (F1). */
+  canElevate: boolean
   now: Date
   onBack(): void
   onUninstall(app: AppRow): void
   onElevate(): void
   onOpen(app: AppRow): void
 }) {
-  const { app, icon, elevated, now, onBack, onUninstall, onElevate, onOpen } = props
+  const { app, icon, elevated, canElevate, now, onBack, onUninstall, onElevate, onOpen } = props
   const heading = useRef<HTMLHeadingElement>(null)
   const appId = app?.id
   const size = app ? knownSize(app) : null
@@ -115,9 +118,9 @@ export function AppPanel(props: {
                 {tr.apps.uninstall}
               </button>
             ) : app.blockedReason === 'NeedsAdmin' && !elevated ? (
-              <button type="button" className="primary" onClick={onElevate}>
+              <ElevateButton canElevate={canElevate} onElevate={onElevate} className="primary">
                 {tr.apps.elevate}
-              </button>
+              </ElevateButton>
             ) : null}
             {app.installFolder && (
               <button type="button" onClick={() => onOpen(app)}>

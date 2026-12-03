@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BridgeError, type Bridge } from '../../bridge'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
+import { ElevateButton } from '../../components/ElevateButton'
 import { formatBytes } from '../../format'
 import { AlertIcon } from '../../shell/icons'
 import type { UninstallApi, UninstallState } from '../../shell/useUninstall'
@@ -50,12 +51,15 @@ export function UninstallFlow({
   bridge,
   uninstall,
   elevated,
+  canElevate,
   icons = {},
   onElevate,
 }: {
   bridge: Bridge
   uninstall: UninstallApi
   elevated: boolean
+  /** False outside Program Files: elevate buttons are disabled with the reason (F1). */
+  canElevate: boolean
   icons?: Record<string, string>
   onElevate(): void
 }) {
@@ -188,9 +192,9 @@ export function UninstallFlow({
           <p>{(tr.uninstall.ended[state.outcome] ?? tr.uninstall.ended.Failed)(state.app.name)}</p>
           <div className="ap-actions">
             {state.outcome === 'NeedsAdmin' && !elevated && (
-              <button type="button" className="primary" onClick={onElevate}>
+              <ElevateButton canElevate={canElevate} onElevate={onElevate} className="primary">
                 {tr.apps.elevate}
-              </button>
+              </ElevateButton>
             )}
             <button type="button" onClick={uninstall.close}>
               {tr.uninstall.backToList}
@@ -267,9 +271,9 @@ export function UninstallFlow({
           {adminLocked && (
             <div className="sg-note">
               <span>{tr.review.adminHint}</span>
-              <button type="button" className="ghost small" onClick={onElevate}>
+              <ElevateButton canElevate={canElevate} onElevate={onElevate} className="ghost small">
                 {tr.review.restartElevated}
-              </button>
+              </ElevateButton>
             </div>
           )}
           {state.items.length === 0 ? (

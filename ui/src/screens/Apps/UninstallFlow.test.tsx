@@ -9,7 +9,7 @@ import { fakeBridge } from '../../testing/fakeBridge'
 import { Apps } from './Apps'
 import { DISCORD, JAVA, leftover, LEFTOVERS, listResult, MB } from './fixtures'
 
-function setup(extra: Record<string, (p: any) => unknown> = {}, opts: { elevated?: boolean; pending?: boolean } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function setup(extra: Record<string, (p: any) => unknown> = {}, opts: { elevated?: boolean; pending?: boolean; canElevate?: boolean } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const fake = fakeBridge({
     'apps.list': () =>
       listResult([DISCORD, JAVA], {
@@ -33,7 +33,7 @@ function setup(extra: Record<string, (p: any) => unknown> = {}, opts: { elevated
     return (
       <>
         <button onClick={() => setShown((s) => !s)}>toggle</button>
-        {shown && <Apps bridge={fake.bridge} uninstall={uninstall} onElevate={() => elevates++} scanDoneCount={0} />}
+        {shown && <Apps bridge={fake.bridge} uninstall={uninstall} canElevate={opts.canElevate ?? true} onElevate={() => elevates++} scanDoneCount={0} />}
       </>
     )
   }
@@ -146,6 +146,16 @@ describe('leftover review', () => {
     await toLeftovers(h)
     await h.user.click(screen.getByRole('button', { name: tr.review.restartElevated }))
     expect(h.elevates()).toBe(1)
+  })
+
+  test('admin rows: elevate button disabled with explanation when canElevate false', async () => {
+    const h = setup({}, { canElevate: false })
+    await toLeftovers(h)
+    const btn = screen.getByRole('button', { name: tr.review.restartElevated })
+    expect(btn).toBeDisabled()
+    expect(btn).toHaveAccessibleDescription(tr.shell.elevateUnavailable)
+    await h.user.click(btn)
+    expect(h.elevates()).toBe(0)
   })
 
   test('elevated app can tick admin rows and has no elevate button', async () => {

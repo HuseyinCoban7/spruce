@@ -78,6 +78,9 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
     setScreen('diskmap')
   }
 
+  // Unknown until app.info answers: the elevate buttons stay disabled until then (F1).
+  const canElevate = info?.canElevate ?? false
+
   function elevate() {
     bridge.call('app.restartElevated').catch((e) => setError(errorText(e)))
   }
@@ -103,7 +106,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
           </div>
         )}
         <div key={screen} className={prefersReducedMotion() ? undefined : 'screen-enter'}>
-        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} onRescan={scan.start} />}
+        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} canElevate={canElevate} onRescan={scan.start} />}
         {screen === 'diskmap' && (
           <DiskMap
             bridge={bridge}
@@ -112,7 +115,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
             onInitialPathUsed={() => setDiskMapPath(null)}
           />
         )}
-        {screen === 'apps' && <Apps key={appsKey} bridge={bridge} uninstall={uninstall} onElevate={elevate} scanDoneCount={scanDoneCount} initialFilter={appsFilter} />}
+        {screen === 'apps' && <Apps key={appsKey} bridge={bridge} uninstall={uninstall} canElevate={canElevate} onElevate={elevate} scanDoneCount={scanDoneCount} initialFilter={appsFilter} />}
         {screen === 'history' && <History bridge={bridge} onOpenFolder={openFolderInDiskMap} />}
         {screen === 'settings' && <Settings bridge={bridge} />}
         </div>

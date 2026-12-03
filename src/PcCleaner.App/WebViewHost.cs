@@ -32,7 +32,7 @@ public sealed class WebViewHost
         _usesDevServer = false;
 #if DEBUG
         // Dev-server override: Debug builds only, loopback http origins only; anything else is ignored.
-        if (DevUiUrl.TryParse(Environment.GetEnvironmentVariable("PCCLEANER_UI_URL"), out var dev))
+        if (DevUiUrl.TryParse(Environment.GetEnvironmentVariable(DevUiUrl.EnvVar), out var dev))
         {
             _startUrl = dev!.AbsoluteUri;
             _expectedOrigin = dev.GetLeftPart(UriPartial.Authority);

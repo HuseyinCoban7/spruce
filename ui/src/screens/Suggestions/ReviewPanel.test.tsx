@@ -49,6 +49,7 @@ test('Windows Temp without elevation: admin tag, unknown size, restart hint; nev
       onToggle={vi.fn()}
       onClose={vi.fn()}
       onOpenInExplorer={vi.fn()}
+      canElevate
       onElevate={onElevate}
     />,
   )
@@ -65,6 +66,28 @@ test('Windows Temp without elevation: admin tag, unknown size, restart hint; nev
 
   await user.click(within(r).getByRole('button', { name: tr.review.restartElevated }))
   expect(onElevate).toHaveBeenCalledTimes(1)
+})
+
+test('restart hint disabled with explanation when canElevate false', async () => {
+  const user = userEvent.setup()
+  const onElevate = vi.fn()
+  render(
+    <ReviewPanel
+      category="Caches"
+      items={[WINTEMP]}
+      selected={new Set()}
+      onToggle={vi.fn()}
+      onClose={vi.fn()}
+      onOpenInExplorer={vi.fn()}
+      canElevate={false}
+      onElevate={onElevate}
+    />,
+  )
+  const btn = within(row('Windows Temp')).getByRole('button', { name: tr.review.restartElevated })
+  expect(btn).toBeDisabled()
+  expect(btn).toHaveAccessibleDescription(tr.shell.elevateUnavailable)
+  await user.click(btn)
+  expect(onElevate).not.toHaveBeenCalled()
 })
 
 test('without an elevate handler the admin hint still shows, with no button', () => {

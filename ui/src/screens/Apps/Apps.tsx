@@ -26,8 +26,16 @@ interface Loaded {
 }
 
 /** Uygulamalar: installed programs with search, sort and filter, and a detail panel on the right. */
-export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevate(): void; scanDoneCount: number; initialFilter?: Filter }) {
-  const { bridge = defaultBridge, uninstall, onElevate, scanDoneCount, initialFilter } = props
+export function Apps(props: {
+  bridge?: Bridge
+  uninstall: UninstallApi
+  /** False outside Program Files: restart-as-administrator buttons are disabled with the reason (F1). */
+  canElevate: boolean
+  onElevate(): void
+  scanDoneCount: number
+  initialFilter?: Filter
+}) {
+  const { bridge = defaultBridge, uninstall, canElevate, onElevate, scanDoneCount, initialFilter } = props
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   // Icons come after the list, tagged with the list generation they belong to.
   const [icons, setIcons] = useState<{
@@ -158,7 +166,7 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
   if (uninstall.state.phase !== 'idle') {
     return (
       <main className="screen apps">
-        <UninstallFlow bridge={bridge} uninstall={uninstall} elevated={loaded?.result.elevated ?? false} icons={iconById} onElevate={onElevate} />
+        <UninstallFlow bridge={bridge} uninstall={uninstall} elevated={loaded?.result.elevated ?? false} canElevate={canElevate} icons={iconById} onElevate={onElevate} />
       </main>
     )
   }
@@ -265,6 +273,7 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
               now={now}
               onBack={closePanel}
               onUninstall={uninstall.begin}
+              canElevate={canElevate}
               onElevate={onElevate}
               onOpen={(a) => void openInExplorer(a.id)}
             />

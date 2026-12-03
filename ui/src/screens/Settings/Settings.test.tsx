@@ -22,10 +22,18 @@ function setup(extra: Record<string, (p: unknown) => unknown> = {}, paths: strin
   return fake
 }
 
+// The group is on screen (disabled, nothing checked) before settings.get answers: wait for the loaded choice, not only
+// for the group. Under load the answer can come after the group, so a bare findByRole('radiogroup') raced (flaky).
+async function loadedStaleGroup() {
+  const group = await screen.findByRole('radiogroup', { name: tr.settings.staleTitle })
+  await within(group).findByRole('radio', { name: tr.settings.months(6), checked: true })
+  return group
+}
+
 test('loads threshold and saves a new choice', async () => {
   const user = userEvent.setup()
   const fake = setup()
-  const group = await screen.findByRole('radiogroup', { name: tr.settings.staleTitle })
+  const group = await loadedStaleGroup()
   expect(within(group).getByRole('radio', { name: tr.settings.months(6) })).toBeChecked()
   expect(within(group).getAllByRole('radio')).toHaveLength(4)
 
@@ -38,7 +46,7 @@ test('loads threshold and saves a new choice', async () => {
 test('reverts the choice and shows the error when saving fails', async () => {
   const user = userEvent.setup()
   setup({ 'settings.set': () => new BridgeError('bad_request', 'x') })
-  const group = await screen.findByRole('radiogroup', { name: tr.settings.staleTitle })
+  const group = await loadedStaleGroup()
   await user.click(within(group).getByRole('radio', { name: tr.settings.months(24) }))
   expect(await screen.findByRole('alert')).toHaveTextContent(tr.error.bad_request)
   expect(within(group).getByRole('radio', { name: tr.settings.months(6) })).toBeChecked()
@@ -51,7 +59,7 @@ test('a stale failed save does not revert a newer successful choice', async () =
   let n = 0
   const fake = setup({})
   fake.responses['settings.set'] = () => (++n === 1 ? new Promise((_, rej) => (rejectFirst = rej)) : {})
-  const group = await screen.findByRole('radiogroup', { name: tr.settings.staleTitle })
+  const group = await loadedStaleGroup()
   await user.click(within(group).getByRole('radio', { name: tr.settings.months(3) }))
   await user.click(within(group).getByRole('radio', { name: tr.settings.months(12) }))
   expect(await screen.findByText(tr.settings.saved)).toBeInTheDocument()

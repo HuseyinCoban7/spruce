@@ -779,30 +779,42 @@ public class LeftoverScannerTests : IDisposable
     [Fact]
     public void Leftovers_ElevatedLoadedSession_CappedAtSuspicious()
     {
-        // F5: a session file read from disk may have been written by anyone. The elevated copy lists its install folder and
-        // its sibling uninstall keys, but never preselects them; the normal copy and a snapshot built in this process are unchanged.
+        // F5 (R24): a session file read from disk may have been written by anyone, its names as well as its locations. The
+        // elevated copy lists every row of it at most Suspicious: nothing is preselected. The normal copy and a snapshot built
+        // in this process are unchanged.
         var folder = Dir(Path.Combine(Pf, "Backup Agent"));
         FileAt(Path.Combine(folder, "agent.dll"));
+        var byName = Dir(Path.Combine(Pd, "Backup Agent"));               // found by the session's name
+        foreach (var c in new[] { "Cache", "GPUCache" }) FileAt(Path.Combine(Roaming, "Backup Agent", c, "data_0"));
         var key = WowUninstall + @"\{AGENT}";
         _reg.AddKey(RegistryHive.LocalMachine, key, ("DisplayName", "Agent Helper"));
+        _reg.AddKey(RegistryHive.LocalMachine, @"SOFTWARE\Backup Agent");  // registry key found by name
         var snap = Snap(folder, display: "Backup Agent", publisher: "Agent Corp", exes: [], siblings: [ClassicSibling("Agent Helper", key)]);
-        LeftoverItem Folder(IReadOnlyList<LeftoverItem> items) => Assert.Single(items, i => i.Reason == LeftoverReason.InstallFolder);
-        LeftoverItem Sibling(IReadOnlyList<LeftoverItem> items) => Assert.Single(items, i => i.Reason == LeftoverReason.SiblingEntry);
+        IEnumerable<LeftoverItem> Watched(IReadOnlyList<LeftoverItem> items) =>
+        [
+            Assert.Single(items, i => i.Reason == LeftoverReason.InstallFolder),
+            Assert.Single(items, i => i.Reason == LeftoverReason.SiblingEntry),
+            At(items, byName),
+            At(items, Path.Combine(Roaming, "Backup Agent", "Cache")),
+            Assert.Single(items, i => i.Target is RegKeyTarget k && k.KeyPath == @"SOFTWARE\Backup Agent"),
+        ];
+
+        var own = Scanner().Scan(snap, [], elevated: true, snapshotTrusted: true);
+        Assert.All(Watched(own), i => Assert.True(i.DefaultSelected));
 
         var loaded = Scanner().Scan(snap, [], elevated: true, snapshotTrusted: false);
-        Assert.All([Folder(loaded), Sibling(loaded)], i =>
+        Assert.All(Watched(loaded), i =>
         {
             Assert.Equal(LeftoverLabel.Suspicious, i.Label);
             Assert.True(i.Selectable);
-            Assert.False(i.DefaultSelected);
         });
-
-        var own = Scanner().Scan(snap, [], elevated: true, snapshotTrusted: true);
-        Assert.All([Folder(own), Sibling(own)], i => Assert.True(i.DefaultSelected));
+        Assert.DoesNotContain(loaded, i => i.DefaultSelected);
+        // Not raised either: personal rows stay personal (they ask for confirmation).
+        Assert.Equal(LeftoverLabel.Personal, At(loaded, Path.Combine(Roaming, "Backup Agent")).Label);
 
         // The normal copy cannot select admin rows anyway; its labels stay as they were.
         var normal = Scanner().Scan(snap, [], elevated: false, snapshotTrusted: false);
-        Assert.All([Folder(normal), Sibling(normal)], i => Assert.Equal(LeftoverLabel.Certain, i.Label));
+        Assert.All(Watched(normal), i => Assert.NotEqual(LeftoverLabel.Suspicious, i.Label));
     }
 
     [Fact]

@@ -8,6 +8,8 @@ namespace PcCleaner.Core.Hosting;
 /// </summary>
 public static class DevUiUrl
 {
+    public const string EnvVar = "PCCLEANER_UI_URL";
+
     private static readonly Regex Origin = new(@"^http://(localhost|127\.0\.0\.1):(\d{1,5})/?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 

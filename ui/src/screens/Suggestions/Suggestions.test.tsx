@@ -12,7 +12,7 @@ import { Suggestions } from './Suggestions'
 // The clean state lives in the shell (useClean), as in App.
 function Harness({ bridge, scan, onRescan }: { bridge: ReturnType<typeof fakeBridge>['bridge']; scan: ScanState; onRescan(): void }) {
   const clean = useClean(bridge)
-  return <Suggestions bridge={bridge} scan={scan} clean={clean} onRescan={onRescan} />
+  return <Suggestions bridge={bridge} scan={scan} clean={clean} canElevate onRescan={onRescan} />
 }
 
 const DONE: ScanState = {

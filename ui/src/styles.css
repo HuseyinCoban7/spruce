@@ -283,7 +283,7 @@ button.primary.danger-fill:hover:not(:disabled) { background: #fb9a9a; }
   .nav-item { justify-content: center; padding: 8px; }
   .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .sidebar-foot { padding: 8px 0; width: 100%; }
-  .drive-text, .elevate-note { display: none; }
+  .drive-text, .sidebar .elevate-note { display: none; }
   .elevate { padding: 6px; }
   .screen { padding: 20px 16px 40px; }
   .orb { display: none; }

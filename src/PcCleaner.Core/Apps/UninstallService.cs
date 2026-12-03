@@ -362,9 +362,11 @@ public sealed class UninstallService
     /// </summary>
     private UninstallSession LoadReady(string sessionId)
     {
-        var s = Recover(_sessions.Load(sessionId) ?? throw new SessionNotFoundException());
+        var s = _sessions.Load(sessionId) ?? throw new SessionNotFoundException();
+        // A session started here is judged by the snapshot built here, never by the file's (F5), from the first check on.
         lock (_gate)
             if (_built.TryGetValue(sessionId, out var own)) s = s with { Snapshot = own };
+        s = Recover(s);
         if (s.Step is not (SessionStep.Removed or SessionStep.Cleaned)) throw new SessionNotReadyException(s.Step);
         if (_cleaner.IsStillInstalled(s.Snapshot))
         {

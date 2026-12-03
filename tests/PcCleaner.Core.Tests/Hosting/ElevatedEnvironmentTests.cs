@@ -12,7 +12,15 @@ public class ElevatedEnvironmentTests
     [InlineData("COR_ENABLE_PROFILING", "1", "COR_ENABLE_PROFILING")]
     [InlineData("DOTNET_STARTUP_HOOKS", @"C:\x\hook.dll", "DOTNET_STARTUP_HOOKS")]
     [InlineData("DOTNET_ADDITIONAL_DEPS", @"C:\x\deps.json", "DOTNET_ADDITIONAL_DEPS")]
+    [InlineData("CORECLR_ENABLE_PROFILING", "01", "CORECLR_ENABLE_PROFILING")]   // parsed as a number: still on
+    [InlineData("CORECLR_ENABLE_PROFILING", "0x1", "CORECLR_ENABLE_PROFILING")]
+    [InlineData("COR_ENABLE_PROFILING", " 2 ", "COR_ENABLE_PROFILING")]
+    [InlineData("DOTNET_ROOT", @"C:\x\dotnet", "DOTNET_ROOT")]
+    [InlineData("DOTNET_ROOT(x86)", @"C:\x\dotnet", "DOTNET_ROOT(x86)")]
+    [InlineData("DOTNET_ROOT_X64", @"C:\x\dotnet", "DOTNET_ROOT_X64")]
+    [InlineData("DOTNET_ROOT", " ", null)]
     [InlineData("CORECLR_ENABLE_PROFILING", "0", null)]  // profiler switched off
+    [InlineData("CORECLR_ENABLE_PROFILING", " 0 ", null)]
     [InlineData("COR_ENABLE_PROFILING", "", null)]
     [InlineData("DOTNET_STARTUP_HOOKS", "", null)]
     [InlineData("DOTNET_ADDITIONAL_DEPS", "   ", null)]
@@ -36,7 +44,7 @@ public class ElevatedEnvironmentTests
         Assert.Equal(
         [
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_USER_DATA_FOLDER",
-            "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER", DataDirectory.EnvVar,
+            "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER", DataDirectory.EnvVar, "PCCLEANER_UI_URL",
         ], cleared);
         Assert.Equal(cleared.Take(5), ElevatedEnvironment.WebViewVars);
     }

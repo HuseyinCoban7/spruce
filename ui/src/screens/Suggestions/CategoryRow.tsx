@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 import { formatBytes } from '../../format'
 import { tr } from '../../strings/tr'
 import { CATEGORY_ICON, TONE } from './meta'
@@ -25,7 +25,9 @@ export function CategoryRow({ category, items, selected, onToggleAll, onReview }
   const some = chosen.length > 0 && !all
   const bytes = selectable.reduce((sum, i) => sum + i.sizeBytes, 0)
 
-  useEffect(() => {
+  // In the commit itself, not after it: the box is never on screen with a stale mixed state (a passive effect ran late
+  // under load, and a test reading the box right after the list appeared saw indeterminate=false).
+  useLayoutEffect(() => {
     if (boxRef.current) boxRef.current.indeterminate = some
   }, [some])
 

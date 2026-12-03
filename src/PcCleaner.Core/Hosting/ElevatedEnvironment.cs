@@ -16,26 +16,38 @@ public static class ElevatedEnvironment
         "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER",
     ];
 
+    /// <summary>Profiler switches: the runtime reads them as numbers, so <c>01</c> or <c>0x1</c> turn a profiler on too.</summary>
+    private static readonly string[] ProfilerSwitches = ["CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING"];
+
     /// <summary>
-    /// The first variable that loads foreign code into a .NET process (a profiler, a startup hook, extra dependencies), or
-    /// null. They act before managed code runs, so the elevated copy can only refuse to go on.
+    /// Any non-blank value loads foreign code: a startup hook, extra dependencies, or another .NET runtime for the apphost
+    /// (defence in depth: a framework-dependent apphost has already used <c>DOTNET_ROOT*</c> before managed code runs).
+    /// </summary>
+    private static readonly string[] CodePathVars =
+        ["DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS", "DOTNET_ROOT", "DOTNET_ROOT(x86)", "DOTNET_ROOT_X64"];
+
+    /// <summary>
+    /// The first variable that loads foreign code into a .NET process (a profiler, a startup hook, extra dependencies,
+    /// another runtime), or null. They act before managed code runs, so the elevated copy can only refuse to go on.
     /// </summary>
     public static string? FirstDangerous(Func<string, string?> getEnv)
     {
-        if (getEnv("CORECLR_ENABLE_PROFILING")?.Trim() == "1") return "CORECLR_ENABLE_PROFILING";
-        if (getEnv("COR_ENABLE_PROFILING")?.Trim() == "1") return "COR_ENABLE_PROFILING";
-        if (!string.IsNullOrWhiteSpace(getEnv("DOTNET_STARTUP_HOOKS"))) return "DOTNET_STARTUP_HOOKS";
-        if (!string.IsNullOrWhiteSpace(getEnv("DOTNET_ADDITIONAL_DEPS"))) return "DOTNET_ADDITIONAL_DEPS";
+        foreach (var name in ProfilerSwitches)
+            if (getEnv(name)?.Trim() is { Length: > 0 } v && v != "0") return name;
+        foreach (var name in CodePathVars)
+            if (!string.IsNullOrWhiteSpace(getEnv(name))) return name;
         return null;
     }
 
     /// <summary>
-    /// Clears <see cref="WebViewVars"/> and <see cref="DataDirectory.EnvVar"/> (the elevated copy always uses the default
-    /// data folder) through <paramref name="setEnv"/>, e.g. <see cref="Environment.SetEnvironmentVariable(string, string?)"/>.
+    /// Clears <see cref="WebViewVars"/>, <see cref="DataDirectory.EnvVar"/> (the elevated copy always uses the default data
+    /// folder) and <c>PCCLEANER_UI_URL</c> (a Debug build's dev-server page would get the bridge) through
+    /// <paramref name="setEnv"/>, e.g. <see cref="Environment.SetEnvironmentVariable(string, string?)"/>.
     /// </summary>
     public static void Scrub(Action<string, string?> setEnv)
     {
         foreach (var name in WebViewVars) setEnv(name, null);
         setEnv(DataDirectory.EnvVar, null);
+        setEnv(DevUiUrl.EnvVar, null);
     }
 }
