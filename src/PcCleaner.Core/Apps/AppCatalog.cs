@@ -24,11 +24,13 @@ public sealed record AppList(int Generation, IReadOnlyList<AppRecord> Apps);
 public sealed class StaleAppException() : Exception("Application list is out of date; reload it");
 
 /// <summary>The "Uygulamalar" list: one record per installed program / Store app. Ids are only valid within their generation.</summary>
+/// <param name="steam">A fresh Steam library reader per refresh: folder and size of <c>Steam App &lt;id&gt;</c> rows; null = none.</param>
+/// <param name="packageSizes">Installed size of Store packages not in the scan tree; null = unknown.</param>
 public sealed class AppCatalog(
     IUninstallInventory inventory, IStorePackages store, InstallFolderResolver folders,
     Func<LastUsedResolver> lastUsed, ProtectionService protection, Func<IEnvironmentInfo> env,
     Func<ScanResult?> lastScan, Func<bool> isElevated, Func<bool> isOtherAccount,
-    string? selfFolder = null)
+    string? selfFolder = null, Func<SteamLibrary>? steam = null, PackageSizes? packageSizes = null)
 {
     private sealed record Snapshot(AppList List, IReadOnlyDictionary<string, AppRecord> Index);
 
@@ -57,9 +59,11 @@ public sealed class AppCatalog(
             IReadOnlyList<UninstallEntry> entries;
             try { entries = inventory.Read(); }
             catch (Exception) { entries = []; }
-            foreach (var e in entries)
+            var steamApps = steam is null ? null : Safe(() => steam().Apps(), null);
+            var located = Locate(entries, steamApps);
+            for (var i = 0; i < entries.Count; i++)
             {
-                try { drafts.Add(Classic(e, environment, root, usage, elevated, other)); }
+                try { drafts.Add(Classic(entries[i], located[i].Folder, located[i].Steam, environment, root, usage, elevated, other)); }
                 catch (Exception) { /* one bad entry never hides the rest */ }
             }
 
@@ -98,14 +102,57 @@ public sealed class AppCatalog(
         catch (Exception) { return fallback; }
     }
 
-    private AppRecord Classic(UninstallEntry e, IEnvironmentInfo? environment, DirNode? root, LastUsedResolver? usage, bool elevated, bool other)
+    /// <summary>
+    /// Each entry's install folder and Steam game. The folder is the entry's own (<see cref="InstallFolderResolver.Resolve"/>),
+    /// else its Steam manifest's, else the guess from its icon / uninstaller (<see cref="InstallFolderResolver.ExeFolder"/>),
+    /// taken only when no other entry's folder is the same, inside it or around it: a launcher, browser or shared uninstaller
+    /// folder belongs to another program, and a shared guess would merge two programs into one row.
+    /// </summary>
+    private (string? Folder, SteamApp? Steam)[] Locate(IReadOnlyList<UninstallEntry> entries, IReadOnlyDictionary<string, SteamApp>? steamApps)
     {
-        var folder = folders.Resolve(e);
+        var located = new (string? Folder, SteamApp? Steam)[entries.Count];
+        var guesses = new string?[entries.Count];
+        for (var i = 0; i < entries.Count; i++)
+        {
+            try
+            {
+                var e = entries[i];
+                var game = steamApps is not null && SteamLibrary.SteamAppIdOf(e.Key) is { } id && steamApps.TryGetValue(id, out var g) ? g : null;
+                var folder = folders.Resolve(e);
+                if (folder is null && game is not null && !folders.IsBroad(game.InstallFolder)) folder = game.InstallFolder;
+                located[i] = (folder, game);
+                if (folder is null) guesses[i] = folders.ExeFolder(e);
+            }
+            catch (Exception) { /* left without a folder */ }
+        }
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (guesses[i] is not { } guess) continue;
+            var claimed = false;
+            for (var j = 0; j < entries.Count && !claimed; j++)
+                if (j != i && (located[j].Folder ?? guesses[j]) is { } taken) claimed = Overlap(guess, taken);
+            if (!claimed) located[i].Folder = guess;
+        }
+        return located;
+    }
+
+    private static bool Overlap(string a, string b)
+    {
+        try { return PathUtil.IsSameOrUnder(a, b) || PathUtil.IsSameOrUnder(b, a); }
+        catch (ArgumentException) { return true; } // cannot be judged: claimed
+    }
+
+    private AppRecord Classic(UninstallEntry e, string? folder, SteamApp? game, IEnvironmentInfo? environment, DirNode? root,
+        LastUsedResolver? usage, bool elevated, bool other)
+    {
         var exes = ExeFinder.Find(folder);
         long? size = null;
         var source = SizeSource.Unknown;
         if (folder is not null && root is not null && TreeQueries.Find(root, folder) is { } node)
             (size, source) = (node.SizeBytes, SizeSource.Measured);
+        else if (game?.SizeOnDisk is > 0)
+            (size, source) = (game.SizeOnDisk, SizeSource.Estimated);
         else if (e.EstimatedSizeBytes is > 0)
             (size, source) = (e.EstimatedSizeBytes, SizeSource.Estimated);
 
@@ -131,20 +178,14 @@ public sealed class AppCatalog(
     {
         var folder = string.IsNullOrWhiteSpace(p.InstalledLocation) ? null : p.InstalledLocation;
         var exes = ExeFinder.Find(folder);
+        // The installed size (spec §2.3): the package folder, from the scan tree (an elevated scan reaches WindowsApps) or
+        // measured directly. The app's data under Packages\<family> is not added.
         long? size = null;
         var source = SizeSource.Unknown;
-        if (root is not null && environment is not null)
-        {
-            long total = 0;
-            var found = false;
-            if (folder is not null && TreeQueries.Find(root, folder) is { } own) (total, found) = (total + own.SizeBytes, true);
-            // The data folder is named after the family ("Name_pubid"); a bare family name also matches its "<family>_*" folders.
-            if (TreeQueries.Find(root, Path.Combine(environment.LocalAppData, "Packages")) is { } packagesDir)
-                foreach (var c in packagesDir.Children.Where(c => c.Name.Equals(p.FamilyName, StringComparison.OrdinalIgnoreCase)
-                                       || c.Name.StartsWith(p.FamilyName + "_", StringComparison.OrdinalIgnoreCase)))
-                    (total, found) = (total + c.SizeBytes, true);
-            if (found) (size, source) = (total, SizeSource.Measured);
-        }
+        if (folder is not null && root is not null && TreeQueries.Find(root, folder) is { } own)
+            (size, source) = (own.SizeBytes, SizeSource.Measured);
+        else if (folder is not null && packageSizes?.Get(p.FullName, folder) is { } bytes)
+            (size, source) = (bytes, SizeSource.Measured);
 
         return new AppRecord("", AppKind.Store, p.DisplayName, p.Publisher, p.Version, InstallScope.User,
             size, source, p.InstalledOn, LastUsed(usage, folder, exes), folder, exes,

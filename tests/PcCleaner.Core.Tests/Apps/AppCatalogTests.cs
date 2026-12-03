@@ -61,7 +61,8 @@ public class AppCatalogTests : IDisposable
 
     private AppCatalog Make(IUninstallInventory inventory, IStorePackages? store = null, ScanResult? scan = null,
         bool elevated = false, bool other = false, IReadOnlyDictionary<string, string>? vars = null, string? programFiles = null,
-        Action<ProtectionService>? configure = null, Func<LastUsedResolver>? lastUsed = null, string? selfFolder = null)
+        Action<ProtectionService>? configure = null, Func<LastUsedResolver>? lastUsed = null, string? selfFolder = null,
+        Func<SteamLibrary>? steam = null, PackageSizes? sizes = null)
     {
         var env = new FakeEnvironmentInfo
         {
@@ -72,7 +73,7 @@ public class AppCatalogTests : IDisposable
         var service = new ProtectionService(env, new SettingsStore(_settings));
         configure?.Invoke(service);
         return new AppCatalog(inventory, store ?? new FakeStore(), folders, lastUsed ?? (() => new LastUsedResolver(new NoUsage(), null)),
-            service, () => env, () => scan, () => elevated, () => other, selfFolder);
+            service, () => env, () => scan, () => elevated, () => other, selfFolder, steam, sizes);
     }
 
     private static AppRecord Single(AppCatalog c) => Assert.Single(c.Refresh().Apps);
@@ -122,8 +123,9 @@ public class AppCatalogTests : IDisposable
     }
 
     [Fact]
-    public void Refresh_StoreSizeAddsPackagesFolder()
+    public void Refresh_StoreSizeIsInstalledFolderOnly()
     {
+        // The installed size (spec §2.3): the app's data under Packages\<family> is not added.
         var install = Dir(@"WindowsApps\Fam.App_1.0");
         var tree = new TreeBuilder();
         tree.Dir(install, 3 * Mb);
@@ -134,20 +136,23 @@ public class AppCatalogTests : IDisposable
         var app = Single(Make(new FakeInventory(), new FakeStore(pkg), tree.Scan()));
 
         Assert.Equal(AppKind.Store, app.Kind);
-        Assert.Equal(5 * Mb, app.SizeBytes);
+        Assert.Equal(3 * Mb, app.SizeBytes);
         Assert.Equal(SizeSource.Measured, app.SizeSource);
         Assert.Equal(new DateTime(2025, 3, 4), app.InstalledOn);
         Assert.Equal(InstallScope.User, app.Scope);
     }
 
     [Fact]
-    public void Refresh_StoreSizeMatchesFamilyPrefixFolder()
+    public void Refresh_StoreDataFolderAlone_IsNotASize()
     {
         var tree = new TreeBuilder();
         tree.Dir(Packages + @"\Fam_abc", 2 * Mb);
         var pkg = new StorePackageInfo("Fam_1.0_x64__abc", "Fam", "Fam App", null, null, null, null);
 
-        Assert.Equal(2 * Mb, Single(Make(new FakeInventory(), new FakeStore(pkg), tree.Scan())).SizeBytes);
+        var app = Single(Make(new FakeInventory(), new FakeStore(pkg), tree.Scan()));
+
+        Assert.Null(app.SizeBytes);
+        Assert.Equal(SizeSource.Unknown, app.SizeSource);
     }
 
     [Fact]
@@ -159,6 +164,191 @@ public class AppCatalogTests : IDisposable
 
         Assert.Null(app.SizeBytes);
         Assert.Equal(SizeSource.Unknown, app.SizeSource);
+    }
+
+    // ---------------- sizes (Plan 7 §2.3) ----------------
+
+    private const long Gb = 1024 * Mb;
+    private const string R6Id = "359550";
+    private const string R6Dir = "Tom Clancy's Rainbow Six Siege";
+
+    private string Touch(string rel)
+    {
+        var full = Path.Combine(_t.Root, rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, "x");
+        return full;
+    }
+
+    private static UninstallEntry SteamEntry(string id, string name, string? location, string steamExe) =>
+        new(name, "Ubisoft", null, location, null, null, $"\"{steamExe}\" steam://uninstall/{id}", false, null,
+            Path.Combine(Path.GetDirectoryName(steamExe)!, @"steam\games\x.ico"), false, InstallScope.Machine,
+            new UninstallKeyRef(RegistryHive.LocalMachine, RegistryView.Registry64, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App " + id));
+
+    /// <summary>A Steam install at <c>&lt;temp&gt;\Steam</c> with one library (itself) holding the given games.</summary>
+    private Func<SteamLibrary> Steam(params (string Id, string Dir, string Size)[] games)
+    {
+        var root = Path.Combine(_t.Root, "Steam");
+        var esc = root.Replace(@"\", @"\\");
+        var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [Path.Combine(root, "steamapps", "libraryfolders.vdf")] =
+                $"\"libraryfolders\" {{ \"0\" {{ \"path\" \"{esc}\" \"apps\" {{ {string.Join(" ", games.Select(g => $"\"{g.Id}\" \"1\""))} }} }} }}",
+        };
+        foreach (var (id, dir, size) in games)
+            files[Path.Combine(root, "steamapps", $"appmanifest_{id}.acf")] =
+                $"\"AppState\" {{ \"appid\" \"{id}\" \"installdir\" \"{dir}\" \"SizeOnDisk\" \"{size}\" }}";
+        return () => new SteamLibrary(() => root, p => files.GetValueOrDefault(p), _ => DriveType.Fixed, _ => true);
+    }
+
+    [Fact]
+    public void Catalog_SteamAppWithoutInstallLocation_UsesManifest()
+    {
+        // R6 Siege: Steam wrote no InstallLocation; its icon and uninstaller are Steam's own.
+        var steamExe = Touch(@"Steam\steam.exe");
+        var game = Dir(@"Steam\steamapps\common\" + R6Dir);
+        var entry = SteamEntry(R6Id, "Tom Clancy's Rainbow Six Siege", null, steamExe);
+        var steam = Steam((R6Id, R6Dir, (53 * Gb).ToString()));
+
+        var app = Single(Make(new FakeInventory(entry), steam: steam));
+        Assert.Equal(game, app.InstallFolder);
+        Assert.Equal(53 * Gb, app.SizeBytes);
+        Assert.Equal(SizeSource.Estimated, app.SizeSource);
+
+        // Once the folder is in the scan tree, its measured size wins.
+        var tree = new TreeBuilder();
+        tree.Dir(game, 50 * Gb);
+        var measured = Single(Make(new FakeInventory(entry), scan: tree.Scan(), steam: steam));
+        Assert.Equal(50 * Gb, measured.SizeBytes);
+        Assert.Equal(SizeSource.Measured, measured.SizeSource);
+    }
+
+    [Fact]
+    public void Catalog_SteamAppWithInstallLocation_SizeFromManifestWhenNotInTree()
+    {
+        var steamExe = Touch(@"Steam\steam.exe");
+        var game = Dir(@"Steam\steamapps\common\Counter-Strike Global Offensive");
+        var entry = SteamEntry("730", "Counter-Strike 2", game, steamExe);
+
+        var app = Single(Make(new FakeInventory(entry), steam: Steam(("730", "Counter-Strike Global Offensive", "79350000000"))));
+
+        Assert.Equal(game, app.InstallFolder);
+        Assert.Equal(79350000000L, app.SizeBytes);
+        Assert.Equal(SizeSource.Estimated, app.SizeSource);
+    }
+
+    [Theory]
+    [InlineData(false, "5")] // not in any library's manifest (R3): unknown
+    [InlineData(true, "0")]  // a size of 0 is no size
+    public void Catalog_SteamAppWithoutData_IsUnknownAndNeverSteamsFolder(bool inLibrary, string size)
+    {
+        var steamExe = Touch(@"Steam\steam.exe");
+        Dir(@"Steam\steamapps\common\" + R6Dir);
+        var entry = SteamEntry(R6Id, "Tom Clancy's Rainbow Six Siege", null, steamExe);
+        var steam = inLibrary ? Steam((R6Id, R6Dir, size)) : Steam(("1", "Other", "5"));
+
+        var app = Single(Make(new FakeInventory(entry), steam: steam));
+
+        if (inLibrary) Assert.Equal(Path.Combine(_t.Root, @"Steam\steamapps\common", R6Dir), app.InstallFolder);
+        else Assert.Null(app.InstallFolder);
+        Assert.Null(app.SizeBytes);
+        Assert.Equal(SizeSource.Unknown, app.SizeSource);
+    }
+
+    [Fact]
+    public void Catalog_SteamLibraryThrows_RowStays()
+    {
+        var steamExe = Touch(@"Steam\steam.exe");
+        var entry = SteamEntry(R6Id, "Tom Clancy's Rainbow Six Siege", null, steamExe);
+
+        var app = Single(Make(new FakeInventory(entry), steam: () => throw new IOException("boom")));
+
+        Assert.Null(app.InstallFolder);
+        Assert.Equal(SizeSource.Unknown, app.SizeSource);
+    }
+
+    [Fact]
+    public void Catalog_ClassicWithoutFolder_UsesDisplayIconFolder()
+    {
+        // Logitech G HUB: no InstallLocation, and the folder is not named after the product.
+        var icon = Touch(@"Program Files\LGHUB\lghub.exe");
+        var entry = Entry("Logitech G HUB", uninstall: "\"C:\\x\\unins.exe\"") with { DisplayIcon = icon + ",0" };
+        var folder = Path.Combine(_t.Root, @"Program Files\LGHUB");
+        var tree = new TreeBuilder();
+        tree.Dir(folder, 600 * Mb);
+
+        var app = Single(Make(new FakeInventory(entry), scan: tree.Scan()));
+
+        Assert.Equal(folder, app.InstallFolder);
+        Assert.Equal(600 * Mb, app.SizeBytes);
+        Assert.Equal(SizeSource.Measured, app.SizeSource);
+    }
+
+    [Fact]
+    public void Catalog_ExeFolderOfAnotherProgram_IsNotTaken()
+    {
+        // A Chrome web app's uninstaller is chrome.exe: Chrome's folder is not the web app's.
+        var chrome = Dir(@"Program Files\Google\Chrome\Application");
+        var chromeExe = Touch(@"Program Files\Google\Chrome\Application\chrome.exe");
+        var pwa = Entry("YouTube Music", uninstall: $"\"{chromeExe}\" --uninstall-app-id=abc");
+        var tree = new TreeBuilder();
+        tree.Dir(chrome, 900 * Mb);
+
+        var apps = Make(new FakeInventory(Entry("Google Chrome", chrome), pwa), scan: tree.Scan()).Refresh().Apps;
+
+        var row = Assert.Single(apps, a => a.Name == "YouTube Music");
+        Assert.Null(row.InstallFolder);
+        Assert.Equal(SizeSource.Unknown, row.SizeSource);
+        Assert.Equal(2, apps.Count);
+    }
+
+    [Fact]
+    public void Catalog_ExeFolderSharedByFolderlessPrograms_IsNotTaken()
+    {
+        var u = Touch(@"Program Files\Vendor\Uninstall\uninstall.exe");
+
+        var apps = Make(new FakeInventory(Entry("Vendor Tool A", uninstall: $"\"{u}\" /a"), Entry("Vendor Tool B", uninstall: $"\"{u}\" /b")))
+            .Refresh().Apps;
+
+        Assert.Equal(2, apps.Count);
+        Assert.All(apps, a => Assert.Null(a.InstallFolder));
+    }
+
+    [Fact]
+    public async Task Catalog_UnmeasuredRow_IsUnknownNotZero()
+    {
+        var install = Dir(@"WindowsApps\Microsoft.Paint_11.0_x64__8wekyb3d8bbwe");
+        var pkg = new StorePackageInfo("Microsoft.Paint_11.0_x64__8wekyb3d8bbwe", "Microsoft.Paint_8wekyb3d8bbwe", "Paint", "Microsoft",
+            "11.0.0.0", install, null);
+        var gate = new ManualResetEventSlim();
+        var sizes = new PackageSizes(Path.Combine(_t.Root, "paket-boyutlari.json"), _ => { gate.Wait(TimeSpan.FromSeconds(10)); return 420 * Mb; });
+        var c = Make(new FakeInventory(Entry("Folderless")), new FakeStore(pkg), sizes: sizes);
+
+        // The first list does not wait for the measurement: both rows are unknown, never 0 B.
+        var first = c.Refresh().Apps;
+        Assert.All(first, a => Assert.Null(a.SizeBytes));
+        Assert.All(first, a => Assert.Equal(SizeSource.Unknown, a.SizeSource));
+
+        gate.Set();
+        await sizes.Idle.WaitAsync(TimeSpan.FromSeconds(10));
+        var paint = Assert.Single(c.Refresh().Apps, a => a.Kind == AppKind.Store);
+        Assert.Equal(420 * Mb, paint.SizeBytes);
+        Assert.Equal(SizeSource.Measured, paint.SizeSource);
+    }
+
+    [Fact]
+    public void Catalog_StoreFolderInTree_NotMeasuredAgain()
+    {
+        var install = Dir(@"WindowsApps\Fam.App_1.0");
+        var tree = new TreeBuilder();
+        tree.Dir(install, 3 * Mb);
+        var pkg = new StorePackageInfo("Fam.App_1.0_x64__abc", "Fam_abc", "Fam App", null, null, install, null);
+        var sizes = new PackageSizes(Path.Combine(_t.Root, "paket-boyutlari.json"), _ => throw new InvalidOperationException("must not measure"));
+
+        var app = Single(Make(new FakeInventory(), new FakeStore(pkg), tree.Scan(), sizes: sizes));
+
+        Assert.Equal(3 * Mb, app.SizeBytes);
+        Assert.True(sizes.Idle.IsCompleted);
     }
 
     [Fact]

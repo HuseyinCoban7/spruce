@@ -208,6 +208,25 @@ describe('Apps screen', () => {
     expect(within(panel()).queryByText(tr.apps.alsoRegisteredAs)).not.toBeInTheDocument()
   })
 
+  test('unknown size shows bilinmiyor', async () => {
+    const { user } = setup([
+      app('r6', 'Rainbow Six Siege', { sizeBytes: null, sizeSource: 'Unknown' }),
+      app('paint', 'Paint', { sizeBytes: 0, sizeSource: 'Unknown', kind: 'Store' }),
+      app('z', 'Zoom', { sizeBytes: 0, sizeSource: 'Measured' }),
+    ])
+    await screen.findByRole('button', { name: /^Rainbow Six Siege/ })
+    const sizeOf = (name: string) =>
+      rows().find((r) => within(r).getByRole('button').getAttribute('data-name') === name)!.querySelector('.ap-size')!.textContent
+    expect(tr.apps.unknown).toBe('bilinmiyor')
+    expect(sizeOf('Rainbow Six Siege')).toBe('bilinmiyor')
+    expect(sizeOf('Paint')).toBe('bilinmiyor') // never "0 B" for a size nobody measured
+    expect(sizeOf('Zoom')).toBe('0 B') // a measured empty folder stays 0 B
+
+    await select(user, 'Paint')
+    expect(within(panel()).getByText(tr.apps.sizeSource.Unknown)).toBeInTheDocument()
+    expect(within(panel()).queryByText('0 B')).not.toBeInTheDocument()
+  })
+
   test('protected app panel shows warning with dependents', async () => {
     const { user } = setup()
     await select(user, 'Java 11')

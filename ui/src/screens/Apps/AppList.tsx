@@ -1,7 +1,13 @@
 import type { CSSProperties } from 'react'
 import { ageOf, formatBytes } from '../../format'
 import { tr } from '../../strings/tr'
-import { isUnused, type AppRow } from './types'
+import { isUnused, knownSize, type AppRow } from './types'
+
+/** The row's size, or "bilinmiyor" when nobody could measure it (never 0 B). */
+function sizeText(a: AppRow): string {
+  const size = knownSize(a)
+  return size === null ? tr.apps.unknown : formatBytes(size)
+}
 
 /** Stable tone per name, so a program keeps its colour across sorts and reloads. */
 function toneOf(name: string): string {
@@ -57,7 +63,7 @@ export function AppList(props: {
                 {a.publisher ?? tr.apps.unknownPublisher} · {a.lastUsedOn ? tr.apps.age(ageOf(a.lastUsedOn, now)) : tr.apps.unknown}
               </span>
             </span>
-            <span className="ap-size">{a.sizeBytes === null ? '—' : formatBytes(a.sizeBytes)}</span>
+            <span className="ap-size">{sizeText(a)}</span>
           </button>
         </li>
       ))}

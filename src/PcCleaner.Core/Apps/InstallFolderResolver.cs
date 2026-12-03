@@ -10,6 +10,9 @@ public sealed class InstallFolderResolver(BroadLocations broad, Func<string, boo
 {
     private static readonly string[] SharedSegments = ["Common Files", "Windows", "Installer"];
 
+    /// <summary>Also the bundle caches that keep the setup programs of many products (Visual C++, .NET, Visual Studio).</summary>
+    private static readonly string[] GuessSharedSegments = [.. SharedSegments, "Package Cache"];
+
     public string? Resolve(UninstallEntry e)
     {
         if (Absolute(e.InstallLocation) is { } location && !broad.IsBroad(location)) return location;
@@ -19,9 +22,29 @@ public sealed class InstallFolderResolver(BroadLocations broad, Func<string, boo
                      UninstallCommandParser.ExePathOf(e.UninstallString, fileExists) })
         {
             if (exe is null || Path.GetDirectoryName(exe) is not { } dir || Absolute(dir) is not { } start) continue;
-            if (HasSharedSegment(start)) continue;
+            if (HasSharedSegment(start, SharedSegments)) continue;
             for (var a = start; !string.IsNullOrEmpty(a) && !broad.IsBroad(a); a = Path.GetDirectoryName(a))
                 if (OwnershipMatcher.Match(Path.GetFileName(a), id) == OwnershipMatch.Exact) return a;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Second chance for an entry that states no install location (spec §2.3): the folder of its icon's exe, else of its
+    /// uninstaller, whatever its name. Never a broad or shared folder (Common Files, Windows, Installer, Package Cache), never
+    /// a network path, and never for a <c>Steam App</c> key (its icon and uninstaller are Steam's own). Only a guess: the
+    /// caller must still make sure no other program claims the folder.
+    /// </summary>
+    public string? ExeFolder(UninstallEntry e)
+    {
+        if (Absolute(e.InstallLocation) is not null || SteamLibrary.SteamAppIdOf(e.Key) is not null) return null;
+        foreach (var exe in new[] { UninstallCommandParser.ExePathOf(e.DisplayIcon, fileExists),
+                     UninstallCommandParser.ExePathOf(e.UninstallString, fileExists) })
+        {
+            if (exe is null || Path.GetDirectoryName(exe) is not { } dir || Absolute(dir) is not { } folder) continue;
+            if (folder.StartsWith(@"\\", StringComparison.Ordinal) || HasSharedSegment(folder, GuessSharedSegments) || broad.IsBroad(folder))
+                continue;
+            return folder;
         }
         return null;
     }
@@ -36,6 +59,6 @@ public sealed class InstallFolderResolver(BroadLocations broad, Func<string, boo
         return Path.IsPathFullyQualified(p) ? PathUtil.Normalize(p) : null;
     }
 
-    private static bool HasSharedSegment(string path) =>
-        path.Split('\\', '/').Any(s => SharedSegments.Contains(s, StringComparer.OrdinalIgnoreCase));
+    private static bool HasSharedSegment(string path, string[] shared) =>
+        path.Split('\\', '/').Any(s => shared.Contains(s, StringComparer.OrdinalIgnoreCase));
 }

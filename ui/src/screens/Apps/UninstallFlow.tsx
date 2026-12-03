@@ -7,7 +7,7 @@ import type { UninstallApi, UninstallState } from '../../shell/useUninstall'
 import { tr } from '../../strings/tr'
 import { AppIcon } from './AppList'
 import { LeftoverList } from './LeftoverList'
-import { canSelectLeftover, preTicked, type LeftoverRow } from './types'
+import { canSelectLeftover, knownSize, preTicked, type LeftoverRow } from './types'
 
 const errorText = (e: unknown) =>
   e instanceof BridgeError && e.code === 'stale' ? tr.uninstall.staleSession : (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
@@ -98,6 +98,7 @@ export function UninstallFlow({
     case 'confirm': {
       const { app } = state
       const needsAck = app.protection !== null
+      const size = knownSize(app)
       body = (
         <div className="panel un-card">
           <div className="ap-head">
@@ -107,7 +108,7 @@ export function UninstallFlow({
                 {tr.uninstall.confirmTitle(app.name)}
               </h2>
               <div className="muted">
-                {[app.publisher, app.sizeBytes !== null ? formatBytes(app.sizeBytes) : null, tr.apps.installKind[app.kind === 'Store' ? 'Store' : app.scope]]
+                {[app.publisher, size !== null ? formatBytes(size) : null, tr.apps.installKind[app.kind === 'Store' ? 'Store' : app.scope]]
                   .filter(Boolean)
                   .join(' · ')}
               </div>

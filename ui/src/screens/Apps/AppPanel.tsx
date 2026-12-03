@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import { ageOf, formatBytes, shortDate } from '../../format'
 import { tr } from '../../strings/tr'
 import { AppIcon } from './AppList'
-import type { AppRow } from './types'
+import { knownSize, type AppRow } from './types'
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -26,6 +26,7 @@ export function AppPanel(props: {
   const { app, icon, elevated, now, onBack, onUninstall, onElevate, onOpen } = props
   const heading = useRef<HTMLHeadingElement>(null)
   const appId = app?.id
+  const size = app ? knownSize(app) : null
   // In the narrow layout the panel covers the list: move focus into it when a program is opened.
   useEffect(() => {
     if (appId && window.matchMedia?.('(max-width: 900px)').matches) heading.current?.focus()
@@ -58,11 +59,11 @@ export function AppPanel(props: {
 
           <dl className="ap-facts">
             <Row label={tr.apps.size}>
-              {app.sizeBytes === null ? (
+              {size === null ? (
                 <span className="muted">{tr.apps.sizeSource.Unknown}</span>
               ) : (
                 <>
-                  <b>{formatBytes(app.sizeBytes)}</b> <span className="muted ap-note">{tr.apps.sizeSource[app.sizeSource]}</span>
+                  <b>{formatBytes(size)}</b> <span className="muted ap-note">{tr.apps.sizeSource[app.sizeSource]}</span>
                 </>
               )}
             </Row>

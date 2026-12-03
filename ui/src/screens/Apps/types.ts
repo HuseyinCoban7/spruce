@@ -42,8 +42,12 @@ export type Filter = 'all' | 'unused' | 'store'
 const time = (iso: string | null) => (iso ? new Date(iso).getTime() : NaN)
 
 /** Size: largest first. Last used: oldest first. Installed: newest first. Unknown values always last. */
+/** The size to show, or null when nobody could measure it (shown as "bilinmiyor", never as 0 B). */
+export const knownSize = (a: Pick<AppRow, 'sizeBytes' | 'sizeSource'>): number | null =>
+  a.sizeSource === 'Unknown' ? null : a.sizeBytes
+
 export function sortApps(apps: AppRow[], key: SortKey): AppRow[] {
-  const value = (a: AppRow) => (key === 'size' ? (a.sizeBytes ?? NaN) : time(key === 'lastUsed' ? a.lastUsedOn : a.installedOn))
+  const value = (a: AppRow) => (key === 'size' ? (knownSize(a) ?? NaN) : time(key === 'lastUsed' ? a.lastUsedOn : a.installedOn))
   const sign = key === 'lastUsed' ? 1 : -1
   return [...apps].sort((a, b) => {
     const x = value(a)

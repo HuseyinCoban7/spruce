@@ -87,4 +87,54 @@ public class InstallFolderResolverTests : IDisposable
 
     [Fact]
     public void NothingToGoOn_IsNull() => Assert.Null(_resolver.Resolve(Entry("Foo Bar")));
+
+    private static UninstallEntry SteamEntry(string? icon, string? uninstall) =>
+        new("Tom Clancy's Rainbow Six Siege", null, null, null, null, null, uninstall, false, null, icon, false, InstallScope.Machine,
+            new UninstallKeyRef(RegistryHive.LocalMachine, RegistryView.Registry64,
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 359550"));
+
+    [Fact]
+    public void ExeFolder_IconFolderWithOtherName_IsReturned()
+    {
+        var icon = Touch(@"Program Files\LGHUB\lghub.exe");
+        var u = Touch(@"Program Files\Other\bin\uninstall.exe");
+        Assert.Equal(Path.Combine(_pf, "LGHUB"), _resolver.ExeFolder(Entry("Logitech G HUB", icon: icon + ",0", uninstall: $"\"{u}\" /S")));
+    }
+
+    [Fact]
+    public void ExeFolder_UninstallerFolder_WhenIconIsNoExe()
+    {
+        var u = Touch(@"Program Files\LGHUB\lghub_updater.exe");
+        Assert.Equal(Path.Combine(_pf, "LGHUB"), _resolver.ExeFolder(Entry("Logitech G HUB", icon: @"C:\x\icon.ico", uninstall: $"\"{u}\" --uninstall")));
+    }
+
+    [Fact]
+    public void ExeFolder_SkipsBroadAndSharedFolders()
+    {
+        var atRoot = Touch(@"Program Files\setup.exe");
+        var common = Touch(@"Program Files\Common Files\Setup\uninst.exe");
+        var cache = Touch(@"ProgramData\Package Cache\{0D3E9E15-DE7A-300B-96F1-B4AF12B96488}\vcredist.exe");
+        var windows = Touch(@"Windows\Installer\x.exe");
+
+        foreach (var exe in new[] { atRoot, common, cache, windows })
+            Assert.Null(_resolver.ExeFolder(Entry("VC++ 2012 x86", icon: exe, uninstall: $"\"{exe}\" /uninstall")));
+    }
+
+    [Fact]
+    public void ExeFolder_OnlyWithoutInstallLocation()
+    {
+        var icon = Touch(@"Program Files\Other\bin\o.exe");
+        Assert.Null(_resolver.ExeFolder(Entry("Discord", location: _pf, icon: icon)));
+        Assert.Null(_resolver.ExeFolder(Entry("Discord", location: Path.Combine(_pf, "Discord"), icon: icon)));
+    }
+
+    [Fact]
+    public void ExeFolder_SteamKey_NeverUsesLauncher()
+    {
+        var steam = Touch(@"Program Files\Steam\steam.exe");
+        Assert.Null(_resolver.ExeFolder(SteamEntry(steam + ",0", $"\"{steam}\" steam://uninstall/359550")));
+    }
+
+    [Fact]
+    public void ExeFolder_NothingToGoOn_IsNull() => Assert.Null(_resolver.ExeFolder(Entry("Foo Bar")));
 }

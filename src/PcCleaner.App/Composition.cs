@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using Microsoft.Win32;
 using PcCleaner.Core.Actions;
 using PcCleaner.Core.Apps;
 using PcCleaner.Core.Bridge;
@@ -17,15 +18,50 @@ internal static class Composition
     private static LiveMarkers FreshMarkers(WindowsEnvironmentInfo env) => new(null, new BroadMarkerRoots(env));
 
     /// <summary>The installed-program list behind the "Uygulamalar" screen and the snapshot's program usage.</summary>
+    /// <param name="packageSizes">Store package sizes measured in the background; null leaves sizes not in the scan tree unknown.</param>
     public static AppCatalog CreateCatalog(WindowsEnvironmentInfo env, ProtectionService protection,
         RegistryUninstallInventory inventory, WinRtStorePackages store, ShellLinkReader shortcuts,
-        Func<ScanResult?> lastScan, Func<bool> isElevated, Func<bool> isOtherAccount) =>
+        Func<ScanResult?> lastScan, Func<bool> isElevated, Func<bool> isOtherAccount, PackageSizes? packageSizes = null) =>
         new(inventory, store,
             new InstallFolderResolver(new BroadLocations(env, FreshMarkers(env)), File.Exists),
             // The Prefetch folder is readable only by administrators.
             () => new LastUsedResolver(new UserAssistReader(shortcuts),
                 isElevated() ? new PrefetchReader(Path.Combine(env.WindowsDir, "Prefetch")) : null),
-            protection, () => new WindowsEnvironmentInfo(), lastScan, isElevated, isOtherAccount, AppContext.BaseDirectory);
+            protection, () => new WindowsEnvironmentInfo(), lastScan, isElevated, isOtherAccount, AppContext.BaseDirectory,
+            LiveSteamLibrary, packageSizes);
+
+    /// <summary>Store package sizes, cached in the data folder; measured only on fixed local drives, links not followed.</summary>
+    public static PackageSizes CreatePackageSizes(string dataDir) =>
+        new(Path.Combine(dataDir, "paket-boyutlari.json"), folder => PackageSizes.MeasureFolder(folder, DriveTypeOf));
+
+    /// <summary>Steam's libraries as they are now; Steam keeps its own folder in HKCU\Software\Valve\Steam\SteamPath.</summary>
+    private static SteamLibrary LiveSteamLibrary() => new(SteamRoot, ReadSmallText, DriveTypeOf, Directory.Exists);
+
+    private static string? SteamRoot()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+        // Steam writes it with forward slashes ("c:/program files (x86)/steam").
+        return key?.GetValue("SteamPath") is string path && !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path)
+            ? Path.GetFullPath(path)
+            : null;
+    }
+
+    /// <summary>A Steam library or manifest file (a few KB); null when missing, unreadable or implausibly large.</summary>
+    private static string? ReadSmallText(string path)
+    {
+        try
+        {
+            var file = new FileInfo(path);
+            return file.Exists && file.Length <= 4 * 1024 * 1024 ? File.ReadAllText(path) : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static DriveType? DriveTypeOf(string path)
+    {
+        try { return Path.GetPathRoot(path) is { Length: > 0 } root ? new DriveInfo(root).DriveType : null; }
+        catch (Exception) { return null; }
+    }
 
     /// <summary>The "Uygulamalar" screen: catalog, uninstaller runs and leftover scan / clean (Plan 3).</summary>
     public static UninstallService CreateUninstallService(WindowsEnvironmentInfo env, ProtectionService protection,
@@ -40,7 +76,7 @@ internal static class Composition
         var shortcuts = new ShellLinkReader();
 
         var catalog = CreateCatalog(env, protection, inventory, store, shortcuts,
-            () => map.Last, () => appHost.IsElevated, () => appHost.IsOtherAccount);
+            () => map.Last, () => appHost.IsElevated, () => appHost.IsOtherAccount, CreatePackageSizes(dataDir));
 
         var snapshots = new SnapshotBuilder(shortcuts, new RegistryStartupEntries(registry), services, tasks, env, () => DateTime.UtcNow);
         var runner = new UninstallerRunner(new JobProcessLauncher(), inventory, store, env.WindowsDir, File.Exists,
