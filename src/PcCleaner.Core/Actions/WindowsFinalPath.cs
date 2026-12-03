@@ -42,7 +42,8 @@ internal static class WindowsFinalPath
     /// without following a link and reads its final path (<c>GetFinalPathNameByHandle</c>, DOS volume name). The item's own
     /// handle reads attributes only and shares delete: the shell must still be able to move the item into the bin.
     /// With <paramref name="sealParent"/> (the elevated copy, R18) the parent also gets a <see cref="FolderSentinel"/>: the
-    /// item could still be moved out of it, but the emptied parent cannot be turned into a link in place.
+    /// item could still be moved out of it, but the emptied parent cannot be turned into a link in place. Not when a folder
+    /// above is a link: that result is refused anyway, and the sentinel would land wherever the link leads.
     /// A folder or item that cannot be opened, or a parent that cannot be sealed, leaves <see cref="PinnedPath.FinalPath"/> null.
     /// </summary>
     public static PinnedPath Pin(string path, bool sealParent = false)
@@ -74,7 +75,8 @@ internal static class WindowsFinalPath
                 if (NoFollowFs.Attributes(h) is not { } attrs || (attrs & FileAttributes.ReparsePoint) != 0) reparseAbove = true;
             }
 
-            if (sealParent && parent is not null)
+            // A link above already means "changed" (RecycleGuard): nothing is planted, least of all where the link leads.
+            if (sealParent && parent is not null && !reparseAbove)
             {
                 if (FolderSentinel.Plant(parent, above[^1]) is not { } sentinel)
                     return new PinnedPath(expected, null, reparseAbove, handles);

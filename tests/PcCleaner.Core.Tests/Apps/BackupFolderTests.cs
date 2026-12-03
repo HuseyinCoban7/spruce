@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -66,14 +68,113 @@ public class BackupFolderTests : IDisposable
         Assert.True(Directory.Exists(b.Path));
     }
 
+    // R22: the normal copy keeps the plain folder (same user, nothing to gain): no pin, no sentinel.
+    [Fact]
+    public void Create_Normal_PlainFolder_NoSentinel_NotPinned()
+    {
+        var f = Folder();
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(f.Path));
+        Directory.Move(f.Path, f.Path + "-moved");
+        Directory.Move(f.Path + "-moved", f.Path);
+    }
+
+    // ---------------- elevated copy (R18, R22) ----------------
+
+    private static readonly SecurityIdentifier Admins = new(WellKnownSidType.BuiltinAdministratorsSid, null);
+    private static readonly SecurityIdentifier LocalSystem = new(WellKnownSidType.LocalSystemSid, null);
+    private static readonly SecurityIdentifier Me = WindowsIdentity.GetCurrent().User!;
+
+    /// <summary>The test runs unelevated: a protected DACL it can use and clean up, optionally refusing new files.</summary>
+    private static DirectorySecurity TestSecurity(bool denyCreateFiles = false)
+    {
+        var sec = new DirectorySecurity();
+        sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        sec.AddAccessRule(new FileSystemAccessRule(Me, FileSystemRights.FullControl,
+            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+        if (denyCreateFiles)
+            sec.AddAccessRule(new FileSystemAccessRule(Me, FileSystemRights.CreateFiles, AccessControlType.Deny));
+        return sec;
+    }
+
+    private BackupFolder Elevated(string root, DirectorySecurity? sec = null, string name = "Discord")
+    {
+        var f = BackupFolder.CreateElevated(root, name, Now, sec ?? TestSecurity());
+        _folders.Add(f);
+        return f;
+    }
+
+    [Fact]
+    public void ElevatedSecurity_AdminsAndSystemFull_UserReadOnly_OwnedByAdministrators()
+    {
+        var sec = BackupFolder.ElevatedSecurity(Me);
+
+        Assert.True(sec.AreAccessRulesProtected);
+        Assert.Equal(Admins, sec.GetOwner(typeof(SecurityIdentifier)));
+        var rules = sec.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToList();
+        Assert.Equal(3, rules.Count);
+        Assert.All(rules, r =>
+        {
+            Assert.Equal(AccessControlType.Allow, r.AccessControlType);
+            Assert.Equal(InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, r.InheritanceFlags);
+            Assert.Equal(PropagationFlags.None, r.PropagationFlags);
+        });
+        Assert.Equal(FileSystemRights.FullControl, rules.Single(r => r.IdentityReference.Equals(Admins)).FileSystemRights);
+        Assert.Equal(FileSystemRights.FullControl, rules.Single(r => r.IdentityReference.Equals(LocalSystem)).FileSystemRights);
+        // Listing, reading and opening in Explorer only: no file can be added, linked or changed by the user.
+        var mine = rules.Single(r => r.IdentityReference.Equals(Me)).FileSystemRights;
+        Assert.Equal(FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize, mine | FileSystemRights.Synchronize);
+    }
+
+    // An unelevated token cannot make Administrators the owner: no folder is made at all.
+    [UnelevatedFact]
+    public void CreateElevated_RealSecurityUnelevated_Refused_NothingCreated()
+    {
+        Assert.ThrowsAny<IOException>(() => BackupFolder.CreateElevated(_t.Root, "Discord", Now, BackupFolder.ElevatedSecurity(Me)));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_t.Root));
+    }
+
+    [Fact]
+    public void CreateElevated_GetsTheGivenProtectedDacl()
+    {
+        var f = Elevated(_t.Root);
+
+        var sec = new DirectoryInfo(f.Path).GetAccessControl();
+        Assert.True(sec.AreAccessRulesProtected);
+        var rule = Assert.Single(sec.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>());
+        Assert.Equal(Me, rule.IdentityReference);
+        Assert.False(rule.IsInherited);
+    }
+
+    // Exclusive create: a folder (or link) already there under the run's name is never written into.
+    [Fact]
+    public void CreateElevated_NameAlreadyThere_NeverReused()
+    {
+        var name = "20261126-140509-Discord";
+        var planted = Path.Combine(_t.Root, name);
+        Directory.CreateDirectory(planted);
+        File.WriteAllText(Path.Combine(planted, "planted.txt"), "x");
+        var privileged = Path.Combine(_t.Root, "privileged");
+        Directory.CreateDirectory(privileged);
+        _t.Junction(name + "-2", "privileged");
+
+        var f = Elevated(_t.Root);
+
+        Assert.Equal(name + "-3", Path.GetFileName(f.Path));
+        Assert.Equal([Path.Combine(planted, "planted.txt")], Directory.GetFileSystemEntries(planted));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(privileged));
+        f.WriteValue(Value(), RegistryValueKind.String, "x");
+        Assert.Empty(Directory.EnumerateFileSystemEntries(privileged));
+    }
+
     // R18: the run folder is new and empty, so same-user malware could turn it into a junction in place while reg.exe
     // writes there. It is opened without following links, pinned and kept non-empty by a sentinel for the whole run.
     [Fact]
-    public void Create_RunFolderHeld_CannotBecomeJunction_UntilDisposed()
+    public void CreateElevated_RunFolderHeld_CannotBecomeJunction_UntilDisposed()
     {
         var target = Path.Combine(_t.Root, "privileged");
         Directory.CreateDirectory(target);
-        var f = Folder();
+        var f = Elevated(_t.Root);
 
         Assert.Throws<System.ComponentModel.Win32Exception>(() => MountPoint.Set(f.Path, target));
         Assert.ThrowsAny<IOException>(() => Directory.Move(f.Path, f.Path + "-moved"));
@@ -87,39 +188,24 @@ public class BackupFolderTests : IDisposable
 
     // Yedekler itself a link: the new folder would not lie in it.
     [Fact]
-    public void Create_BackupsRootIsJunction_Refused()
+    public void CreateElevated_BackupsRootIsJunction_Refused()
     {
         var target = Path.Combine(_t.Root, "privileged");
         Directory.CreateDirectory(target);
         var link = _t.Junction("Yedekler", "privileged");
 
-        Assert.ThrowsAny<IOException>(() => BackupFolder.Create(link, "Discord", Now));
+        Assert.ThrowsAny<IOException>(() => BackupFolder.CreateElevated(link, "Discord", Now, TestSecurity()));
         Assert.Empty(Directory.EnumerateFileSystemEntries(target));
     }
 
     [Fact]
-    public void Create_SentinelCannotBePlanted_Refused()
+    public void CreateElevated_SentinelCannotBePlanted_Refused_NoFolderLeft()
     {
         var root = Path.Combine(_t.Root, "Yedekler");
         Directory.CreateDirectory(root);
-        // Run folders inherit the deny: nothing can be created inside them.
-        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
-        var info = new DirectoryInfo(root);
-        var sec = info.GetAccessControl();
-        var rule = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.CreateFiles,
-            System.Security.AccessControl.InheritanceFlags.ContainerInherit, System.Security.AccessControl.PropagationFlags.InheritOnly,
-            System.Security.AccessControl.AccessControlType.Deny);
-        sec.AddAccessRule(rule);
-        info.SetAccessControl(sec);
-        try
-        {
-            Assert.ThrowsAny<IOException>(() => BackupFolder.Create(root, "Discord", Now));
-        }
-        finally
-        {
-            sec.RemoveAccessRule(rule);
-            info.SetAccessControl(sec);
-        }
+
+        Assert.ThrowsAny<IOException>(() => BackupFolder.CreateElevated(root, "Discord", Now, TestSecurity(denyCreateFiles: true)));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(root));
     }
 
     [Fact]

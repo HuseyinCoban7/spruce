@@ -27,6 +27,7 @@ public class LeftoverCleanerTests : IDisposable
     private readonly FakeStore _store = new();
     private int _n;
     private bool _noBackupFolder;
+    private bool _elevatedCleaner;
 
     public LeftoverCleanerTests()
     {
@@ -81,7 +82,7 @@ public class LeftoverCleanerTests : IDisposable
         var actions = new DiskActions(protection, new PersonalDataClassifier(_env), _bin);
         var markers = new LiveMarkers(_t.Root, new BroadMarkerRoots(_env));
         return new LeftoverCleaner(actions, _reg, _exporter, _services, _tasks, markers, _inventory, _store, _bin, _binInfo,
-            _noBackupFolder ? null : Backups, @"C:\", () => Now);
+            _noBackupFolder ? null : Backups, @"C:\", () => Now, elevated: _elevatedCleaner);
     }
 
     private static readonly UninstallKeyRef Key =
@@ -172,6 +173,21 @@ public class LeftoverCleanerTests : IDisposable
     }
 
     // ---------------- backups ----------------
+
+    // R22: the elevated cleaner makes its run folder owned by Administrators (here unelevated, so it cannot): nothing is
+    // backed up, so nothing is deleted, and no folder is left behind.
+    [UnelevatedFact]
+    public void Clean_ElevatedCleaner_AdminOwnedRunFolder_RefusedUnelevated_KeyKept()
+    {
+        _elevatedCleaner = true;
+        var key = KeyItem();
+
+        var r = Clean([key]);
+
+        Assert.Equal("backup_failed", Reason(r, key));
+        Assert.Null(r.BackupFolder);
+        Assert.True(!Directory.Exists(Backups) || !Directory.EnumerateFileSystemEntries(Backups).Any());
+    }
 
     // The elevated copy does not trust <data>\Yedekler (spec §2.5 F3): nothing is backed up there, so nothing is deleted.
     [Fact]

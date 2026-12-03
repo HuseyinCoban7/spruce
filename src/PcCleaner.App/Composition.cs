@@ -120,7 +120,8 @@ internal static class Composition
 
         var cleaner = new LeftoverCleaner(actions, registry, new RegExeExporter(env.WindowsDir), services, tasks, FreshMarkers(env),
             inventory, store, recycleBin, recycleBinInfo,
-            dataTrust.Trusts(DataDirectory.Backups) ? Path.Combine(dataDir, DataDirectory.Backups) : null, DriveRoot, () => DateTime.Now);
+            dataTrust.Trusts(DataDirectory.Backups) ? Path.Combine(dataDir, DataDirectory.Backups) : null, DriveRoot, () => DateTime.Now,
+            elevated: appHost.IsElevated);
 
         return new UninstallService(catalog, snapshots, runner, ScannerFor, Remaining, cleaner,
             new UninstallSessionStore(dataTrust.Trusts(DataDirectory.Sessions) ? Path.Combine(dataDir, DataDirectory.Sessions) : null,

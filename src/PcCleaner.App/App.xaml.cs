@@ -209,9 +209,9 @@ public partial class App : Application
     {
         ReleaseHeadlessMutex();
         ReleaseUiInstance();
-        _dataPins?.Dispose();
-        _dataPins = null;
+        // The profile is emptied while the data-folder pins are still held; they are released inside (R21).
         RemoveAdminProfile();
+        ReleaseDataPins();
         base.OnExit(e);
     }
 
@@ -384,14 +384,22 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Deletes the elevated copy's WebView2 profile (R20). Its browser processes may still be closing and holding files: a few
-    /// short retries, then it is left (the user cannot read or change it).
+    /// Deletes the elevated copy's WebView2 profile (R20, R21): its contents while the pins on the data folder and the
+    /// profile are held (the user can rename neither away nor swap in a link), then the pins are released and only the
+    /// empty folder is removed. Its browser processes may still be closing and holding files: a few short retries, all
+    /// while pinned, then it is left (the user cannot read or change it).
     /// </summary>
     private void RemoveAdminProfile()
     {
         if (_adminProfile is null) return;
-        for (var attempt = 0; attempt < 10 && !WebViewDataFolder.RemoveAdminProfile(_adminProfile); attempt++) Thread.Sleep(300);
+        WebViewDataFolder.RemoveAdminProfile(_adminProfile, ReleaseDataPins, attempts: 10, wait: () => Thread.Sleep(300));
         _adminProfile = null;
+    }
+
+    private void ReleaseDataPins()
+    {
+        _dataPins?.Dispose();
+        _dataPins = null;
     }
 
     /// <summary>What the elevated copy turns off for this session, one entry per untrusted subfolder it uses.</summary>

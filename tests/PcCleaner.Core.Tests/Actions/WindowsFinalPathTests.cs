@@ -117,6 +117,22 @@ public class WindowsFinalPathTests : IDisposable
         Assert.Equal([file], Directory.GetFiles(Path.GetDirectoryName(file)!));
     }
 
+    // A link above already decides "changed": nothing is planted, least of all in the folder the link leads to.
+    [Fact]
+    public void Pin_Sealed_LinkAbove_PlantsNothingBehindIt()
+    {
+        var guarded = _t.File(@"guarded\old\victim.dat", 10);
+        _t.Junction("userlink", "guarded");
+        var expected = Path.Combine(_t.Root, "userlink", "old", "victim.dat");
+
+        using var pin = WindowsFinalPath.Pin(expected, sealParent: true);
+
+        Assert.True(pin.AnyReparseAbove);
+        Assert.Equal([guarded], Directory.GetFiles(Path.GetDirectoryName(guarded)!));
+        Assert.Equal(GuardResult.Skip("changed"),
+            RecycleGuard.Decide(pin.ExpectedPath, pin.FinalPath, pin.AnyReparseAbove, _ => false, _ => false, true));
+    }
+
     [Fact]
     public void Pin_Sealed_SentinelFails_HasNoFinalPath()
     {

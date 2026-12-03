@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using Microsoft.Win32.SafeHandles;
 
 namespace PcCleaner.Core.Suggestions;
@@ -18,6 +19,7 @@ internal static class NoFollowFs
     public const int ErrorSharingViolation = 32;
     public const int ErrorLockViolation = 33;
     public const int ErrorDirNotEmpty = 145;
+    public const int ErrorAlreadyExists = 183;
 
     private const uint FILE_LIST_DIRECTORY = 0x0001;
     private const uint FILE_READ_ATTRIBUTES = 0x0080;
@@ -97,16 +99,55 @@ internal static class NoFollowFs
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetLongPathNameW(string shortPath, [Out] char[] buffer, uint size);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SECURITY_ATTRIBUTES
+    {
+        public int nLength;
+        public IntPtr lpSecurityDescriptor;
+        public int bInheritHandle;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateDirectoryW(string lpPathName, ref SECURITY_ATTRIBUTES lpSecurityAttributes);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern SafeFileHandle ReOpenFile(SafeFileHandle hOriginalFile, uint dwDesiredAccess, uint dwShareMode, uint dwFlagsAndAttributes);
 
     /// <summary>
     /// A directory handle that pins the folder: no <c>FILE_SHARE_DELETE</c>, so it cannot be renamed, deleted or
     /// swapped for a link while the handle is open. <paramref name="readControl"/> adds <c>READ_CONTROL</c> (its owner
-    /// and DACL can then be read through the handle).
+    /// and DACL can then be read through the handle); <paramref name="delete"/> adds <c>DELETE</c>, so the pinned folder can
+    /// later be removed through this very handle (<see cref="DeleteByHandle"/>).
     /// </summary>
-    public static SafeFileHandle OpenPinnedDirectory(string path, out int error, bool readControl = false) =>
-        Open(path, FILE_LIST_DIRECTORY | SYNCHRONIZE | FILE_READ_ATTRIBUTES | (readControl ? READ_CONTROL : 0), FILE_SHARE_READ | FILE_SHARE_WRITE, out error);
+    public static SafeFileHandle OpenPinnedDirectory(string path, out int error, bool readControl = false, bool delete = false) =>
+        Open(path, FILE_LIST_DIRECTORY | SYNCHRONIZE | FILE_READ_ATTRIBUTES | (readControl ? READ_CONTROL : 0) | (delete ? DELETE : 0),
+            FILE_SHARE_READ | FILE_SHARE_WRITE, out error);
+
+    /// <summary>
+    /// Creates exactly one new folder with <paramref name="security"/> as its security descriptor, given to
+    /// <c>CreateDirectory</c> itself (no window with other rights). Unlike <see cref="Directory.CreateDirectory(string)"/>
+    /// it fails when anything (a folder, a file or a link) already has that name: <see cref="ErrorAlreadyExists"/>, and
+    /// what is there is left alone. Returns 0 or a Win32 error.
+    /// </summary>
+    public static int CreateDirectoryExclusive(string path, DirectorySecurity security)
+    {
+        var sd = security.GetSecurityDescriptorBinaryForm();
+        var pinned = GCHandle.Alloc(sd, GCHandleType.Pinned);
+        try
+        {
+            var sa = new SECURITY_ATTRIBUTES
+            {
+                nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(),
+                lpSecurityDescriptor = pinned.AddrOfPinnedObject(),
+                bInheritHandle = 0,
+            };
+            return CreateDirectoryW(ToExtended(Path.GetFullPath(path)), ref sa) ? 0 : Marshal.GetLastWin32Error();
+        }
+        finally
+        {
+            pinned.Free();
+        }
+    }
 
     /// <summary>Attribute probe only (no data access, so it never conflicts with another process's share mode).</summary>
     public static SafeFileHandle OpenProbe(string path, out int error) =>

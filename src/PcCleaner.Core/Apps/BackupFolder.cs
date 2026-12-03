@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -72,11 +74,11 @@ public sealed class BackupFolder : IDisposable
 
     private readonly string _programName;
     private readonly List<BackupManifestEntry> _entries = [];
-    private readonly SafeFileHandle _pin;
-    private readonly FileStream _sentinel;
+    private readonly SafeFileHandle? _pin;
+    private readonly FileStream? _sentinel;
     private int _counter;
 
-    private BackupFolder(string path, string programName, SafeFileHandle pin, FileStream sentinel)
+    private BackupFolder(string path, string programName, SafeFileHandle? pin = null, FileStream? sentinel = null)
     {
         Path = path;
         _programName = programName;
@@ -86,13 +88,27 @@ public sealed class BackupFolder : IDisposable
 
     public string Path { get; }
 
-    /// <summary>
-    /// Creates the run's folder directly in <paramref name="backupsRoot"/> and holds it until disposed (R18): opened without
-    /// following links and pinned (no rename, no delete), its final path checked to lie directly in the root's, and kept
-    /// non-empty by a <see cref="FolderSentinel"/>, so it cannot become a link while backups (reg.exe export included) are
-    /// written into it by path. <see cref="IOException"/> when the root is a link or the folder cannot be secured.
-    /// </summary>
+    /// <summary>The normal copy's run folder: a plain new folder in <paramref name="backupsRoot"/> (same user, nothing to gain).</summary>
     public static BackupFolder Create(string backupsRoot, string programName, DateTime nowLocal)
+    {
+        var root = System.IO.Path.GetFullPath(backupsRoot);
+        var name = RunName(programName, nowLocal);
+        var path = System.IO.Path.Combine(root, name);
+        for (var i = 2; Directory.Exists(path) || File.Exists(path); i++) path = System.IO.Path.Combine(root, name + "-" + i);
+        Directory.CreateDirectory(path);
+        return new BackupFolder(path, programName ?? "");
+    }
+
+    /// <summary>
+    /// The elevated copy's run folder (R18, R22), held until disposed. The root must be a plain folder (not a link). The
+    /// folder is created exclusively with <paramref name="security"/> given to <c>CreateDirectory</c> (a name already taken,
+    /// by a folder, file or link, is never reused: the next one is tried), so nothing can be planted in it, not even a file
+    /// link or hard link. It is then opened without following links and pinned (no rename, no delete), its final path
+    /// checked to lie directly in the root's, and kept non-empty by a <see cref="FolderSentinel"/>, so it cannot become a
+    /// link while backups (reg.exe export included) are written into it by path. <see cref="IOException"/> when the root is
+    /// a link or the folder cannot be made or secured; nothing is left behind then.
+    /// </summary>
+    public static BackupFolder CreateElevated(string backupsRoot, string programName, DateTime nowLocal, DirectorySecurity security)
     {
         var root = System.IO.Path.GetFullPath(backupsRoot);
         Directory.CreateDirectory(root);
@@ -106,10 +122,16 @@ public sealed class BackupFolder : IDisposable
             rootFinal = f;
         }
 
-        var name = nowLocal.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + SafeName(programName);
-        var path = System.IO.Path.Combine(root, name);
-        for (var i = 2; Directory.Exists(path) || File.Exists(path); i++) path = System.IO.Path.Combine(root, name + "-" + i);
-        Directory.CreateDirectory(path);
+        var name = RunName(programName, nowLocal);
+        string? path = null;
+        for (var i = 1; i <= 1000 && path is null; i++)
+        {
+            var candidate = System.IO.Path.Combine(root, i == 1 ? name : name + "-" + i);
+            var error = NoFollowFs.CreateDirectoryExclusive(candidate, security);
+            if (error == 0) path = candidate;
+            else if (error != NoFollowFs.ErrorAlreadyExists) throw new IOException($"The backup folder could not be created (error {error})", error);
+        }
+        if (path is null) throw new IOException("No free backup folder name");
 
         var pin = NoFollowFs.OpenPinnedDirectory(path, out _);
         if (!pin.IsInvalid && NoFollowFs.FinalPath(pin) is { } final
@@ -122,11 +144,34 @@ public sealed class BackupFolder : IDisposable
         throw new IOException("The backup folder could not be secured");
     }
 
-    /// <summary>Releases the folder (its pin and sentinel). The backups stay.</summary>
+    /// <summary>
+    /// The elevated copy's run-folder DACL (R22): protected (nothing inherited from the user-writable root), owner
+    /// BUILTIN\Administrators, Administrators and SYSTEM full control, <paramref name="user"/> (the account whose data
+    /// folder it is) read and execute only, all inherited by the files inside. The normal copy can still list and open the
+    /// backups (Explorer, <c>reg import</c>), but cannot add, link, change or delete anything there.
+    /// </summary>
+    public static DirectorySecurity ElevatedSecurity(SecurityIdentifier user)
+    {
+        const InheritanceFlags all = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var sec = new DirectorySecurity();
+        sec.SetOwner(admins);
+        sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        sec.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, all, PropagationFlags.None, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), FileSystemRights.FullControl,
+            all, PropagationFlags.None, AccessControlType.Allow));
+        sec.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.ReadAndExecute, all, PropagationFlags.None, AccessControlType.Allow));
+        return sec;
+    }
+
+    private static string RunName(string programName, DateTime nowLocal) =>
+        nowLocal.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + SafeName(programName);
+
+    /// <summary>Releases the folder (the elevated copy's pin and sentinel). The backups stay.</summary>
     public void Dispose()
     {
-        _sentinel.Dispose();
-        _pin.Dispose();
+        _sentinel?.Dispose();
+        _pin?.Dispose();
     }
 
     /// <summary>Exports the key with <paramref name="exporter"/>; the file path, or null when the export failed (nothing left behind).</summary>
