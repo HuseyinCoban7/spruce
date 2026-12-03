@@ -31,18 +31,23 @@ internal sealed class WindowsIconExtractor : IIconExtractor
         }
     }
 
-    private static BitmapDecoder Decode(string path)
+    /// <summary>
+    /// Opens <paramref name="path"/> with the one built-in decoder named by the caller: no codec sniffing, so a third-party WIC
+    /// codec is never loaded for a file whose content claims another format (a wrong format just fails to decode).
+    /// </summary>
+    private static BitmapDecoder Decode(string path, Func<Stream, BitmapDecoder> create)
     {
-        // OnLoad: the pixels are read now and the file is closed when the stream is.
+        // OnLoad (set by the caller): the pixels are read now and the file is closed when the stream is.
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        return BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+        return create(stream);
     }
 
-    private static BitmapSource FirstFrame(string path) => Decode(path).Frames[0];
+    private static BitmapSource FirstFrame(string path) =>
+        Decode(path, s => new PngBitmapDecoder(s, BitmapCreateOptions.None, BitmapCacheOption.OnLoad)).Frames[0];
 
     /// <summary>The frame whose width is nearest <paramref name="size"/>; on a tie the larger one (scaled down, not up), then the deeper one.</summary>
     private static BitmapSource ClosestFrame(string path, int size) =>
-        Decode(path).Frames
+        Decode(path, s => new IconBitmapDecoder(s, BitmapCreateOptions.None, BitmapCacheOption.OnLoad)).Frames
             .OrderBy(f => Math.Abs(f.PixelWidth - size))
             .ThenByDescending(f => f.PixelWidth)
             .ThenByDescending(f => f.Format.BitsPerPixel)
