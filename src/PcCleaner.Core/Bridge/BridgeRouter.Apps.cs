@@ -137,7 +137,7 @@ public sealed partial class BridgeRouter
         var apps = Apps();
         // The folder name comes from a user-writable session file: only an existing local folder is opened.
         var folder = Mapped(() => apps.BackupFolderOf(sessionId));
-        return new { opened = IsLocalPath(folder) && Directory.Exists(folder) && _actions.OpenInExplorer(folder!) };
+        return new { opened = IsLocalPath(folder) && _actions.OpenFolder(folder!) };
     }
 
     private object AppsOpenInExplorer(JsonElement p)
@@ -146,7 +146,7 @@ public sealed partial class BridgeRouter
         var id = Str(p, "id");
         var apps = Apps();
         var folder = Mapped(() => apps.InstallFolderOf(id));
-        return new { opened = IsLocalPath(folder) && _actions.OpenInExplorer(folder!) };
+        return new { opened = IsLocalPath(folder) && _actions.OpenFolder(folder!) };
     }
 
     private object AppsOpenLeftoverInExplorer(JsonElement p)

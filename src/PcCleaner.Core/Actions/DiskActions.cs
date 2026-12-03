@@ -84,14 +84,20 @@ public sealed class DiskActions
         return total;
     }
 
-    public bool OpenInExplorer(string path)
+    /// <summary>Opens the parent folder with <paramref name="path"/> selected. False when the path is not a plain drive-letter path.</summary>
+    public bool OpenInExplorer(string path) => Launch(ExplorerArgs.Select(path));
+
+    /// <summary>Opens the contents of <paramref name="folder"/>. False when it is not an existing drive-letter folder.</summary>
+    public bool OpenFolder(string folder) => Directory.Exists(folder) && Launch(ExplorerArgs.Folder(folder));
+
+    private static bool Launch(string? arguments)
     {
+        if (arguments is null) return false;
         try
         {
             var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-            var psi = new ProcessStartInfo(explorer) { UseShellExecute = false };
-            psi.ArgumentList.Add($"/select,{path}");
-            Process.Start(psi)?.Dispose();
+            // Arguments (not ArgumentList): the command line is built by ExplorerArgs so Explorer sees /select, and the quoted path separately.
+            using var _ = Process.Start(new ProcessStartInfo(explorer) { UseShellExecute = false, Arguments = arguments });
             return true;
         }
         catch (Win32Exception) { return false; }

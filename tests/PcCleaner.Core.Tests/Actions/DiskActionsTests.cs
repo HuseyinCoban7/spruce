@@ -27,7 +27,22 @@ public class DiskActionsTests : IDisposable
         return (new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin, exists, measure ?? (_ => 0)), bin);
     }
 
-    [Fact] public void Protected_IsRefused_AndBinNotCalled()       { var (a, bin) = Make(existing: @"C:\Windows\x"); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(@"C:\Windows\x", 1, true).Outcome); Assert.Empty(bin.Sent); }
+    // Only rejected inputs here: a valid call would launch the real explorer.exe.
+    [Theory]
+    [InlineData(@"rel\x")]
+    [InlineData(@"\\srv\share\x")]
+    [InlineData("C:\\a\"b")]
+    public void OpenInExplorer_InvalidPath_ReturnsFalse(string path) => Assert.False(Make().Item1.OpenInExplorer(path));
+
+    [Fact]
+    public void OpenFolder_MissingOrInvalidFolder_ReturnsFalse()
+    {
+        var a = Make().Item1;
+        Assert.False(a.OpenFolder(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))));
+        Assert.False(a.OpenFolder(@"\\srv\share"));
+    }
+
+    [Fact] public void Protected_IsRefused_AndBinNotCalled()      { var (a, bin) = Make(existing: @"C:\Windows\x"); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(@"C:\Windows\x", 1, true).Outcome); Assert.Empty(bin.Sent); }
     [Fact] public void ProgramData_IsRefused_AndBinNotCalled()    { var (a, bin) = Make(existing: @"C:\ProgramData"); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(@"C:\ProgramData", 1, true).Outcome); Assert.Empty(bin.Sent); }
     [Fact] public void PublicUserFolder_IsRefused_AndBinNotCalled() { var (a, bin) = Make(existing: @"C:\Users\Public"); Assert.Equal(DeleteOutcome.RefusedProtected, a.SendToRecycleBin(@"C:\Users\Public", 1, true).Outcome); Assert.Empty(bin.Sent); }
     [Fact] public void ProgramDataChild_IsRecycled()               { var (a, bin) = Make(existing: @"C:\ProgramData\SomeApp"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\ProgramData\SomeApp", 1, true).Outcome); Assert.Single(bin.Sent); }
