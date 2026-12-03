@@ -144,17 +144,20 @@ public static partial class IconSources
         q.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
         && int.TryParse(q.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : null;
 
-    /// <summary>Classic program: its DisplayIcon, else a matching exe (index 0). Store app: its package logo.</summary>
+    /// <summary>
+    /// Classic program: its DisplayIcon, else (none, or <paramref name="exists"/> says its file is gone) a matching exe (index 0).
+    /// Store app: its package logo.
+    /// </summary>
     public static IconSource? For(AppRecord app, Func<string, string> expandEnv, Func<string, string?> readText,
-                                  Func<string, IEnumerable<string>> listFiles)
+                                  Func<string, IEnumerable<string>> listFiles, Func<string, bool>? exists = null)
     {
         if (app.Kind == AppKind.Store)
             return string.IsNullOrWhiteSpace(app.Package?.InstalledLocation)
                    || PickStoreLogo(app.Package.InstalledLocation, readText, listFiles) is not { } logo
                 ? null
                 : new IconSource(logo, 0, true);
-        return ParseDisplayIcon(app.Entry?.DisplayIcon, expandEnv)
-               ?? (PickExe(app.Name, app.ExePaths) is { } exe ? new IconSource(exe, 0, false) : null);
+        if (ParseDisplayIcon(app.Entry?.DisplayIcon, expandEnv) is { } shown && (exists?.Invoke(shown.Path) ?? true)) return shown;
+        return PickExe(app.Name, app.ExePaths) is { } exe ? new IconSource(exe, 0, false) : null;
     }
 
     /// <summary>A fully qualified <c>X:\…</c> path on a fixed local disk: no UNC, <c>\\?\</c>, mapped network or removable drive.</summary>
@@ -216,7 +219,9 @@ public sealed class AppIconService(
     {
         // Nothing off a fixed local disk is ever touched: not the package folder, its manifest or its assets either.
         if (app.Kind == AppKind.Store && (app.Package?.InstalledLocation is not { } location || !Local(location))) return null;
-        var source = IconSources.For(app, expandEnv, p => Local(p) ? readText(p) : null, d => Local(d) ? listFiles(d) : []);
+        // A DisplayIcon left behind by an older version falls back to the exe; a non-local one is not even looked up (rejected below).
+        var source = IconSources.For(app, expandEnv, p => Local(p) ? readText(p) : null, d => Local(d) ? listFiles(d) : [],
+            p => !Local(p) || fileInfo(p) is not null);
         if (source is null || !IconSources.IsReadableLocal(source.Path, driveType)) return null;
         if (fileInfo(source.Path) is not { } info || (!IsMappedModule(source) && info.Length > MaxSourceBytes)) return null;
 

@@ -225,6 +225,25 @@ public class AppIconServiceTests : IDisposable
     }
 
     [Fact]
+    public void MissingDisplayIconFile_FallsBackToMatchingExe()
+    {
+        _extractor.Result = Png;
+        _files[@"C:\P\acmetool.exe"] = (1000, Written);
+        var app = IconTestApps.Classic("a1-1", "Acme Tool", @"C:\Old\gone.exe,0", @"C:\P\acmetool.exe");
+        Assert.Equal(DataUri(Png), Service().GetDataUris([app])["a1-1"]);
+        Assert.Equal([(@"C:\P\acmetool.exe", 0, false, 64)], _extractor.Calls);
+    }
+
+    [Fact]
+    public void MissingDisplayIconFile_NoMatchingExe_NoIcon()
+    {
+        _extractor.Result = Png;
+        var app = IconTestApps.Classic("a1-1", "Acme Tool", @"C:\Old\gone.exe,0", @"C:\P\unins000.exe");
+        Assert.Empty(Service().GetDataUris([app]));
+        Assert.Empty(_extractor.Calls);
+    }
+
+    [Fact]
     public void Unreadable_WritesNoneMarker_SkipsFor7Days_RetriesAfter()
     {
         _extractor.Result = null;
