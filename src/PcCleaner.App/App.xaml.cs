@@ -32,6 +32,12 @@ public partial class App : Application
     private Mutex? _uiMutex;
     private InstancePipeServer? _pipeServer;
 
+    /// <summary>
+    /// The elevated copy's checked data folders, held open for the whole session (spec §2.5 F3): none of them can be renamed
+    /// or deleted, so none can be swapped for a link after the check. Null in the normal copy.
+    /// </summary>
+    private DataFolderPins? _dataPins;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -120,7 +126,15 @@ public partial class App : Application
     private async void RunHeadless(string dataDir)
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        var log = new RollingLog(Path.Combine(dataDir, "Kayitlar", "sessiz-tarama.log"));
+        // Started elevated by hand: the data folder and its log folder must not be links (spec §2.5 F3). Nothing is written
+        // otherwise, not even the log.
+        if (new AppHost(null).IsElevated && CheckDataFolder(dataDir, [DataDirectory.Logs]) is var trust
+            && (!trust.RootTrusted || !trust.Trusts(DataDirectory.Logs)))
+        {
+            Shutdown(HeadlessExit.InvalidDataDir);
+            return;
+        }
+        var log = new RollingLog(Path.Combine(dataDir, DataDirectory.Logs, "sessiz-tarama.log"));
         DispatcherUnhandledException += (_, args) =>
         {
             log.Append($"Unhandled: {args.Exception}");
@@ -192,6 +206,8 @@ public partial class App : Application
     {
         ReleaseHeadlessMutex();
         ReleaseUiInstance();
+        _dataPins?.Dispose();
+        _dataPins = null;
         base.OnExit(e);
     }
 
@@ -246,6 +262,26 @@ public partial class App : Application
         }
 
         Directory.CreateDirectory(dataDir);
+        var appHost = new AppHost(originalSid);
+        var dataTrust = DataFolderTrust.All;
+        if (appHost.IsElevated)
+        {
+            var webView = Path.GetFileName(WebViewDataFolder.Get(dataDir, elevated: true));
+            dataTrust = CheckDataFolder(dataDir, [DataDirectory.Icons, DataDirectory.Backups, DataDirectory.Sessions, webView]);
+            // Settings, history and the browser profile live there: without them the elevated window cannot run at all.
+            if (!dataTrust.RootTrusted || !dataTrust.Trusts(webView))
+            {
+                var bad = dataTrust.RootTrusted ? Path.Combine(dataDir, webView) : dataDir;
+                MessageBox.Show($"Güvenlik nedeniyle yönetici modunda açılamadı: veri klasörü ({bad}) bir bağlantı ya da başka bir hesaba ait.",
+                    "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+                Shutdown();
+                return;
+            }
+            if (DisabledFeatures(dataTrust) is { Count: > 0 } off)
+                MessageBox.Show("Güvenlik nedeniyle yönetici modunda bu oturumda kapalı: " + string.Join("; ", off)
+                    + ". Veri klasöründeki ilgili klasör bir bağlantı ya da başka bir hesaba ait.",
+                    "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
 
         var env = new WindowsEnvironmentInfo();
         var settingsStore = new SettingsStore(Path.Combine(dataDir, "settings.json"));
@@ -257,7 +293,6 @@ public partial class App : Application
         var recycleBin = new ShellRecycleBin();
         var recycleBinInfo = new ShellRecycleBinInfo();
         var actions = new DiskActions(protection, personal, recycleBin);
-        var appHost = new AppHost(originalSid);
         var map = new DiskMapService();
 
         // Created on first use, off the UI thread (resolving the npm / pip cache roots runs those tools); shared by the
@@ -283,7 +318,7 @@ public partial class App : Application
                 clock: () => DateTime.UtcNow);
         }
 
-        var apps = Composition.CreateUninstallService(env, protection, personal, actions, recycleBin, recycleBinInfo, appHost, map, dataDir,
+        var apps = Composition.CreateUninstallService(env, protection, personal, actions, recycleBin, recycleBinInfo, appHost, map, dataDir, dataTrust,
             () => cacheLocations.Value.Roots().Select(r => r.Path).ToList());
 
         var historyPath = Path.Combine(dataDir, "gecmis.db");
@@ -293,7 +328,7 @@ public partial class App : Application
         var router = new BridgeRouter(map, actions, protection, personal,
             appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore,
             suggestions: CreateSuggestions, apps: apps, history: history, historyBadPath: historyPath + ".bad",
-            schedule: schedule, startScreen: startScreen, icons: CreateIconService(dataDir, appHost));
+            schedule: schedule, startScreen: startScreen, icons: CreateIconService(dataTrust.Trusts(DataDirectory.Icons) ? Path.Combine(dataDir, DataDirectory.Icons) : null, appHost));
         // Brings the notification keys in line with the task: removed when it is gone, re-pointed when the app moved.
         _ = Task.Run(schedule.Reconcile);
 
@@ -323,10 +358,34 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Program icons, cached in <c>&lt;data&gt;\IkonOnbellegi</c>. That folder belongs to the service alone: it prunes old files
-    /// there. Every file-system callback answers "nothing" instead of throwing.
+    /// The elevated copy's check of its data folder (spec §2.5 F3), through handles kept in <see cref="_dataPins"/> for the
+    /// session. A missing folder is created first, so it is checked (and pinned) too.
     /// </summary>
-    private static AppIconService CreateIconService(string dataDir, AppHost appHost)
+    private DataFolderTrust CheckDataFolder(string dataDir, IReadOnlyList<string> subfolders)
+    {
+        try { Directory.CreateDirectory(dataDir); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new DataFolderTrust(false, subfolders); }
+        _dataPins ??= new DataFolderPins();
+        using var identity = WindowsIdentity.GetCurrent();
+        return DataDirectory.Check(dataDir, subfolders, _dataPins.IsReparse, _dataPins.OwnerSid, identity.User!.Value,
+            p => Directory.CreateDirectory(p));
+    }
+
+    /// <summary>What the elevated copy turns off for this session, one entry per untrusted subfolder it uses.</summary>
+    private static List<string> DisabledFeatures(DataFolderTrust trust)
+    {
+        var off = new List<string>();
+        if (!trust.Trusts(DataDirectory.Icons)) off.Add("program ikonlarının önbelleği");
+        if (!trust.Trusts(DataDirectory.Backups)) off.Add("kalıntı temizliğinde registry, görev ve servis silme (yedek alınamıyor)");
+        if (!trust.Trusts(DataDirectory.Sessions)) off.Add("kaldırma oturumlarının kaydı");
+        return off;
+    }
+
+    /// <summary>
+    /// Program icons, cached in <paramref name="cacheDir"/> (<c>&lt;data&gt;\IkonOnbellegi</c>; null = nothing cached). That folder
+    /// belongs to the service alone: it prunes old files there. Every file-system callback answers "nothing" instead of throwing.
+    /// </summary>
+    private static AppIconService CreateIconService(string? cacheDir, AppHost appHost)
     {
         static DriveType? DriveTypeOf(string root)
         {
@@ -357,7 +416,7 @@ public partial class App : Application
             catch (Exception) { return null; }
         }
 
-        return new AppIconService(Path.Combine(dataDir, "IkonOnbellegi"), new WindowsIconExtractor(), () => appHost.IsElevated,
+        return new AppIconService(cacheDir, new WindowsIconExtractor(), () => appHost.IsElevated,
             () => DateTime.UtcNow, DriveTypeOf, Environment.ExpandEnvironmentVariables, ReadText, ListFiles, FileInfoOf);
     }
 

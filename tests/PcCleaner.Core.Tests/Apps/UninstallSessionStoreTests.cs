@@ -25,6 +25,25 @@ public class UninstallSessionStoreTests : IDisposable
     private static UninstallSession Session(string id, DateTime created, SessionStep step = SessionStep.Removed, bool admin = false) =>
         new(id, Snap(), step, true, admin, @"C:\backup", created, created);
 
+    // The elevated copy does not trust <data>\Kaldirma (spec §2.5 F3): sessions live for this run only, nothing touches the disk.
+    [Fact]
+    public void SessionStore_NoDirectory_KeepsSessionsInMemoryOnly()
+    {
+        var store = new UninstallSessionStore(null, () => Now);
+        var id = UninstallSessionStore.NewId();
+        var other = UninstallSessionStore.NewId();
+        store.Save(Session(id, Now));
+        store.Save(Session(other, Now.AddDays(-31)));
+
+        Assert.Equal(id, store.Load(id)?.Id);
+        Assert.Equal([id], store.LoadAll().Select(s => s.Id)); // older than 30 days: dropped, as on disk
+        store.Delete(id);
+        Assert.Null(store.Load(id));
+        Assert.Empty(store.LoadAll());
+        Assert.Throws<ArgumentException>(() => store.Save(Session("../x", Now)));
+        Assert.False(Directory.Exists(_dir));
+    }
+
     [Fact]
     public void SessionStore_RoundTrip()
     {

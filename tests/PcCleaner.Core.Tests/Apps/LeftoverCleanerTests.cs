@@ -26,6 +26,7 @@ public class LeftoverCleanerTests : IDisposable
     private readonly FakeInventory _inventory = new();
     private readonly FakeStore _store = new();
     private int _n;
+    private bool _noBackupFolder;
 
     public LeftoverCleanerTests()
     {
@@ -80,7 +81,7 @@ public class LeftoverCleanerTests : IDisposable
         var actions = new DiskActions(protection, new PersonalDataClassifier(_env), _bin);
         var markers = new LiveMarkers(_t.Root, new BroadMarkerRoots(_env));
         return new LeftoverCleaner(actions, _reg, _exporter, _services, _tasks, markers, _inventory, _store, _bin, _binInfo,
-            Backups, @"C:\", () => Now);
+            _noBackupFolder ? null : Backups, @"C:\", () => Now);
     }
 
     private static readonly UninstallKeyRef Key =
@@ -171,6 +172,22 @@ public class LeftoverCleanerTests : IDisposable
     }
 
     // ---------------- backups ----------------
+
+    // The elevated copy does not trust <data>\Yedekler (spec §2.5 F3): nothing is backed up there, so nothing is deleted.
+    [Fact]
+    public void Clean_NoBackupFolder_KeyNotDeleted_NothingWritten()
+    {
+        _noBackupFolder = true;
+        var key = KeyItem();
+
+        var r = Clean([key]);
+
+        Assert.Equal("backup_failed", Reason(r, key));
+        Assert.Empty(_log);
+        Assert.Equal(0, r.BackedUp);
+        Assert.Null(r.BackupFolder);
+        Assert.False(Directory.Exists(Backups));
+    }
 
     [Fact]
     public void Clean_BackupFailed_KeyNotDeleted()

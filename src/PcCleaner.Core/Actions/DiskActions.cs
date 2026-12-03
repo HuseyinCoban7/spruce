@@ -12,13 +12,20 @@ public sealed class DiskActions
     private readonly IRecycleBin _bin;
     private readonly Func<string, bool> _exists;
     private readonly Func<string, long> _measure;
+    private readonly Func<string, PinnedPath> _pin;
 
     public DiskActions(ProtectionService protection, PersonalDataClassifier personal, IRecycleBin bin)
         : this(protection, personal, bin, p => File.Exists(p) || Directory.Exists(p), MeasureOnDisk) { }
 
-    internal DiskActions(ProtectionService protection, PersonalDataClassifier personal, IRecycleBin bin, Func<string, bool> exists, Func<string, long> measure)
+    /// <param name="pin">
+    /// Opens the item for the last check before the bin call (spec §6.5); null = <see cref="WindowsFinalPath.Pin"/>. Tests on
+    /// made-up paths pass one that reports the path itself.
+    /// </param>
+    internal DiskActions(ProtectionService protection, PersonalDataClassifier personal, IRecycleBin bin, Func<string, bool> exists, Func<string, long> measure,
+        Func<string, PinnedPath>? pin = null)
     {
         _measure = measure;
+        _pin = pin ?? WindowsFinalPath.Pin;
         _protection = protection;
         _personal = personal;
         _bin = bin;
@@ -47,12 +54,15 @@ public sealed class DiskActions
 
         if (!_exists(path)) return new(DeleteOutcome.NotFound, null);
 
-        var hit = waiver == ProtectionWaiver.None
-            ? _protection.Check(path) ?? _protection.FindProtectedWithin(path)
-            : _protection.CheckWaiving(path, waiver) ?? _protection.FindProtectedWithinWaiving(path, waiver);
+        ProtectionInfo? Hit(string p) => waiver == ProtectionWaiver.None
+            ? _protection.Check(p) ?? _protection.FindProtectedWithin(p)
+            : _protection.CheckWaiving(p, waiver) ?? _protection.FindProtectedWithinWaiving(p, waiver);
+        bool IsPersonal(string p) => _personal.IsPersonal(p) || _personal.ContainsPersonal(p);
+
+        var hit = Hit(path);
         if (hit is not null) return new(DeleteOutcome.RefusedProtected, $"{hit.Reason}: {hit.MatchedRule}");
 
-        if (!personalConfirmed && (_personal.IsPersonal(path) || _personal.ContainsPersonal(path)))
+        if (!personalConfirmed && IsPersonal(path))
             return new(DeleteOutcome.NeedsPersonalConfirmation, null);
 
         // Larger than the bin (or capacity unknown) would be deleted permanently by the shell: refuse.
@@ -69,6 +79,21 @@ public sealed class DiskActions
             return new(DeleteOutcome.TooLargeForRecycleBin, capacity is null ? "capacity unknown" : null, effective);
         if (budgetBytes is { } budget && effective > budget)
             return new(DeleteOutcome.BinFull, "recycle bin budget exhausted", effective);
+
+        // F2: the checks above judged a path string. Right before the shell call the item is opened without following links
+        // and judged again where it really is; the folders above it stay pinned (cannot be swapped for a link) until the
+        // call returns.
+        using var pin = _pin(path);
+        ProtectionInfo? realHit = null;
+        var guard = RecycleGuard.Decide(pin.ExpectedPath, pin.FinalPath, pin.AnyReparseAbove, p => (realHit = Hit(p)) is not null,
+            IsPersonal, personalConfirmed);
+        if (!guard.Proceed)
+            return guard.Reason switch
+            {
+                RecycleGuard.Protected => new(DeleteOutcome.RefusedProtected, realHit is null ? null : $"{realHit.Reason}: {realHit.MatchedRule}", effective),
+                RecycleGuard.Personal => new(DeleteOutcome.NeedsPersonalConfirmation, null, effective),
+                _ => new(DeleteOutcome.Changed, null, effective),
+            };
 
         return _bin.TrySend(path, out var error)
             ? new(DeleteOutcome.Recycled, null, effective)

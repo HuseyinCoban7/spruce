@@ -13,9 +13,15 @@ public sealed record UninstallSession(string Id, UninstallSnapshot Snapshot, Ses
     public bool IsPending => Step == SessionStep.Removed || (Step == SessionStep.Cleaned && AdminLeftoversRemain);
 }
 
-/// <summary>One JSON file per session (<c>&lt;32 hex&gt;.json</c>) in <paramref name="directory"/>; sessions older than 30 days are dropped.</summary>
-public sealed partial class UninstallSessionStore(string directory, Func<DateTime> clock)
+/// <summary>
+/// One JSON file per session (<c>&lt;32 hex&gt;.json</c>) in <paramref name="directory"/>; sessions older than 30 days are dropped.
+/// A null <paramref name="directory"/> (the elevated copy does not trust the folder, spec §2.5 F3) keeps sessions in memory for
+/// this run only and never touches the disk.
+/// </summary>
+public sealed partial class UninstallSessionStore(string? directory, Func<DateTime> clock)
 {
+    private readonly Dictionary<string, UninstallSession> _memory = new(StringComparer.Ordinal);
+
     private static readonly TimeSpan MaxAge = TimeSpan.FromDays(30);
     private static readonly TimeSpan MaxClockSkew = TimeSpan.FromDays(1);
     private const long MaxFileBytes = 1024 * 1024;
@@ -36,12 +42,20 @@ public sealed partial class UninstallSessionStore(string directory, Func<DateTim
     public void Save(UninstallSession s)
     {
         if (!IdPattern().IsMatch(s.Id)) throw new ArgumentException("Invalid session id", nameof(s));
+        if (directory is null)
+        {
+            lock (_memory) _memory[s.Id] = s;
+            return;
+        }
         Directory.CreateDirectory(directory);
-        var target = PathOf(s.Id);
+        var target = PathOf(directory, s.Id);
+        // A fresh random temp name that must be new: nothing planted in advance is ever written through.
         var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temp, JsonSerializer.Serialize(s, Json));
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+            using (var writer = new StreamWriter(stream))
+                writer.Write(JsonSerializer.Serialize(s, Json));
             File.Move(temp, target, overwrite: true);
         }
         finally
@@ -50,23 +64,34 @@ public sealed partial class UninstallSessionStore(string directory, Func<DateTim
         }
     }
 
-    public UninstallSession? Load(string id) => IdPattern().IsMatch(id) ? Read(PathOf(id), id) : null;
+    public UninstallSession? Load(string id)
+    {
+        if (!IdPattern().IsMatch(id)) return null;
+        if (directory is not null) return Read(PathOf(directory, id), id);
+        lock (_memory) return _memory.GetValueOrDefault(id);
+    }
 
     public IReadOnlyList<UninstallSession> LoadAll()
     {
         var result = new List<UninstallSession>();
+        if (directory is null)
+        {
+            var cutoff = clock() - MaxAge;
+            lock (_memory) result.AddRange(_memory.Values.Where(s => s.CreatedUtc >= cutoff));
+            return result;
+        }
         if (!Directory.Exists(directory)) return result;
         string[] files;
         try { files = Directory.GetFiles(directory, "*.json"); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return result; }
 
-        var cutoff = clock() - MaxAge;
+        var oldest = clock() - MaxAge;
         foreach (var file in files)
         {
             var id = Path.GetFileNameWithoutExtension(file);
             if (!IdPattern().IsMatch(id)) continue;
             var session = Read(file, id);
-            if (session is null || session.CreatedUtc < cutoff) { TryDelete(file); continue; }
+            if (session is null || session.CreatedUtc < oldest) { TryDelete(file); continue; }
             result.Add(session);
         }
         return result;
@@ -74,10 +99,16 @@ public sealed partial class UninstallSessionStore(string directory, Func<DateTim
 
     public void Delete(string id)
     {
-        if (IdPattern().IsMatch(id)) TryDelete(PathOf(id));
+        if (!IdPattern().IsMatch(id)) return;
+        if (directory is null)
+        {
+            lock (_memory) _memory.Remove(id);
+            return;
+        }
+        TryDelete(PathOf(directory, id));
     }
 
-    private string PathOf(string id) => Path.Combine(directory, id + ".json");
+    private static string PathOf(string directory, string id) => Path.Combine(directory, id + ".json");
 
     /// <summary>The session in the file, or null (and the file deleted) when it is oversized, corrupt, for another id or implausible.</summary>
     private UninstallSession? Read(string file, string id)

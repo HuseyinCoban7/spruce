@@ -190,7 +190,9 @@ public class AppIconServiceTests : IDisposable
 
     private string CacheDir => Path.Combine(_tree.Root, "IkonOnbellegi");
 
-    private AppIconService Service() => new(CacheDir, _extractor, () => _elevated, () => _now,
+    private AppIconService Service() => ServiceAt(CacheDir);
+
+    private AppIconService ServiceAt(string? cacheDir) => new(cacheDir, _extractor, () => _elevated, () => _now,
         root => root.Equals(@"C:\", StringComparison.OrdinalIgnoreCase) ? DriveType.Fixed : DriveType.Removable,
         s => s, p => { _touched.Add(p); return _readText(p); }, d => { _touched.Add(d); return _listFiles(d); },
         p => _files.TryGetValue(p, out var i) ? i : null);
@@ -449,6 +451,50 @@ public class AppIconServiceTests : IDisposable
 
         Assert.False(File.Exists(old));
         Assert.True(File.Exists(fresh));
+    }
+
+    // F3 (PoC): the cache folder swapped for a junction into a privileged folder; nothing there may be deleted.
+    [Fact]
+    public void Prune_CacheFolderIsJunction_DeletesNothing()
+    {
+        var logo = _tree.File(@"privileged\logo.png", 1, T0.AddDays(-400));
+        var setup = _tree.File(@"privileged\setup.tmp", 1, T0.AddDays(-400));
+        _tree.Junction("IkonOnbellegi", "privileged");
+
+        Service().GetDataUris([]);
+
+        Assert.True(File.Exists(logo));
+        Assert.True(File.Exists(setup));
+    }
+
+    [Fact]
+    public void Prune_SkipsJunctionEntries()
+    {
+        var outside = _tree.File(@"elsewhere\old.png", 1, T0.AddDays(-400));
+        var own = _tree.File(@"IkonOnbellegi\own.png", 1, T0.AddDays(-400));
+        _tree.Junction(@"IkonOnbellegi\link.png", "elsewhere");
+
+        Service().GetDataUris([]);
+
+        Assert.False(File.Exists(own));
+        Assert.True(File.Exists(outside));
+        Assert.True(Directory.Exists(Path.Combine(CacheDir, "link.png")));
+    }
+
+    // The elevated copy does not trust the cache folder (spec §2.5 F3): icons are still read, nothing is kept or pruned.
+    [Fact]
+    public void NoCacheFolder_IconsStillShown_NothingWritten()
+    {
+        _extractor.Result = Png;
+        var app = App();
+        var svc = ServiceAt(null);
+
+        Assert.Equal(DataUri(Png), svc.GetDataUris([app])["a1-1"]);
+        _extractor.Result = null;
+        Assert.Empty(svc.GetDataUris([app]));
+
+        Assert.Equal(2, _extractor.Calls.Count);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_tree.Root));
     }
 
     private sealed class FakeExtractor : IIconExtractor

@@ -99,10 +99,13 @@ public sealed class SettingsStore
     {
         var dir = Path.GetDirectoryName(Path.GetFullPath(_filePath));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        // A fresh random temp name that must be new: nothing planted in advance is ever written through.
         var tmp = _filePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(tmp, JsonSerializer.Serialize(s, Json));
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
+            using (var writer = new StreamWriter(stream))
+                writer.Write(JsonSerializer.Serialize(s, Json));
             File.Move(tmp, _filePath, overwrite: true);
         }
         finally

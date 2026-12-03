@@ -43,13 +43,14 @@ public sealed class LeftoverCleaner
     private readonly IStorePackages _store;
     private readonly IRecycleBin _bin;
     private readonly IRecycleBinInfo _binInfo;
-    private readonly string _backupsRoot;
+    private readonly string? _backupsRoot;
     private readonly string _driveRoot;
     private readonly Func<DateTime> _clock;
 
+    /// <param name="backupsRoot">Where each run's backup folder is made; null = no backups possible, so registry entries, tasks and services are skipped as <c>backup_failed</c>.</param>
     public LeftoverCleaner(DiskActions actions, IRegistryAccess registry, IRegExporter exporter, IServiceStore services,
         ITaskStore tasks, LiveMarkers markers, IUninstallInventory inventory, IStorePackages store,
-        IRecycleBin bin, IRecycleBinInfo binInfo, string backupsRoot, string driveRoot, Func<DateTime> clock)
+        IRecycleBin bin, IRecycleBinInfo binInfo, string? backupsRoot, string driveRoot, Func<DateTime> clock)
     {
         _actions = actions;
         _registry = registry;
@@ -327,6 +328,8 @@ public sealed class LeftoverCleaner
             {
                 if (_folder is null)
                 {
+                    // No backups folder (the elevated copy does not trust it, spec §2.5 F3): nothing is backed up, so nothing is deleted.
+                    if (c._backupsRoot is null) return false;
                     var now = c._clock();
                     _folder = BackupFolder.Create(c._backupsRoot, snap.DisplayName, now.Kind == DateTimeKind.Utc ? now.ToLocalTime() : now);
                 }

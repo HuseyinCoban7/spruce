@@ -45,6 +45,7 @@ public static class SkipReasons
         DeleteOutcome.BinFull => "bin_full",
         DeleteOutcome.NotFound => "not_found",
         DeleteOutcome.NeedsPersonalConfirmation => "personal",
+        DeleteOutcome.Changed => "changed",
         _ => "failed",
     };
 }

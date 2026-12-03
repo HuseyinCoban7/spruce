@@ -124,6 +124,19 @@ public class BackupFolderTests : IDisposable
         Assert.NotEqual(task, value);
     }
 
+    // A name planted in advance is never written through: the temp file has a fresh random name and must be new.
+    [Fact]
+    public void Add_PlantedFixedTempName_IsNotUsed()
+    {
+        var f = Folder();
+        Directory.CreateDirectory(Path.Combine(f.Path, "manifest.json.tmp"));
+
+        f.Add(new BackupManifestEntry("value", @"HKCU\Run\Discord", "001-value.reg"));
+
+        Assert.True(File.Exists(Path.Combine(f.Path, "manifest.json")));
+        Assert.Equal(["manifest.json", "manifest.json.tmp"], Directory.EnumerateFileSystemEntries(f.Path).Select(Path.GetFileName).Order());
+    }
+
     [Fact]
     public void Add_RewritesManifest()
     {

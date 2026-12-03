@@ -4,6 +4,7 @@ using Microsoft.Win32;
 using PcCleaner.Core.Actions;
 using PcCleaner.Core.Apps;
 using PcCleaner.Core.Bridge;
+using PcCleaner.Core.Hosting;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Scanning;
 using PcCleaner.Core.Suggestions;
@@ -64,9 +65,14 @@ internal static class Composition
     }
 
     /// <summary>The "Uygulamalar" screen: catalog, uninstaller runs and leftover scan / clean (Plan 3).</summary>
+    /// <param name="dataTrust">
+    /// Which data subfolders may be used (spec §2.5 F3): without <see cref="DataDirectory.Backups"/> nothing is backed up (so
+    /// registry entries, tasks and services are not deleted); without <see cref="DataDirectory.Sessions"/> sessions are kept
+    /// in memory for this run only.
+    /// </param>
     public static UninstallService CreateUninstallService(WindowsEnvironmentInfo env, ProtectionService protection,
         PersonalDataClassifier personal, DiskActions actions, ShellRecycleBin recycleBin, ShellRecycleBinInfo recycleBinInfo,
-        AppHost appHost, DiskMapService map, string dataDir, Func<IEnumerable<string>> cacheRoots)
+        AppHost appHost, DiskMapService map, string dataDir, DataFolderTrust dataTrust, Func<IEnumerable<string>> cacheRoots)
     {
         var inventory = new RegistryUninstallInventory();
         var store = new WinRtStorePackages();
@@ -113,10 +119,12 @@ internal static class Composition
         }
 
         var cleaner = new LeftoverCleaner(actions, registry, new RegExeExporter(env.WindowsDir), services, tasks, FreshMarkers(env),
-            inventory, store, recycleBin, recycleBinInfo, Path.Combine(dataDir, "Yedekler"), DriveRoot, () => DateTime.Now);
+            inventory, store, recycleBin, recycleBinInfo,
+            dataTrust.Trusts(DataDirectory.Backups) ? Path.Combine(dataDir, DataDirectory.Backups) : null, DriveRoot, () => DateTime.Now);
 
         return new UninstallService(catalog, snapshots, runner, ScannerFor, Remaining, cleaner,
-            new UninstallSessionStore(Path.Combine(dataDir, "Kaldirma"), () => DateTime.UtcNow),
+            new UninstallSessionStore(dataTrust.Trusts(DataDirectory.Sessions) ? Path.Combine(dataDir, DataDirectory.Sessions) : null,
+                () => DateTime.UtcNow),
             () => protection.ReloadAutoRules(new WindowsEnvironmentInfo()), () => appHost.IsElevated, () => appHost.IsOtherAccount,
             () => RecycleBudget.Query(recycleBin, recycleBinInfo, DriveRoot).Budget);
     }

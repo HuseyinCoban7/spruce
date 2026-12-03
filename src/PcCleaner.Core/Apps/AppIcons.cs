@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using PcCleaner.Core.Suggestions;
 
 namespace PcCleaner.Core.Apps;
 
@@ -174,10 +175,11 @@ public static partial class IconSources
 /// <summary>
 /// The icons of the listed apps as PNG data URIs, cached in <c>&lt;data&gt;\IkonOnbellegi</c> (shared by the normal and the
 /// elevated copy). A source that cannot be read leaves a <c>.none</c> marker honoured for 7 days, never by the elevated copy (it
-/// can read more). Cache files not written for 90 days are deleted on every call.
+/// can read more). Cache files not written for 90 days are deleted on every call. A null <paramref name="cacheDir"/> (the
+/// elevated copy does not trust the folder, spec §2.5 F3) keeps nothing: icons are read every time, nothing is written or pruned.
 /// </summary>
 public sealed class AppIconService(
-    string cacheDir, IIconExtractor extractor, Func<bool> isElevated, Func<DateTime> clock, Func<string, DriveType?> driveType,
+    string? cacheDir, IIconExtractor extractor, Func<bool> isElevated, Func<DateTime> clock, Func<string, DriveType?> driveType,
     Func<string, string> expandEnv, Func<string, string?> readText, Func<string, IEnumerable<string>> listFiles,
     Func<string, (long Length, DateTime LastWriteUtc)?> fileInfo)
 {
@@ -198,8 +200,11 @@ public sealed class AppIconService(
             bool elevated;
             try { elevated = isElevated(); }
             catch (Exception) { elevated = false; }
-            try { Directory.CreateDirectory(cacheDir); }
-            catch (Exception) { /* no cache: icons are still extracted, only not kept */ }
+            if (cacheDir is not null)
+            {
+                try { Directory.CreateDirectory(cacheDir); }
+                catch (Exception) { /* no cache: icons are still extracted, only not kept */ }
+            }
 
             var icons = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var app in apps)
@@ -210,7 +215,7 @@ public sealed class AppIconService(
                 }
                 catch (Exception) { /* this app keeps its initial letter */ }
             }
-            Prune(now);
+            if (cacheDir is not null) Prune(cacheDir, now);
             return icons;
         }
     }
@@ -224,6 +229,12 @@ public sealed class AppIconService(
             p => !Local(p) || fileInfo(p) is not null);
         if (source is null || !IconSources.IsReadableLocal(source.Path, driveType)) return null;
         if (fileInfo(source.Path) is not { } info || (!IsMappedModule(source) && info.Length > MaxSourceBytes)) return null;
+
+        if (cacheDir is null)
+        {
+            var fresh = extractor.ExtractPng(source, IconSize);
+            return fresh is { Length: > 0 } ? fresh : null;
+        }
 
         var key = Key(source, info.LastWriteUtc);
         var pngPath = Path.Combine(cacheDir, key + ".png");
@@ -270,14 +281,21 @@ public sealed class AppIconService(
         catch (Exception) { return null; }
     }
 
-    /// <summary>Writes through a temp file, so the other copy of the app never reads a half-written icon.</summary>
+    /// <summary>
+    /// Writes through a temp file, so the other copy of the app never reads a half-written icon. The temp file has a fresh
+    /// random name and must be new: nothing planted in advance is ever written through.
+    /// </summary>
     private static bool TryWrite(string path, byte[] bytes, DateTime now)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllBytes(temp, bytes);
-            File.SetLastWriteTimeUtc(temp, now);
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+            {
+                stream.Write(bytes);
+                stream.Flush();
+                File.SetLastWriteTimeUtc(stream.SafeFileHandle, now);
+            }
             File.Move(temp, path, overwrite: true);
             return true;
         }
@@ -294,10 +312,21 @@ public sealed class AppIconService(
         catch (Exception) { }
     }
 
-    private void Prune(DateTime now)
+    /// <summary>
+    /// Deletes old cache files (spec §2.5 F3): never when the cache folder itself is a link; each entry is opened without
+    /// following links, deleted through that handle and only when it is a plain file whose final path lies directly in the
+    /// cache folder (the folder is held open, so it cannot be swapped meanwhile). Links and folders are left alone.
+    /// </summary>
+    private static void Prune(string dir, DateTime now)
     {
-        IEnumerable<string> files;
-        try { files = Directory.EnumerateFiles(cacheDir).ToList(); }
+        using var folder = NoFollowFs.OpenPinnedDirectory(dir, out _);
+        if (folder.IsInvalid || NoFollowFs.Attributes(folder) is not { } folderAttrs
+            || (folderAttrs & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != FileAttributes.Directory
+            || NoFollowFs.FinalPath(folder) is not { } folderFinal)
+            return;
+
+        List<string> files;
+        try { files = Directory.EnumerateFiles(dir).ToList(); }
         catch (Exception) { return; }
         foreach (var file in files)
         {
@@ -309,7 +338,13 @@ public sealed class AppIconService(
             if (life is null) continue;
             try
             {
-                if (now - File.GetLastWriteTimeUtc(file) > life) File.Delete(file);
+                using var h = NoFollowFs.OpenForDelete(file, out _);
+                if (h.IsInvalid) continue;
+                if (NoFollowFs.Attributes(h) is not { } attrs || (attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0) continue;
+                if (NoFollowFs.FinalPath(h) is not { } final
+                    || !string.Equals(Path.GetDirectoryName(final), folderFinal, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (NoFollowFs.LastWriteUtc(h) is { } written && now - written > life) NoFollowFs.DeleteByHandle(h);
             }
             catch (Exception) { }
         }

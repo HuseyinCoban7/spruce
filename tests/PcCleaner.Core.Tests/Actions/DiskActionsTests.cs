@@ -24,8 +24,12 @@ public class DiskActionsTests : IDisposable
         Func<string, bool> exists = realPaths
             ? p => p == existing || File.Exists(p) || Directory.Exists(p)
             : p => existing is not null && string.Equals(p, existing, StringComparison.OrdinalIgnoreCase);
-        return (new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin, exists, measure ?? (_ => 0)), bin);
+        // Made-up paths cannot be opened: the guard is told they are where they claim to be. Real paths use the real handle check.
+        Func<string, PinnedPath>? pin = realPaths ? null : SamePath;
+        return (new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin, exists, measure ?? (_ => 0), pin), bin);
     }
+
+    private static PinnedPath SamePath(string p) => new(p, @"\\?\" + p, false);
 
     // Only rejected inputs here: a valid call would launch the real explorer.exe.
     [Theory]
@@ -61,6 +65,77 @@ public class DiskActionsTests : IDisposable
     [Fact] public void WithinBudget_IsRecycled_WithMeasuredBytes()  { var (a, bin) = Make(existing: @"C:\x", measure: _ => 500); var r = a.SendToRecycleBin(@"C:\x", 100, false, budgetBytes: 500); Assert.Equal(DeleteOutcome.Recycled, r.Outcome); Assert.Equal(500, r.MeasuredBytes); Assert.Single(bin.Sent); }
     [Fact] public void NoBudget_KeepsPerItemCheckOnly()             { var (a, bin) = Make(existing: @"C:\x", capacity: 1000, measure: _ => 900); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\x", 1, false).Outcome); Assert.Single(bin.Sent); }
     [Fact] public void PlainFile_IsRecycled()                       { var (a, bin) = Make(existing: @"C:\Games\x.bin"); Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\Games\x.bin", 1, false).Outcome); Assert.Equal([@"C:\Games\x.bin"], bin.Sent); }
+
+    // F2 (PoC): after the scan, a parent folder is swapped for a junction into a protected folder holding a file of the same name.
+    [Fact]
+    public void ParentSwappedForJunction_IsSkippedAsChanged_BinNotCalled()
+    {
+        using var t = new TempTree();
+        var guarded = t.File(@"guarded\victim.dat", 10);
+        var scanned = t.File(@"userdir\old\victim.dat", 10);
+        var (a, bin) = Make(realPaths: true);
+        Directory.Delete(Path.GetDirectoryName(scanned)!, recursive: true);
+        t.Junction(@"userdir\old", "guarded");
+
+        var r = a.SendToRecycleBin(scanned, 10, true);
+
+        Assert.Equal(DeleteOutcome.Changed, r.Outcome);
+        Assert.Empty(bin.Sent);
+        Assert.True(File.Exists(guarded));
+    }
+
+    [Fact]
+    public void RealFile_NothingChanged_IsRecycled()
+    {
+        using var t = new TempTree();
+        var file = t.File(@"userdir\old\a.dat", 10);
+        var (a, bin) = Make(realPaths: true);
+        Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(file, 10, true).Outcome);
+        Assert.Equal([file], bin.Sent);
+    }
+
+    [Fact]
+    public void Guard_HandleHeldUntilTheBinCallReturns()
+    {
+        var settings = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+        _files.Add(settings);
+        var env = new FakeEnvironmentInfo();
+        var pin = new PinnedPath(@"C:\Games\x.bin", @"\\?\C:\Games\x.bin", false);
+        var heldDuringSend = new List<bool>();
+        var bin = new CallbackRecycleBin(() => heldDuringSend.Add(!pin.IsDisposed));
+        var a = new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin,
+            _ => true, _ => 0, _ => pin);
+
+        Assert.Equal(DeleteOutcome.Recycled, a.SendToRecycleBin(@"C:\Games\x.bin", 1, false).Outcome);
+        Assert.Equal([true], heldDuringSend);
+        Assert.True(pin.IsDisposed);
+    }
+
+    [Theory]
+    [InlineData(@"\\?\C:\Windows\x.bin", false)] // lands elsewhere
+    [InlineData(@"\\?\C:\Games\x.bin", true)]    // a link above
+    [InlineData(null, false)]                    // could not be opened
+    public void Guard_Skips_AsChanged_BinNotCalled(string? finalPath, bool reparseAbove)
+    {
+        var settings = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+        _files.Add(settings);
+        var env = new FakeEnvironmentInfo();
+        var bin = new FakeRecycleBin();
+        var a = new DiskActions(new ProtectionService(env, new SettingsStore(settings)), new PersonalDataClassifier(env), bin,
+            _ => true, _ => 0, p => new PinnedPath(p, finalPath, reparseAbove));
+        var r = a.SendToRecycleBin(@"C:\Games\x.bin", 1, true);
+        Assert.Equal(DeleteOutcome.Changed, r.Outcome);
+        Assert.Empty(bin.Sent);
+    }
+
+    [Fact]
+    public void Changed_MapsToTheChangedSkipReason() => Assert.Equal("changed", PcCleaner.Core.Suggestions.SkipReasons.From(DeleteOutcome.Changed));
+
+    private sealed class CallbackRecycleBin(Action onSend) : IRecycleBin
+    {
+        public long? GetMaxCapacityBytes(string path) => long.MaxValue;
+        public bool TrySend(string path, out string? error) { onSend(); error = null; return true; }
+    }
 
     [ShortNamesFact]
     public void ShortNameOfProtectedFolder_IsRefused_AndBinNotCalled()

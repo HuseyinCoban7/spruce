@@ -137,9 +137,19 @@ public sealed class BackupFolder
         _entries.Add(e);
         var manifest = new { Program = _programName, Entries = _entries };
         var target = System.IO.Path.Combine(Path, "manifest.json");
-        var temp = target + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(manifest, Json), new UTF8Encoding(false));
-        File.Move(temp, target, overwrite: true);
+        // A fresh random temp name that must be new: nothing planted in advance is ever written through.
+        var temp = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                writer.Write(JsonSerializer.Serialize(manifest, Json));
+            File.Move(temp, target, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
     }
 
     private string NextFile(string kind, string extension) =>

@@ -1,4 +1,5 @@
 using PcCleaner.Core.Hosting;
+using PcCleaner.Core.Tests.Fakes;
 
 namespace PcCleaner.Core.Tests.Hosting;
 
@@ -36,5 +37,132 @@ public class DataDirectoryTests
         string? asked = null;
         DataDirectory.Resolve(n => { asked = n; return null; }, Local);
         Assert.Equal("PCCLEANER_DATA_DIR", asked);
+    }
+}
+
+/// <summary>The elevated copy's data-folder checks (spec §2.5 F3).</summary>
+public class DataDirectoryTrustTests
+{
+    private const string Me = "S-1-5-21-1-2-3-1001";
+    private const string Data = @"C:\Users\u\AppData\Local\PCCleaner";
+
+    [Theory]
+    [InlineData(Me)]
+    [InlineData("S-1-5-32-544")] // Administrators: what the elevated copy itself creates
+    public void IsTrusted_OwnedByUserOrAdministrators_NoLink(string owner) =>
+        Assert.True(DataDirectory.IsTrusted(Data, _ => false, _ => owner, Me));
+
+    [Fact]
+    public void IsTrusted_Link_Untrusted() => Assert.False(DataDirectory.IsTrusted(Data, _ => true, _ => Me, Me));
+
+    [Theory]
+    [InlineData("S-1-5-21-1-2-3-1002")] // another account
+    [InlineData("S-1-1-0")]             // Everyone
+    [InlineData(null)]                  // owner unreadable
+    public void IsTrusted_OtherOrUnknownOwner_Untrusted(string? owner) =>
+        Assert.False(DataDirectory.IsTrusted(Data, _ => false, _ => owner, Me));
+
+    [Fact]
+    public void IsTrusted_ProbeThrows_Untrusted()
+    {
+        Assert.False(DataDirectory.IsTrusted(Data, _ => throw new IOException("gone"), _ => Me, Me));
+        Assert.False(DataDirectory.IsTrusted(Data, _ => false, _ => throw new UnauthorizedAccessException(), Me));
+    }
+
+    [Fact]
+    public void Check_UntrustedRoot_SubfoldersNeitherCreatedNorChecked()
+    {
+        var touched = new List<string>();
+        var trust = DataDirectory.Check(Data, [DataDirectory.Sessions], p => { touched.Add(p); return p == Data; }, _ => Me, Me, touched.Add);
+        Assert.False(trust.RootTrusted);
+        Assert.False(trust.Trusts(DataDirectory.Sessions));
+        Assert.Equal([Data], touched);
+    }
+
+    [Fact]
+    public void Check_LinkedSubfolder_OnlyThatOneUntrusted()
+    {
+        var created = new List<string>();
+        var backups = Path.Combine(Data, DataDirectory.Backups);
+        var trust = DataDirectory.Check(Data, [DataDirectory.Icons, DataDirectory.Backups, DataDirectory.Sessions],
+            p => p == backups, _ => Me, Me, created.Add);
+        Assert.True(trust.RootTrusted);
+        Assert.True(trust.Trusts(DataDirectory.Icons));
+        Assert.False(trust.Trusts(DataDirectory.Backups));
+        Assert.True(trust.Trusts(DataDirectory.Sessions));
+        Assert.Equal([DataDirectory.Backups], trust.Untrusted);
+        Assert.Equal([Path.Combine(Data, DataDirectory.Icons), backups, Path.Combine(Data, DataDirectory.Sessions)], created);
+    }
+
+    [Fact]
+    public void Check_CreateFails_Untrusted()
+    {
+        var trust = DataDirectory.Check(Data, [DataDirectory.Icons], _ => false, _ => Me, Me, _ => throw new IOException("denied"));
+        Assert.True(trust.RootTrusted);
+        Assert.False(trust.Trusts(DataDirectory.Icons));
+    }
+
+    [Fact]
+    public void Trusted_EverythingTrusted() => Assert.True(DataFolderTrust.All.Trusts(DataDirectory.Icons));
+}
+
+/// <summary>The Windows probe on scratch temp folders (junctions via mklink /J, no admin needed).</summary>
+public class DataFolderPinsTests : IDisposable
+{
+    private readonly TempTree _t = new();
+    private static readonly string Me = System.Security.Principal.WindowsIdentity.GetCurrent().User!.Value;
+
+    public void Dispose() => _t.Dispose();
+
+    [Fact]
+    public void DataDirectory_ReparseSubfolder_Untrusted()
+    {
+        var data = Path.Combine(_t.Root, "PCCleaner");
+        Directory.CreateDirectory(Path.Combine(data, DataDirectory.Icons));
+        Directory.CreateDirectory(Path.Combine(_t.Root, "privileged"));
+        _t.Junction(@"PCCleaner\" + DataDirectory.Sessions, "privileged");
+
+        using var pins = new DataFolderPins();
+        var trust = DataDirectory.Check(data, [DataDirectory.Icons, DataDirectory.Sessions, DataDirectory.Backups],
+            pins.IsReparse, pins.OwnerSid, Me, p => Directory.CreateDirectory(p));
+
+        Assert.True(trust.RootTrusted);
+        Assert.Equal([DataDirectory.Sessions], trust.Untrusted);
+        Assert.True(Directory.Exists(Path.Combine(data, DataDirectory.Backups)));
+    }
+
+    [Fact]
+    public void DataDirectory_RootIsJunction_Untrusted()
+    {
+        Directory.CreateDirectory(Path.Combine(_t.Root, "privileged"));
+        var data = _t.Junction("PCCleaner", "privileged");
+        using var pins = new DataFolderPins();
+        Assert.False(DataDirectory.Check(data, [DataDirectory.Icons], pins.IsReparse, pins.OwnerSid, Me, p => Directory.CreateDirectory(p)).RootTrusted);
+        Assert.False(Directory.Exists(Path.Combine(_t.Root, "privileged", DataDirectory.Icons)));
+    }
+
+    [Fact]
+    public void OwnerSid_OfOwnFolder_IsTheCurrentUserOrAdministrators()
+    {
+        var dir = Path.Combine(_t.Root, "own");
+        Directory.CreateDirectory(dir);
+        using var pins = new DataFolderPins();
+        Assert.Contains(pins.OwnerSid(dir), new[] { Me, DataDirectory.AdministratorsSid });
+        Assert.Null(pins.OwnerSid(Path.Combine(_t.Root, "missing")));
+        Assert.True(pins.IsReparse(Path.Combine(_t.Root, "missing"))); // cannot be opened: treated as not what it seems
+    }
+
+    // Once checked, a trusted folder stays put for the session: it cannot be renamed away and replaced by a link.
+    [Fact]
+    public void CheckedFolder_IsPinnedUntilDisposed()
+    {
+        var dir = Path.Combine(_t.Root, "PCCleaner");
+        Directory.CreateDirectory(dir);
+        using (var pins = new DataFolderPins())
+        {
+            Assert.False(pins.IsReparse(dir));
+            Assert.ThrowsAny<IOException>(() => Directory.Move(dir, dir + "-moved"));
+        }
+        Directory.Move(dir, dir + "-moved");
     }
 }

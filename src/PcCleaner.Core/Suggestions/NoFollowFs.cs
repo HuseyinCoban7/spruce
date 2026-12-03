@@ -159,6 +159,11 @@ internal static class NoFollowFs
         GetFileInformationByHandleEx(h, FileAttributeTagInfoClass, out FILE_ATTRIBUTE_TAG_INFO i, (uint)Marshal.SizeOf<FILE_ATTRIBUTE_TAG_INFO>())
             ? (FileAttributes)i.FileAttributes : null;
 
+    /// <summary>The object's last write time (UTC), read through the handle; null when it cannot be read.</summary>
+    public static DateTime? LastWriteUtc(SafeFileHandle h) =>
+        GetFileInformationByHandleEx(h, FileBasicInfoClass, out FILE_BASIC_INFO i, (uint)Marshal.SizeOf<FILE_BASIC_INFO>())
+            ? DateTime.FromFileTimeUtc(i.LastWriteTime) : null;
+
     /// <summary>Bytes freed by deleting this name: its length, or 0 when other hard links keep the data alive.</summary>
     public static long? FreedLength(SafeFileHandle h) =>
         GetFileInformationByHandleEx(h, FileStandardInfoClass, out FILE_STANDARD_INFO i, (uint)Marshal.SizeOf<FILE_STANDARD_INFO>())
