@@ -54,6 +54,26 @@ public class UninstallSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void SessionStore_RoundTripsSiblings_OldFilesHaveNone()
+    {
+        var store = Store();
+        var id = UninstallSessionStore.NewId();
+        var siblings = new[]
+        {
+            new SiblingInfo("Foo (EA)", AppKind.Classic, new UninstallKeyRef(RegistryHive.LocalMachine, RegistryView.Registry64,
+                @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{F}"), null),
+            new SiblingInfo("Foo", AppKind.Store, null, "Foo_abc"),
+        };
+        store.Save(Session(id, Now) with { Snapshot = Snap() with { Siblings = siblings } });
+
+        Assert.Equal(siblings, store.Load(id)!.Snapshot.Siblings);
+
+        var old = UninstallSessionStore.NewId();
+        store.Save(Session(old, Now));
+        Assert.Null(store.Load(old)!.Snapshot.Siblings);
+    }
+
+    [Fact]
     public void SessionStore_WritesEnumsAsText()
     {
         var id = UninstallSessionStore.NewId();

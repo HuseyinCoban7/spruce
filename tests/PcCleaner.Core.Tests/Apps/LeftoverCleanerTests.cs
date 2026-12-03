@@ -373,6 +373,61 @@ public class LeftoverCleanerTests : IDisposable
         Assert.Empty(_log);
     }
 
+    private const string WowUninstall = @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    private static UninstallSnapshot WithSiblings(params string[] keyPaths) => Snap() with
+    {
+        Siblings = keyPaths.Select(p => new SiblingInfo("FC 27", AppKind.Classic,
+            new UninstallKeyRef(RegistryHive.LocalMachine, RegistryView.Registry64, p), null)).ToList(),
+    };
+
+    private LeftoverItem SiblingKeyItem(string path)
+    {
+        _reg.SetValue(RegistryHive.LocalMachine, path, "DisplayName", "FC 27");
+        return Item(LeftoverKind.RegKey, new RegKeyTarget(RegistryHive.LocalMachine, RegistryView.Registry64, path), "FC 27", null, admin: true);
+    }
+
+    [Fact]
+    public void Clean_SiblingUninstallKey_BackedUpThenDeleted()
+    {
+        var path = WowUninstall + @"\{B736B172-0000-0000-0000-000000000001}";
+        var item = SiblingKeyItem(path);
+
+        var r = Clean([item], snap: WithSiblings(path));
+
+        Assert.Null(Reason(r, item));
+        Assert.Equal(["export:LocalMachine|Registry64|" + path, "key:" + path], _log);
+        Assert.Equal(1, r.BackedUp);
+    }
+
+    [Fact]
+    public void Clean_UninstallKey_NotAnUninstallerlessSibling_Protected()
+    {
+        var notSibling = SiblingKeyItem(WowUninstall + @"\Other");
+        var withUninstaller = SiblingKeyItem(WowUninstall + @"\Tools");
+        _reg.SetValue(RegistryHive.LocalMachine, WowUninstall + @"\Tools", "UninstallString", "\"C:\\x\\u.exe\"");
+        var nested = SiblingKeyItem(WowUninstall + @"\A\B");
+        var root = SiblingKeyItem(WowUninstall);
+
+        var r = Clean([notSibling, withUninstaller, nested, root], snap: WithSiblings(WowUninstall + @"\Tools", WowUninstall + @"\A\B", WowUninstall));
+
+        Assert.All(new[] { notSibling, withUninstaller, nested, root }, i => Assert.Equal("protected", Reason(r, i)));
+        Assert.Empty(_log);
+    }
+
+    [Fact]
+    public void Clean_SiblingKeyRenamedSinceScan_Protected()
+    {
+        var path = WowUninstall + @"\{B736B172-0000-0000-0000-000000000001}";
+        var item = SiblingKeyItem(path);
+        _reg.SetValue(RegistryHive.LocalMachine, path, "DisplayName", "Another Program");
+
+        var r = Clean([item], snap: WithSiblings(path));
+
+        Assert.Equal("protected", Reason(r, item));
+        Assert.Empty(_log);
+    }
+
     // ---------------- still installed ----------------
 
     [Fact]

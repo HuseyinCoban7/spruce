@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using PcCleaner.Core.Safety;
 using PcCleaner.Core.Suggestions;
@@ -15,6 +16,8 @@ public enum LeftoverReason
 {
     InstallFolder, ExactName, PartialName, RoamingSettings, CacheSubfolder, LocalLow, PersonalFolder,
     StoreCache, StoreData, EmptyPublisher, DanglingShortcut, DanglingStartup, DanglingTask, DanglingService,
+    /// <summary>An uninstall key without an uninstaller that was merged into the removed program's row (spec §2.2).</summary>
+    SiblingEntry,
 }
 
 /// <summary>What a leftover row deletes.</summary>
@@ -47,3 +50,31 @@ public sealed record LeftoverItem(
 /// inventory could not be read (R53): then another program claiming a leftover's name cannot be ruled out.
 /// </summary>
 public sealed record RemainingPrograms(IReadOnlyList<InstalledProgram> Programs, bool Complete);
+
+/// <summary>
+/// The rule for an uninstall key merged into a removed program's row (spec §2.2), checked by the scanner and again by the
+/// cleaner: the snapshot names it, it is one entry directly under an HKLM / HKCU Uninstall key, and right now it still shows
+/// the sibling's name and has no uninstaller.
+/// </summary>
+internal static partial class SiblingKeys
+{
+    /// <summary>The snapshot's sibling for this key when the key is such a leftover now; otherwise null.</summary>
+    public static SiblingInfo? Leftover(IReadOnlyList<SiblingInfo>? siblings, RegistryHive hive, RegistryView view, string? keyPath,
+        IRegistryAccess registry)
+    {
+        if (hive is not (RegistryHive.LocalMachine or RegistryHive.CurrentUser) || view is not (RegistryView.Registry64 or RegistryView.Registry32)
+            || keyPath is null || EntryPath().Match(keyPath) is not { Success: true } m || m.Groups[1].Value.Trim() is "" or "." or "..")
+            return null;
+        var sibling = (siblings ?? []).FirstOrDefault(s => s is { Kind: AppKind.Classic, Key: { } k } && k.Hive == hive && k.View == view
+            && string.Equals(k.SubKeyPath, keyPath, StringComparison.OrdinalIgnoreCase));
+        if (sibling is null || string.IsNullOrWhiteSpace(sibling.Name) || !registry.KeyExists(hive, view, keyPath)) return null;
+        if (registry.ReadValue(hive, view, keyPath, "DisplayName")?.Value is not string name || name.Trim() != sibling.Name.Trim()) return null;
+        // Any uninstaller keeps it a program of its own.
+        var uninstall = registry.ReadValue(hive, view, keyPath, "UninstallString");
+        return uninstall is null || uninstall.Value.Value is string s && string.IsNullOrWhiteSpace(s) ? sibling : null;
+    }
+
+    [GeneratedRegex(@"^SOFTWARE\\(?:WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Uninstall\\([^\\]+)\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EntryPath();
+}

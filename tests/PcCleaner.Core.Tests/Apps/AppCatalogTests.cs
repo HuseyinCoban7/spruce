@@ -302,6 +302,31 @@ public class AppCatalogTests : IDisposable
     }
 
     [Fact]
+    public void Refresh_MergesDuplicatesBeforeIds()
+    {
+        var game = Dir(@"Games\Steam\steamapps\common\Game");
+        var ea = Entry("Game EA", game, uninstall: null, keyPath: @"SOFTWARE\Wow\{B736}");
+        var steam = Entry("Game", game, uninstall: "\"C:\\Steam\\steam.exe\" steam://uninstall/42", keyPath: @"SOFTWARE\x\Steam App 42");
+        var classic = Entry("Notepad++ (64-bit x64)", Dir(@"Program Files\Notepad++"));
+        var pkg = new StorePackageInfo("NotepadPlusPlus_1.0.0.0_neutral__abc", "NotepadPlusPlus_abc", "Notepad++", "Pub", "1.0.0.0",
+            null, null, IsDeveloperSigned: true);
+        var c = Make(new FakeInventory(ea, Entry("Other"), steam, classic), new FakeStore(pkg));
+
+        var list = c.Refresh();
+
+        Assert.Equal([$"a{list.Generation}-1", $"a{list.Generation}-2", $"a{list.Generation}-3"], list.Apps.Select(a => a.Id));
+        Assert.Equal(["Game", "Other", "Notepad++ (64-bit x64)"], list.Apps.Select(a => a.Name));
+        Assert.Equal(["Game EA"], list.Apps[0].AlsoRegisteredAs.Select(s => s.Name));
+        Assert.Equal(["Notepad++"], list.Apps[2].AlsoRegisteredAs.Select(s => s.Name));
+        Assert.Same(steam, list.Apps[0].Entry);
+        Assert.Same(list.Apps[0], c.Resolve(list.Apps[0].Id));
+    }
+
+    [Fact]
+    public void Refresh_UnmergedApps_NoSiblings() =>
+        Assert.Empty(Single(Make(new FakeInventory(Entry("Foo")))).AlsoRegisteredAs);
+
+    [Fact]
     public void Resolve_CurrentId_ReturnsApp()
     {
         var c = Make(new FakeInventory(Entry("A")));

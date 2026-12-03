@@ -12,7 +12,7 @@ public class SnapshotFactoryTests
 
     private static AppRecord App(string name, UninstallEntry? entry, StorePackageInfo? package, DateTime? lastUsed = null) =>
         new("id-" + name, entry is null ? AppKind.Store : AppKind.Classic, name, null, null, InstallScope.Machine,
-            null, SizeSource.Unknown, null, lastUsed, null, [], null, false, null, entry, package);
+            null, SizeSource.Unknown, null, lastUsed, null, [], null, false, null, entry, package, []);
 
     [Fact]
     public void Create_KeepsFoldersAtOrAboveFiftyMb_SkipsRoot()

@@ -12,11 +12,11 @@ internal static class IconTestApps
         id, AppKind.Classic, name, null, null, InstallScope.User, null, SizeSource.Unknown, null, null, null, exes, null, false, null,
         new UninstallEntry(name, null, null, null, null, null, "x", false, null, displayIcon, false, InstallScope.User,
             new UninstallKeyRef(RegistryHive.CurrentUser, RegistryView.Registry64, @"Software\x\" + name)),
-        null);
+        null, []);
 
     public static AppRecord Store(string id, string name, string? location) => new(
         id, AppKind.Store, name, null, null, InstallScope.User, null, SizeSource.Unknown, null, null, location, [], null, false, null,
-        null, new StorePackageInfo(name + "_1.0_x64__abc", name + "_abc", name, null, "1.0", location, null));
+        null, new StorePackageInfo(name + "_1.0_x64__abc", name + "_abc", name, null, "1.0", location, null), []);
 }
 
 public class IconSourcesTests

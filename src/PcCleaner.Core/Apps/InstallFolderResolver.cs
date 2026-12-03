@@ -26,6 +26,9 @@ public sealed class InstallFolderResolver(BroadLocations broad, Func<string, boo
         return null;
     }
 
+    /// <summary>A folder shared by many programs (or one that cannot be judged): never one app's own.</summary>
+    public bool IsBroad(string path) => broad.IsBroad(path);
+
     private static string? Absolute(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;

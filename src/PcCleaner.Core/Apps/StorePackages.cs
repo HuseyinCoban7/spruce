@@ -3,9 +3,13 @@ using Windows.Management.Deployment;
 
 namespace PcCleaner.Core.Apps;
 
+/// <param name="IsDeveloperSigned">
+/// Signed by its developer rather than the Store: sideloaded or an identity package a classic program registers for itself
+/// (e.g. its Explorer context-menu extension).
+/// </param>
 public sealed record StorePackageInfo(
     string FullName, string FamilyName, string DisplayName, string? Publisher,
-    string? Version, string? InstalledLocation, DateTime? InstalledOn);
+    string? Version, string? InstalledLocation, DateTime? InstalledOn, bool IsDeveloperSigned = false);
 
 public interface IStorePackages
 {
@@ -42,7 +46,8 @@ public sealed class WinRtStorePackages : IStorePackages
                     result.Add(new StorePackageInfo(
                         p.Id.FullName, p.Id.FamilyName, name, Safe(() => p.PublisherDisplayName),
                         $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}",
-                        Safe(() => p.InstalledPath), Safe(() => (DateTime?)p.InstalledDate.LocalDateTime)));
+                        Safe(() => p.InstalledPath), Safe(() => (DateTime?)p.InstalledDate.LocalDateTime),
+                        Safe(() => p.SignatureKind == PackageSignatureKind.Developer)));
                 }
                 catch (Exception) { /* unreadable package: skip */ }
             }

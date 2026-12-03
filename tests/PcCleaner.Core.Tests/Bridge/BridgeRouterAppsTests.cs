@@ -112,6 +112,24 @@ public class BridgeRouterAppsTests : IDisposable
         Assert.Equal(JsonValueKind.Null, app.GetProperty("lastUsedOn").ValueKind);
         Assert.StartsWith("2025-03-12", app.GetProperty("installedOn").GetString());
         Assert.Equal(folder, app.GetProperty("installFolder").GetString());
+        Assert.Equal(0, app.GetProperty("alsoRegisteredAs").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task AppsList_MergedRowListsAlsoRegisteredAs()
+    {
+        var folder = _u.Folder(Path.Combine(_u.Env.ProgramFiles, "Game"));
+        _u.AddApp("Game", location: folder);
+        _u.AddApp("Game EA", uninstall: null, location: folder);
+        var r = Router();
+
+        var apps = Result(await r.HandleAsync(Req("apps.list", null))).GetProperty("apps").EnumerateArray().ToList();
+
+        var game = Assert.Single(apps);
+        var also = Assert.Single(game.GetProperty("alsoRegisteredAs").EnumerateArray());
+        Assert.Equal("Game EA", also.GetProperty("name").GetString());
+        Assert.Equal("Classic", also.GetProperty("kind").GetString());
+        Assert.Equal(2, also.EnumerateObject().Count()); // no registry path or package name crosses the bridge
     }
 
     [Fact]

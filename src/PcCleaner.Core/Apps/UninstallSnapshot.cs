@@ -7,11 +7,13 @@ namespace PcCleaner.Core.Apps;
 public sealed record ShortcutRef(string LnkPath, string TargetPath);
 
 /// <summary>What identifies an app, taken before its uninstaller runs so leftovers can be found afterwards.</summary>
+/// <param name="Siblings">The other registrations merged into the app's row; null in sessions saved before merging existed.</param>
 public sealed record UninstallSnapshot(
     AppKind Kind, string DisplayName, string ProductName, string? Publisher, string? Version,
     InstallScope Scope, string? InstallFolder, string? UninstallString, UninstallKeyRef? Key, string? PackageFullName,
     string? PackageFamilyName, IReadOnlyList<string> ExePaths, IReadOnlyList<ShortcutRef> Shortcuts,
-    IReadOnlyList<StartupValueRef> StartupValues, IReadOnlyList<ServiceRef> Services, IReadOnlyList<TaskRef> Tasks, DateTime TakenUtc);
+    IReadOnlyList<StartupValueRef> StartupValues, IReadOnlyList<ServiceRef> Services, IReadOnlyList<TaskRef> Tasks, DateTime TakenUtc,
+    IReadOnlyList<SiblingInfo>? Siblings = null);
 
 public sealed class SnapshotBuilder(IShortcutReader shortcuts, IStartupEntries startup, IServiceStore services,
     ITaskStore tasks, IEnvironmentInfo env, Func<DateTime> clock)
@@ -26,7 +28,7 @@ public sealed class SnapshotBuilder(IShortcutReader shortcuts, IStartupEntries s
             folder is null ? [] : Collect(() => startup.List().Where(v => Under(v.ExePath, folder)).ToList()),
             folder is null ? [] : Collect(() => services.ListWin32().Where(s => Under(s.ExePath, folder)).ToList()),
             folder is null ? [] : Collect(() => tasks.List().Where(t => Under(t.ExePath, folder)).ToList()),
-            clock());
+            clock(), app.AlsoRegisteredAs);
     }
 
     private static IReadOnlyList<T> Collect<T>(Func<IReadOnlyList<T>> source)

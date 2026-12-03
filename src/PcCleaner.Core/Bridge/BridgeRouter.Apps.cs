@@ -164,7 +164,7 @@ public sealed partial class BridgeRouter
     private static AppRowDto Row(AppRecord a) => new(
         a.Id, a.Name, a.Publisher, a.Version, a.SizeBytes, a.SizeSource, Date(a.InstalledOn), Date(a.LastUsedUtc), a.Kind, a.Scope,
         a.InstallFolder, a.Protection is { } pr ? new AppProtectionDto(pr.Reason, pr.Rule, pr.Dependents) : null,
-        a.OlderVersion, a.Blocked is null, a.Blocked);
+        a.OlderVersion, a.Blocked is null, a.Blocked, a.AlsoRegisteredAs.Select(x => new SiblingDto(x.Name, x.Kind)).ToList());
 
     private static LeftoverRowDto LeftoverRow(LeftoverItem i) => new(
         i.Id, i.Group, i.Kind, i.Name, i.Location, i.SizeBytes, i.Label, i.Reason, i.Selectable, i.DefaultSelected,
@@ -224,7 +224,10 @@ internal sealed record AppProtectionDto(ProtectionReason Reason, string Rule, IR
 
 internal sealed record AppRowDto(string Id, string Name, string? Publisher, string? Version, long? SizeBytes, SizeSource SizeSource,
     string? InstalledOn, string? LastUsedOn, AppKind Kind, InstallScope Scope, string? InstallFolder, AppProtectionDto? Protection,
-    bool OlderVersion, bool CanUninstall, BlockedReason? BlockedReason);
+    bool OlderVersion, bool CanUninstall, BlockedReason? BlockedReason, IReadOnlyList<SiblingDto> AlsoRegisteredAs);
+
+/// <summary>Only what the panel shows: registry keys and package names stay in the host.</summary>
+internal sealed record SiblingDto(string Name, AppKind Kind);
 
 internal sealed record PendingDto(string SessionId, string Name, SessionStep Step);
 

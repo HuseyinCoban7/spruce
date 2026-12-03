@@ -12,11 +12,12 @@ public enum BlockedReason { NoUninstaller, NeedsAdmin, OtherAccount, Self }
 /// <summary>Why an app must not be removed lightly; <see cref="Dependents"/> are the env variables that point into its folder, e.g. ["JAVA_HOME","PATH"].</summary>
 public sealed record AppProtection(ProtectionReason Reason, string Rule, IReadOnlyList<string> Dependents);
 
+/// <param name="AlsoRegisteredAs">The app's other registrations, merged into this row (spec §2.2); empty for most apps.</param>
 public sealed record AppRecord(
     string Id, AppKind Kind, string Name, string? Publisher, string? Version, InstallScope Scope,
     long? SizeBytes, SizeSource SizeSource, DateTime? InstalledOn, DateTime? LastUsedUtc, string? InstallFolder,
     IReadOnlyList<string> ExePaths, AppProtection? Protection, bool OlderVersion, BlockedReason? Blocked,
-    UninstallEntry? Entry, StorePackageInfo? Package);
+    UninstallEntry? Entry, StorePackageInfo? Package, IReadOnlyList<SiblingInfo> AlsoRegisteredAs);
 
 public sealed record AppList(int Generation, IReadOnlyList<AppRecord> Apps);
 
@@ -71,6 +72,10 @@ public sealed class AppCatalog(
                 catch (Exception) { }
             }
 
+            // Merged before ids are given: one row, one id, whatever number of registrations it stands for.
+            try { drafts = [.. AppMerger.Merge(drafts, folders.IsBroad)]; }
+            catch (Exception) { /* merging failed: every registration keeps its own row, nothing is hidden */ }
+
             var older = DevToolVersions.OlderIds(drafts.Select((d, i) => (i.ToString(), d.Name, d.Version)));
             var apps = new List<AppRecord>(drafts.Count);
             for (var i = 0; i < drafts.Count; i++)
@@ -106,7 +111,7 @@ public sealed class AppCatalog(
 
         return new AppRecord("", AppKind.Classic, e.DisplayName, e.Publisher, e.DisplayVersion, e.Scope,
             size, source, e.InstallDate, LastUsed(usage, folder, exes), folder, exes,
-            ProtectionOf(e.DisplayName, folder, environment, useRules: true), false, blocked, e, null);
+            ProtectionOf(e.DisplayName, folder, environment, useRules: true), false, blocked, e, null, []);
     }
 
     /// <summary>PC Cleaner's own install: its Inno uninstall key, or an install folder at / under the running app's folder.</summary>
@@ -139,7 +144,7 @@ public sealed class AppCatalog(
 
         return new AppRecord("", AppKind.Store, p.DisplayName, p.Publisher, p.Version, InstallScope.User,
             size, source, p.InstalledOn, LastUsed(usage, folder, exes), folder, exes,
-            ProtectionOf(p.DisplayName, folder, environment, useRules: false), false, BlockedOf(InstallScope.User, elevated, other), null, p);
+            ProtectionOf(p.DisplayName, folder, environment, useRules: false), false, BlockedOf(InstallScope.User, elevated, other), null, p, []);
     }
 
     /// <summary>A usage source failing for this app costs only its date, never its row.</summary>

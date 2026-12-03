@@ -184,6 +184,7 @@ public sealed class LeftoverScanner
             Section(NameRoots);
             Section(StorePackage);
             Section(Registry);
+            Section(SiblingEntries);
             Section(Shortcuts);
             Section(StartupValues);
             Section(Tasks);
@@ -442,6 +443,22 @@ public sealed class LeftoverScanner
             Rows.Add(new Row(LeftoverGroup.Registry, LeftoverKind.RegKey, name, HiveName(hive) + "\\" + path, null, label, reason,
                 RequiresAdmin: machine, IsPersonalFolder: false, ProtectionWaiver.None, note, Blocked: false,
                 new RegKeyTarget(hive, RegistryView.Registry64, path)));
+        }
+
+        /// <summary>
+        /// The removed program's merged uninstall keys (spec §2.2) that have no uninstaller of their own: identified by key, not
+        /// by name, so another program sharing the name does not cap them.
+        /// </summary>
+        private void SiblingEntries()
+        {
+            foreach (var s in _snap.Siblings ?? [])
+            {
+                if (s?.Key is not { } k || SiblingKeys.Leftover(_snap.Siblings, k.Hive, k.View, k.SubKeyPath, _s._registry) is null) continue;
+                if (!_seenKeys.Add(k.Hive + "\\" + k.SubKeyPath)) continue;
+                Rows.Add(new Row(LeftoverGroup.Registry, LeftoverKind.RegKey, s.Name.Trim(), HiveName(k.Hive) + "\\" + k.SubKeyPath, null,
+                    LeftoverLabel.Certain, LeftoverReason.SiblingEntry, RequiresAdmin: k.Hive == RegistryHive.LocalMachine,
+                    IsPersonalFolder: false, ProtectionWaiver.None, null, Blocked: false, new RegKeyTarget(k.Hive, k.View, k.SubKeyPath)));
+            }
         }
 
         // ---------------- snapshot items ----------------

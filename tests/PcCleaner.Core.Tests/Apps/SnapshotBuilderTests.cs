@@ -62,9 +62,9 @@ public class SnapshotBuilderTests : IDisposable
     };
 
     private static AppRecord App(string? folder, IReadOnlyList<string>? exes = null, AppKind kind = AppKind.Classic,
-        UninstallEntry? entry = null, StorePackageInfo? package = null) =>
+        UninstallEntry? entry = null, StorePackageInfo? package = null, IReadOnlyList<SiblingInfo>? siblings = null) =>
         new("id", kind, "Foo 2.0", "Foo Inc.", "2.0", InstallScope.Machine, null, SizeSource.Unknown, null, null,
-            folder, exes ?? [], null, false, null, entry, package);
+            folder, exes ?? [], null, false, null, entry, package, siblings ?? []);
 
     private SnapshotBuilder Builder(IShortcutReader? sc = null, IStartupEntries? st = null, IServiceStore? sv = null,
         ITaskStore? tk = null) =>
@@ -113,6 +113,17 @@ public class SnapshotBuilderTests : IDisposable
         Assert.Empty(s.Services);
         Assert.Empty(s.Tasks);
         Assert.Empty(s.ExePaths);
+    }
+
+    [Fact]
+    public void Build_KeepsMergedSiblings()
+    {
+        var sibling = new SiblingInfo("Foo (EA)", AppKind.Classic,
+            new UninstallKeyRef(RegistryHive.LocalMachine, RegistryView.Registry64, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{F}"), null);
+
+        var s = Builder().Build(App(null, siblings: [sibling]));
+
+        Assert.Equal([sibling], s.Siblings);
     }
 
     [Fact]

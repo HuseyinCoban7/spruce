@@ -216,7 +216,8 @@ public sealed class LeftoverCleaner
 
         private string? CleanKey(RegKeyTarget k)
         {
-            if (!IsDeletableKey(k)) return "protected";
+            // A merged uninstall key (spec §2.2) is checked again now: still the snapshot's sibling and still without an uninstaller.
+            if (!IsDeletableKey(k) && SiblingKeys.Leftover(snap.Siblings, k.Hive, k.View, k.KeyPath, c._registry) is null) return "protected";
             if (!c._registry.KeyExists(k.Hive, k.View, k.KeyPath)) return "not_found";
             if (!TryBackup("key", Short(k.Hive) + "\\" + k.KeyPath + (k.View == RegistryView.Registry32 ? " (32-bit)" : ""),
                     f => f.ExportKey(c._exporter, k)))

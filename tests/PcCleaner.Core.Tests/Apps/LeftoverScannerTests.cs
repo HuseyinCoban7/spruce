@@ -95,10 +95,10 @@ public class LeftoverScannerTests : IDisposable
     private UninstallSnapshot Snap(string? installFolder = null, string display = "Discord", string? publisher = "Discord Inc.",
         string[]? exes = null, IReadOnlyList<ShortcutRef>? shortcuts = null, IReadOnlyList<StartupValueRef>? startup = null,
         IReadOnlyList<ServiceRef>? services = null, IReadOnlyList<TaskRef>? tasks = null, AppKind kind = AppKind.Classic,
-        string? family = null) =>
+        string? family = null, IReadOnlyList<SiblingInfo>? siblings = null) =>
         new(kind, display, OwnershipMatcher.ProductName(display), publisher, "1.0", InstallScope.User, installFolder, null, null,
             null, family, (exes ?? ["Update", "Discord"]).Select(e => Path.Combine(Local, "Discord", e + ".exe")).ToList(),
-            shortcuts ?? [], startup ?? [], services ?? [], tasks ?? [], new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc));
+            shortcuts ?? [], startup ?? [], services ?? [], tasks ?? [], new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc), siblings);
 
     private IReadOnlyList<LeftoverItem> Scan(UninstallSnapshot snap, IReadOnlyList<InstalledProgram>? remaining = null, bool elevated = true) =>
         Scanner().Scan(snap, remaining ?? [], elevated);
@@ -690,6 +690,70 @@ public class LeftoverScannerTests : IDisposable
         Assert.True(item.Selectable);
         Assert.False(item.DefaultSelected);
         Assert.False(item.RequiresAdmin);
+    }
+
+    private const string WowUninstall = @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    private static SiblingInfo ClassicSibling(string name, string keyPath, RegistryHive hive = RegistryHive.LocalMachine) =>
+        new(name, AppKind.Classic, new UninstallKeyRef(hive, RegistryView.Registry64, keyPath), null);
+
+    [Fact]
+    public void Scan_KeeperUninstalled_SiblingKeyWithoutUninstallerIsLeftover()
+    {
+        // EA FC 27: Steam's key (the keeper) is gone; the EA installer's key without an uninstaller is still there.
+        var folder = P(@"Program Files (x86)\Steam\steamapps\common\EA SPORTS FC 27");
+        var ea = WowUninstall + @"\{B736B172-0000-0000-0000-000000000001}";
+        _reg.AddKey(RegistryHive.LocalMachine, ea, ("DisplayName", "FC 27"), ("InstallLocation", folder));
+        var tools = WowUninstall + @"\FC Tools";
+        _reg.AddKey(RegistryHive.LocalMachine, tools, ("DisplayName", "FC Tools"), ("UninstallString", "\"C:\\x\\u.exe\""));
+        var snap = Snap(folder, display: "EA SPORTS FC 27", publisher: "EA CANADA", exes: [], siblings:
+            [ClassicSibling("FC 27", ea), ClassicSibling("FC Tools", tools), new SiblingInfo("FC 27", AppKind.Store, null, "FC_abc")]);
+
+        var items = Scan(snap, [new InstalledProgram("FC 27", "Electronic Arts, Inc.", folder), new InstalledProgram("FC Tools", null, null)]);
+
+        var item = Assert.Single(items, i => i.Target == new RegKeyTarget(RegistryHive.LocalMachine, RegistryView.Registry64, ea));
+        Assert.Equal(LeftoverKind.RegKey, item.Kind);
+        Assert.Equal(LeftoverGroup.Registry, item.Group);
+        Assert.Equal(LeftoverLabel.Certain, item.Label);
+        Assert.Equal(LeftoverReason.SiblingEntry, item.Reason);
+        Assert.Equal("FC 27", item.Name);
+        Assert.Equal(@"HKLM\" + ea, item.Location);
+        Assert.True(item.RequiresAdmin);
+        Assert.True(item.DefaultSelected);
+        Assert.DoesNotContain(items, i => i.Target is RegKeyTarget k && k.KeyPath == tools);
+        Assert.Equal(0, _reg.Deletes);
+    }
+
+    [Fact]
+    public void Scan_SiblingKey_NotLeftoverUnlessStillTheSameEntry()
+    {
+        var renamed = WowUninstall + @"\Renamed";
+        _reg.AddKey(RegistryHive.LocalMachine, renamed, ("DisplayName", "Something Else"));
+        var gone = WowUninstall + @"\Gone";
+        var outside = @"SOFTWARE\Discord\Uninstall\X";
+        _reg.AddKey(RegistryHive.LocalMachine, outside, ("DisplayName", "X"));
+        var nested = WowUninstall + @"\A\B";
+        _reg.AddKey(RegistryHive.LocalMachine, nested, ("DisplayName", "B"));
+        var users = new SiblingInfo("U", AppKind.Classic, new UninstallKeyRef(RegistryHive.Users, RegistryView.Registry64,
+            @"S-1-5-21\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\U"), null);
+
+        var items = Scan(Snap(siblings: [ClassicSibling("Renamed", renamed), ClassicSibling("Gone", gone),
+            ClassicSibling("X", outside), ClassicSibling("B", nested), users]));
+
+        Assert.DoesNotContain(items, i => i.Reason == LeftoverReason.SiblingEntry);
+    }
+
+    [Fact]
+    public void Scan_HkcuSiblingKey_NoAdminNeeded()
+    {
+        var key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Helper";
+        _reg.AddKey(RegistryHive.CurrentUser, key, ("DisplayName", "Helper"), ("UninstallString", ""));
+
+        var item = Assert.Single(Scan(Snap(siblings: [ClassicSibling("Helper", key, RegistryHive.CurrentUser)]), elevated: false),
+            i => i.Reason == LeftoverReason.SiblingEntry);
+
+        Assert.False(item.RequiresAdmin);
+        Assert.True(item.DefaultSelected);
     }
 
     [Fact]
