@@ -392,7 +392,7 @@ export const tr = {
     loading: 'Yükleniyor…',
   },
   diskMap: {
-    heading: 'Disk Haritası',
+    heading: 'Disk haritası',
     scanning: 'Tarama sürüyor…',
     waiting: 'Tarama bekleniyor',
     waitingHint: 'Tarama bitince disk haritası burada görünecek.',
