@@ -202,8 +202,11 @@ public sealed class LeftoverScanner
         private void InstallFolder()
         {
             if (string.IsNullOrWhiteSpace(_snap.InstallFolder) || Absolute(_snap.InstallFolder) is not { } path) return;
-            // An install folder among the user's settings or game data is never preselected.
-            var label = Under(path, _s._roaming) || Under(path, _s._localLow) ? LeftoverLabel.Personal : LeftoverLabel.Certain;
+            // An install folder among the user's settings or game data is never preselected; nor is one only guessed from the
+            // icon / uninstaller exe (R12): it may be another program's.
+            var label = Under(path, _s._roaming) || Under(path, _s._localLow) ? LeftoverLabel.Personal
+                : _snap.InstallFolderGuessed ? LeftoverLabel.Suspicious
+                : LeftoverLabel.Certain;
             TryFile(path, isDir: true, label, LeftoverReason.InstallFolder, LeftoverGroup.Files, LeftoverKind.Folder,
                 owner: Path.GetFileName(path), checkWindowsName: true, ideWaiver: false);
         }

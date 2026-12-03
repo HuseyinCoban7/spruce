@@ -13,11 +13,15 @@ public enum BlockedReason { NoUninstaller, NeedsAdmin, OtherAccount, Self }
 public sealed record AppProtection(ProtectionReason Reason, string Rule, IReadOnlyList<string> Dependents);
 
 /// <param name="AlsoRegisteredAs">The app's other registrations, merged into this row (spec §2.2); empty for most apps.</param>
+/// <param name="InstallFolderGuessed">
+/// <see cref="InstallFolder"/> was guessed from the icon / uninstaller exe (<see cref="InstallFolderResolver.ExeFolder"/>): good
+/// enough for a size, never for a preselected deletion (R12).
+/// </param>
 public sealed record AppRecord(
     string Id, AppKind Kind, string Name, string? Publisher, string? Version, InstallScope Scope,
     long? SizeBytes, SizeSource SizeSource, DateTime? InstalledOn, DateTime? LastUsedUtc, string? InstallFolder,
     IReadOnlyList<string> ExePaths, AppProtection? Protection, bool OlderVersion, BlockedReason? Blocked,
-    UninstallEntry? Entry, StorePackageInfo? Package, IReadOnlyList<SiblingInfo> AlsoRegisteredAs);
+    UninstallEntry? Entry, StorePackageInfo? Package, IReadOnlyList<SiblingInfo> AlsoRegisteredAs, bool InstallFolderGuessed = false);
 
 public sealed record AppList(int Generation, IReadOnlyList<AppRecord> Apps);
 
@@ -59,17 +63,18 @@ public sealed class AppCatalog(
             IReadOnlyList<UninstallEntry> entries;
             try { entries = inventory.Read(); }
             catch (Exception) { entries = []; }
-            var steamApps = steam is null ? null : Safe(() => steam().Apps(), null);
-            var located = Locate(entries, steamApps);
-            for (var i = 0; i < entries.Count; i++)
-            {
-                try { drafts.Add(Classic(entries[i], located[i].Folder, located[i].Steam, environment, root, usage, elevated, other)); }
-                catch (Exception) { /* one bad entry never hides the rest */ }
-            }
-
             IReadOnlyList<StorePackageInfo> packages;
             try { packages = store.List(); }
             catch (Exception) { packages = []; }
+
+            var steamApps = steam is null ? null : Safe(() => steam().Apps(), null);
+            var located = Locate(entries, packages, steamApps);
+            for (var i = 0; i < entries.Count; i++)
+            {
+                try { drafts.Add(Classic(entries[i], located[i], environment, root, usage, elevated, other)); }
+                catch (Exception) { /* one bad entry never hides the rest */ }
+            }
+
             foreach (var p in packages)
             {
                 try { drafts.Add(Store(p, environment, root, usage, elevated, other)); }
@@ -102,15 +107,19 @@ public sealed class AppCatalog(
         catch (Exception) { return fallback; }
     }
 
+    private record struct Located(string? Folder, bool Guessed, SteamApp? Steam);
+
     /// <summary>
     /// Each entry's install folder and Steam game. The folder is the entry's own (<see cref="InstallFolderResolver.Resolve"/>),
     /// else its Steam manifest's, else the guess from its icon / uninstaller (<see cref="InstallFolderResolver.ExeFolder"/>),
-    /// taken only when no other entry's folder is the same, inside it or around it: a launcher, browser or shared uninstaller
-    /// folder belongs to another program, and a shared guess would merge two programs into one row.
+    /// taken only when no other entry's folder or Store package's folder is the same, inside it or around it: a launcher,
+    /// browser, package or shared uninstaller folder belongs to another program, and a shared guess would merge two programs
+    /// into one row. A kept guess is marked: it never becomes a preselected leftover (R12).
     /// </summary>
-    private (string? Folder, SteamApp? Steam)[] Locate(IReadOnlyList<UninstallEntry> entries, IReadOnlyDictionary<string, SteamApp>? steamApps)
+    private Located[] Locate(IReadOnlyList<UninstallEntry> entries, IReadOnlyList<StorePackageInfo> packages,
+        IReadOnlyDictionary<string, SteamApp>? steamApps)
     {
-        var located = new (string? Folder, SteamApp? Steam)[entries.Count];
+        var located = new Located[entries.Count];
         var guesses = new string?[entries.Count];
         for (var i = 0; i < entries.Count; i++)
         {
@@ -120,19 +129,20 @@ public sealed class AppCatalog(
                 var game = steamApps is not null && SteamLibrary.SteamAppIdOf(e.Key) is { } id && steamApps.TryGetValue(id, out var g) ? g : null;
                 var folder = folders.Resolve(e);
                 if (folder is null && game is not null && !folders.IsBroad(game.InstallFolder)) folder = game.InstallFolder;
-                located[i] = (folder, game);
+                located[i] = new Located(folder, false, game);
                 if (folder is null) guesses[i] = folders.ExeFolder(e);
             }
             catch (Exception) { /* left without a folder */ }
         }
 
+        var packageFolders = packages.Select(p => p.InstalledLocation).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
         for (var i = 0; i < entries.Count; i++)
         {
             if (guesses[i] is not { } guess) continue;
-            var claimed = false;
+            var claimed = packageFolders.Any(p => Overlap(guess, p!));
             for (var j = 0; j < entries.Count && !claimed; j++)
                 if (j != i && (located[j].Folder ?? guesses[j]) is { } taken) claimed = Overlap(guess, taken);
-            if (!claimed) located[i].Folder = guess;
+            if (!claimed) located[i] = located[i] with { Folder = guess, Guessed = true };
         }
         return located;
     }
@@ -143,9 +153,10 @@ public sealed class AppCatalog(
         catch (ArgumentException) { return true; } // cannot be judged: claimed
     }
 
-    private AppRecord Classic(UninstallEntry e, string? folder, SteamApp? game, IEnvironmentInfo? environment, DirNode? root,
+    private AppRecord Classic(UninstallEntry e, Located located, IEnvironmentInfo? environment, DirNode? root,
         LastUsedResolver? usage, bool elevated, bool other)
     {
+        var (folder, guessed, game) = located;
         var exes = ExeFinder.Find(folder);
         long? size = null;
         var source = SizeSource.Unknown;
@@ -162,7 +173,7 @@ public sealed class AppCatalog(
 
         return new AppRecord("", AppKind.Classic, e.DisplayName, e.Publisher, e.DisplayVersion, e.Scope,
             size, source, e.InstallDate, LastUsed(usage, folder, exes), folder, exes,
-            ProtectionOf(e.DisplayName, folder, environment, useRules: true), false, blocked, e, null, []);
+            ProtectionOf(e.DisplayName, folder, environment, useRules: true), false, blocked, e, null, [], guessed);
     }
 
     /// <summary>PC Cleaner's own install: its Inno uninstall key, or an install folder at / under the running app's folder.</summary>
@@ -179,12 +190,13 @@ public sealed class AppCatalog(
         var folder = string.IsNullOrWhiteSpace(p.InstalledLocation) ? null : p.InstalledLocation;
         var exes = ExeFinder.Find(folder);
         // The installed size (spec §2.3): the package folder, from the scan tree (an elevated scan reaches WindowsApps) or
-        // measured directly. The app's data under Packages\<family> is not added.
+        // measured directly, unless it cannot be judged (broad: missing, a project, a shared root). The app's data under
+        // Packages\<family> is not added.
         long? size = null;
         var source = SizeSource.Unknown;
         if (folder is not null && root is not null && TreeQueries.Find(root, folder) is { } own)
             (size, source) = (own.SizeBytes, SizeSource.Measured);
-        else if (folder is not null && packageSizes?.Get(p.FullName, folder) is { } bytes)
+        else if (folder is not null && packageSizes is not null && !folders.IsBroad(folder) && packageSizes.Get(p.FullName, folder) is { } bytes)
             (size, source) = (bytes, SizeSource.Measured);
 
         return new AppRecord("", AppKind.Store, p.DisplayName, p.Publisher, p.Version, InstallScope.User,

@@ -178,11 +178,15 @@ export const tr = {
     heading: 'Uygulamalar',
     loadFailed: 'Uygulama listesi yüklenemedi',
     retry: 'Tekrar dene',
-    // "6 program · 1'i 6 aydır açılmadı (420 MB)"; the unused part only when there are any. No total size:
-    // nested or shared install folders (Steam and its games, two entries for one folder) would count twice.
-    summary: (count: number, unused = 0, months = 0, unusedBytes = 0) =>
+    // "6 program · 1'i 6 aydır açılmadı (420 MB)"; the unused part only when there are any, its size only when known
+    // (null: no unused program has a known size). No total size: nested or shared install folders (Steam and its games,
+    // two entries for one folder) would count twice.
+    summary: (count: number, unused = 0, months = 0, unusedBytes: number | null = null) =>
       `${count.toLocaleString('tr-TR')} program` +
-      (unused > 0 ? ` · ${unused.toLocaleString('tr-TR')}'${accusative(unused)} ${months} aydır açılmadı (${formatBytes(unusedBytes)})` : ''),
+      (unused > 0
+        ? ` · ${unused.toLocaleString('tr-TR')}'${accusative(unused)} ${months} aydır açılmadı` +
+          (unusedBytes === null ? '' : ` (${formatBytes(unusedBytes)})`)
+        : ''),
     searchLabel: 'Program ara',
     searchPlaceholder: 'Ara…',
     sortLabel: 'Sıralama',

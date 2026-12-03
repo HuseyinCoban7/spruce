@@ -6,7 +6,7 @@ namespace PcCleaner.Core.Apps;
 /// The folder that belongs to one app: its InstallLocation when that is not a broad location, else the nearest ancestor
 /// of its icon / uninstaller whose name is exactly the product name. Null when neither can be shown.
 /// </summary>
-public sealed class InstallFolderResolver(BroadLocations broad, Func<string, bool> fileExists)
+public sealed class InstallFolderResolver(BroadLocations broad, Func<string, bool> fileExists, PersonalDataClassifier personal)
 {
     private static readonly string[] SharedSegments = ["Common Files", "Windows", "Installer"];
 
@@ -32,8 +32,9 @@ public sealed class InstallFolderResolver(BroadLocations broad, Func<string, boo
     /// <summary>
     /// Second chance for an entry that states no install location (spec §2.3): the folder of its icon's exe, else of its
     /// uninstaller, whatever its name. Never a broad or shared folder (Common Files, Windows, Installer, Package Cache), never
-    /// a network path, and never for a <c>Steam App</c> key (its icon and uninstaller are Steam's own). Only a guess: the
-    /// caller must still make sure no other program claims the folder.
+    /// one of the user's own folders (Downloads, Desktop, Documents...) or one holding them, never a network path, and never
+    /// for a <c>Steam App</c> key (its icon and uninstaller are Steam's own). Only a guess: the caller must still make sure no
+    /// other program claims the folder.
     /// </summary>
     public string? ExeFolder(UninstallEntry e)
     {
@@ -42,7 +43,8 @@ public sealed class InstallFolderResolver(BroadLocations broad, Func<string, boo
                      UninstallCommandParser.ExePathOf(e.UninstallString, fileExists) })
         {
             if (exe is null || Path.GetDirectoryName(exe) is not { } dir || Absolute(dir) is not { } folder) continue;
-            if (folder.StartsWith(@"\\", StringComparison.Ordinal) || HasSharedSegment(folder, GuessSharedSegments) || broad.IsBroad(folder))
+            if (folder.StartsWith(@"\\", StringComparison.Ordinal) || HasSharedSegment(folder, GuessSharedSegments) || broad.IsBroad(folder)
+                || personal.IsPersonal(folder) || personal.ContainsPersonal(folder))
                 continue;
             return folder;
         }

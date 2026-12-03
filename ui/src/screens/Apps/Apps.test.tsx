@@ -60,6 +60,27 @@ describe('Apps screen', () => {
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
   })
 
+  test('header sums only known sizes of unused programs and shows none when all are unknown', async () => {
+    const old = '2025-01-01T09:00:00Z'
+    setup([
+      app('a', 'Alpha', { lastUsedOn: old, sizeBytes: 100 * MB }),
+      app('b', 'Beta', { lastUsedOn: old, sizeBytes: 999 * MB, sizeSource: 'Unknown' }),
+      app('c', 'Gamma', { lastUsedOn: old, sizeBytes: null, sizeSource: 'Unknown' }),
+    ])
+    expect(await screen.findByText(/^3 program · 3'ü 6 aydır açılmadı \(100,0 MB\)$/)).toBeInTheDocument()
+  })
+
+  test('header leaves out the size when no unused program has a known one (never 0 B)', async () => {
+    const old = '2025-01-01T09:00:00Z'
+    setup([
+      app('b', 'Beta', { lastUsedOn: old, sizeBytes: 0, sizeSource: 'Unknown' }),
+      app('c', 'Gamma', { lastUsedOn: old, sizeBytes: null, sizeSource: 'Unknown' }),
+      app('d', 'Delta', { sizeBytes: 50 * MB, lastUsedOn: '2026-11-20T09:00:00Z' }),
+    ])
+    expect(await screen.findByText(/^3 program · 2'yi 6 aydır açılmadı$/)).toBeInTheDocument()
+    expect(screen.queryByText(/0 B/)).not.toBeInTheDocument()
+  })
+
   const PNG = (n: string) => `data:image/png;base64,${n}`
   const iconOf = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name}`) }).querySelector('.ap-ico')!
 

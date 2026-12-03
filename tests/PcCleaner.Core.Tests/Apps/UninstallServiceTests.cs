@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using PcCleaner.Core.Apps;
 using PcCleaner.Core.Suggestions;
 using PcCleaner.Core.Tests.Fakes;
@@ -421,6 +422,33 @@ public class UninstallServiceTests : IDisposable
         Assert.Equal("inventory_unavailable", row.Note);
         var own = Assert.Single(items, i => i.Target is FileTarget f && f.Path.Equals(install, StringComparison.OrdinalIgnoreCase));
         Assert.True(own.DefaultSelected);
+    }
+
+    [Fact]
+    public async Task Leftovers_GuessedHostFolder_NotPreselected()
+    {
+        // R12: an MSI-style host states no folder; its plugin's uninstaller is the host's exe. The plugin's guessed folder is the
+        // host's: after removing the plugin it may be listed, but never preselected.
+        var hostFolder = _rig.Folder(Path.Combine(_rig.Env.ProgramFiles!, "HostApp", "bin"));
+        var hostExe = Path.Combine(hostFolder, "host.exe");
+        File.WriteAllText(hostExe, "x");
+        UninstallEntry Entry(string name, string? icon, string uninstall, string key) =>
+            new(name, "Host Inc.", "1.0", null, null, null, uninstall, false, null, icon, false, InstallScope.User,
+                new UninstallKeyRef(RegistryHive.CurrentUser, RegistryView.Registry64, @"Software\Microsoft\Windows\CurrentVersion\Uninstall\" + key));
+        _rig.Inventory.Add(Entry("Host", Path.Combine(_rig.Env.WindowsDir, @"Installer\{H}\host.ico"), "MsiExec.exe /X{H}", "{H}"));
+        _rig.Inventory.Add(Entry("Host Plugin", null, $"\"{hostExe}\" /uninstall-plugin", "HostPlugin"));
+        _rig.UninstallerExists = p => p == hostExe;
+        var s = _rig.Service();
+        var plugin = s.List().Apps.Single(a => a.Name == "Host Plugin");
+        Assert.Equal(hostFolder, plugin.InstallFolder);
+        Assert.True(plugin.InstallFolderGuessed);
+
+        var (id, _) = await Uninstall(s, "Host Plugin");
+
+        var row = Assert.Single(s.Leftovers(id).Items, i => i.Target is FileTarget f && f.Path.Equals(hostFolder, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(LeftoverReason.InstallFolder, row.Reason);
+        Assert.Equal(LeftoverLabel.Suspicious, row.Label);
+        Assert.False(row.DefaultSelected);
     }
 
     [Fact]

@@ -69,7 +69,8 @@ public class AppCatalogTests : IDisposable
             EnvironmentVariables = vars ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
             ProgramFiles = programFiles ?? @"C:\Program Files",
         };
-        var folders = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists);
+        var folders = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists,
+            new PersonalDataClassifier(env));
         var service = new ProtectionService(env, new SettingsStore(_settings));
         configure?.Invoke(service);
         return new AppCatalog(inventory, store ?? new FakeStore(), folders, lastUsed ?? (() => new LastUsedResolver(new NoUsage(), null)),
@@ -280,8 +281,58 @@ public class AppCatalogTests : IDisposable
         var app = Single(Make(new FakeInventory(entry), scan: tree.Scan()));
 
         Assert.Equal(folder, app.InstallFolder);
+        Assert.True(app.InstallFolderGuessed);
         Assert.Equal(600 * Mb, app.SizeBytes);
         Assert.Equal(SizeSource.Measured, app.SizeSource);
+    }
+
+    [Fact]
+    public void Catalog_OwnAndManifestFolders_AreNotGuessed()
+    {
+        var steamExe = Touch(@"Steam\steam.exe");
+        Dir(@"Steam\steamapps\common\" + R6Dir);
+        var apps = Make(new FakeInventory(Entry("Foo", Dir(@"Program Files\Foo")), SteamEntry(R6Id, "R6", null, steamExe)),
+            steam: Steam((R6Id, R6Dir, "5"))).Refresh().Apps;
+
+        Assert.All(apps, a => Assert.NotNull(a.InstallFolder));
+        Assert.All(apps, a => Assert.False(a.InstallFolderGuessed));
+    }
+
+    [Fact]
+    public void Catalog_ExeFolderInsideStorePackage_IsNotTaken()
+    {
+        // The classic entry's icon is a packaged exe: that folder is the Store package's.
+        var install = Dir(@"WindowsApps\Fam.App_1.0_x64__abc");
+        var icon = Touch(@"WindowsApps\Fam.App_1.0_x64__abc\app\fam.exe");
+        var pkg = new StorePackageInfo("Fam.App_1.0_x64__abc", "Fam.App_abc", "Fam App", null, null, install, null);
+        var entry = Entry("Fam Helper", uninstall: "\"C:\\x\\unins.exe\"") with { DisplayIcon = icon };
+
+        var row = Assert.Single(Make(new FakeInventory(entry), new FakeStore(pkg)).Refresh().Apps, a => a.Kind == AppKind.Classic);
+
+        Assert.Null(row.InstallFolder);
+        Assert.False(row.InstallFolderGuessed);
+    }
+
+    [Fact]
+    public async Task Catalog_BroadPackageFolder_NotMeasured()
+    {
+        // A package registered from a project folder (a marker inside) or a folder that is gone cannot be judged.
+        var project = Dir(@"src\MyApp\bin\AppX");
+        File.WriteAllText(Path.Combine(_t.Root, @"src\MyApp\.git"), "");
+        var gone = Path.Combine(_t.Root, @"WindowsApps\Gone_1.0_x64__abc");
+        var measured = new List<string>();
+        var sizes = new PackageSizes(Path.Combine(_t.Root, "paket-boyutlari.json"), p => { lock (measured) measured.Add(p); return 5 * Mb; });
+        var store = new FakeStore(new StorePackageInfo("MyApp_1.0_x64__abc", "MyApp_abc", "MyApp", null, null, project, null),
+            new StorePackageInfo("Gone_1.0_x64__abc", "Gone_abc", "Gone", null, null, gone, null));
+        var c = Make(new FakeInventory(), store, sizes: sizes);
+
+        c.Refresh();
+        await sizes.Idle.WaitAsync(TimeSpan.FromSeconds(10));
+        var apps = c.Refresh().Apps;
+
+        Assert.Empty(measured);
+        Assert.All(apps, a => Assert.Null(a.SizeBytes));
+        Assert.All(apps, a => Assert.Equal(SizeSource.Unknown, a.SizeSource));
     }
 
     [Fact]
@@ -581,7 +632,8 @@ public class AppCatalogTests : IDisposable
     {
         var foo = Dir(@"Program Files\Foo");
         var env = new FakeEnvironmentInfo();
-        var folders = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists);
+        var folders = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists,
+            new PersonalDataClassifier(env));
         var c = new AppCatalog(new FakeInventory(Entry("Foo", foo, estimated: Mb, scope: InstallScope.Machine)), new FakeStore(), folders,
             () => throw new InvalidOperationException(), new ProtectionService(env, new SettingsStore(_settings)),
             () => throw new InvalidOperationException(), () => throw new InvalidOperationException(),

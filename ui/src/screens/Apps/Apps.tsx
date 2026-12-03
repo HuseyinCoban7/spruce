@@ -9,7 +9,7 @@ import { tr } from '../../strings/tr'
 import { AppList } from './AppList'
 import { AppPanel } from './AppPanel'
 import { UninstallFlow } from './UninstallFlow'
-import { isUnused, sortApps, type AppsListResult, type Filter, type SortKey } from './types'
+import { isUnused, knownSize, sortApps, type AppsListResult, type Filter, type SortKey } from './types'
 
 const DEFAULT_MONTHS = 6
 const NO_ICONS: Record<string, string> = {}
@@ -146,7 +146,9 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
 
   const summary = useMemo(() => {
     const idle = apps.filter((a) => isUnused(a, months, now))
-    return tr.apps.summary(apps.length, idle.length, months, idle.reduce((sum, a) => sum + (a.sizeBytes ?? 0), 0))
+    // Only sizes somebody measured or estimated; none known leaves the figure out rather than showing 0 B.
+    const sizes = idle.map(knownSize).filter((s): s is number => s !== null)
+    return tr.apps.summary(apps.length, idle.length, months, sizes.length > 0 ? sizes.reduce((sum, s) => sum + s, 0) : null)
   }, [apps, months, now])
 
   // A reload may drop the selected program (uninstalled elsewhere): the panel then shows nothing.

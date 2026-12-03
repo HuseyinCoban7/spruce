@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using PcCleaner.Core.Apps;
+using PcCleaner.Core.Safety;
 using PcCleaner.Core.Suggestions;
 using PcCleaner.Core.Tests.Fakes;
 
@@ -25,11 +26,17 @@ public class InstallFolderResolverTests : IDisposable
             ProgramData = P("ProgramData"),
             ProgramFiles = _pf,
             ProgramFilesX86 = P("Program Files (x86)"),
+            KnownFolders = new Dictionary<KnownFolder, string>
+            {
+                [KnownFolder.Downloads] = P(@"Users\u\Downloads"),
+                [KnownFolder.Desktop] = P(@"Users\u\Desktop"),
+            },
         };
         foreach (var d in new[] { @"Program Files\Discord", @"Program Files\Foo Bar\bin", @"Program Files\Common Files\Setup",
                      @"Program Files\Other\bin", @"Windows\Installer" })
             Directory.CreateDirectory(P(d));
-        _resolver = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists);
+        _resolver = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists,
+            new PersonalDataClassifier(env));
     }
 
     public void Dispose() => _t.Dispose();
@@ -133,6 +140,18 @@ public class InstallFolderResolverTests : IDisposable
     {
         var steam = Touch(@"Program Files\Steam\steam.exe");
         Assert.Null(_resolver.ExeFolder(SteamEntry(steam + ",0", $"\"{steam}\" steam://uninstall/359550")));
+    }
+
+    [Fact]
+    public void ExeFolder_PersonalFolders_AreNotGuessed()
+    {
+        // A portable tool run from Downloads or the Desktop: those folders hold the user's own files.
+        var downloads = Touch(@"Users\u\Downloads\tool.exe");
+        var nested = Touch(@"Users\u\Downloads\Tool 1.2\tool.exe");
+        var desktop = Touch(@"Users\u\Desktop\Game\game.exe");
+
+        foreach (var exe in new[] { downloads, nested, desktop })
+            Assert.Null(_resolver.ExeFolder(Entry("Tool", icon: exe, uninstall: $"\"{exe}\" /uninstall")));
     }
 
     [Fact]

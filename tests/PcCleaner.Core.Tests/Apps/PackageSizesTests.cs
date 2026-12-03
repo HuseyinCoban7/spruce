@@ -75,6 +75,28 @@ public sealed class PackageSizesTests : IDisposable
     }
 
     [Fact]
+    public async Task PackageSizes_OversizedCacheFile_IsIgnored()
+    {
+        // Valid JSON, but past the 4 MB cap: read as an empty cache.
+        File.WriteAllText(Cache, "{\"" + Paint + "\": 5}" + new string(' ', 4 * 1024 * 1024));
+        var sizes = new PackageSizes(Cache, _ => 7L);
+
+        Assert.Equal(7L, await GetMeasured(sizes, Paint, PaintFolder));
+    }
+
+    [Fact]
+    public async Task PackageSizes_Save_LeavesOnlyTheCacheFile()
+    {
+        File.WriteAllText(Cache + ".tmp", "a stale temp file of an older build");
+        var sizes = new PackageSizes(Cache, _ => 7L);
+
+        await GetMeasured(sizes, Paint, PaintFolder);
+
+        Assert.Equal([Cache, Cache + ".tmp"], Directory.GetFiles(_t.Root).Order(StringComparer.OrdinalIgnoreCase));
+        Assert.Equal(7L, new PackageSizes(Cache, _ => null).Get(Paint, PaintFolder));
+    }
+
+    [Fact]
     public async Task PackageSizes_NoFolder_NothingMeasured()
     {
         var sizes = new PackageSizes(Cache, _ => throw new InvalidOperationException("must not measure"));
@@ -84,7 +106,7 @@ public sealed class PackageSizesTests : IDisposable
     }
 
     [Fact]
-    public void PackageSizes_NonFixed_ReturnsNull()
+    public void MeasureFolder_NonFixedDrive_IsNull()
     {
         _t.File(@"pkg\a.dat", 1000);
 

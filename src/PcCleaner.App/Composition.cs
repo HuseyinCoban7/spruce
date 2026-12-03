@@ -23,7 +23,7 @@ internal static class Composition
         RegistryUninstallInventory inventory, WinRtStorePackages store, ShellLinkReader shortcuts,
         Func<ScanResult?> lastScan, Func<bool> isElevated, Func<bool> isOtherAccount, PackageSizes? packageSizes = null) =>
         new(inventory, store,
-            new InstallFolderResolver(new BroadLocations(env, FreshMarkers(env)), File.Exists),
+            new InstallFolderResolver(new BroadLocations(env, FreshMarkers(env)), File.Exists, new PersonalDataClassifier(env)),
             // The Prefetch folder is readable only by administrators.
             () => new LastUsedResolver(new UserAssistReader(shortcuts),
                 isElevated() ? new PrefetchReader(Path.Combine(env.WindowsDir, "Prefetch")) : null),

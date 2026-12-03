@@ -626,6 +626,21 @@ public class LeftoverScannerTests : IDisposable
     }
 
     [Fact]
+    public void Scan_GuessedInstallFolder_SuspiciousNotPreselected()
+    {
+        // R12: a folder guessed from the icon / uninstaller exe may be another program's: listed, never preselected.
+        var folder = Dir(Path.Combine(Local, "Discord"));
+        FileAt(Path.Combine(folder, "x.dll"), 5000);
+
+        var item = At(Scan(Snap(folder) with { InstallFolderGuessed = true }), folder);
+
+        Assert.Equal(LeftoverLabel.Suspicious, item.Label);
+        Assert.Equal(LeftoverReason.InstallFolder, item.Reason);
+        Assert.True(item.Selectable);
+        Assert.False(item.DefaultSelected);
+    }
+
+    [Fact]
     public void Scan_InstallFolderInPersonalFolder_NotPreselected()
     {
         var docs = Dir(Path.Combine(Docs, "Stuff"));

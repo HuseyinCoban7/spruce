@@ -100,6 +100,14 @@ public class SnapshotBuilderTests : IDisposable
     }
 
     [Fact]
+    public void Build_CarriesGuessedFolder()
+    {
+        const string folder = @"C:\Apps\Foo";
+        Assert.True(Builder().Build(App(folder) with { InstallFolderGuessed = true }).InstallFolderGuessed);
+        Assert.False(Builder().Build(App(folder)).InstallFolderGuessed);
+    }
+
+    [Fact]
     public void Build_NoInstallFolder_ListsEmpty()
     {
         var lnk = _tree.File(@"Desktop\Foo.lnk", 1);

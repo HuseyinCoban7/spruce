@@ -36,6 +36,8 @@ public sealed class UninstallRig : IDisposable
     public Func<RemainingPrograms> Remaining { get; set; } = () => new RemainingPrograms([], true);
     /// <summary>The session store's clock; a throwing clock makes every session read fail.</summary>
     public Func<DateTime> SessionClock { get; set; } = () => DateTime.UtcNow;
+    /// <summary>Which uninstaller exes the runner accepts as present; by default only <see cref="UninstallExe"/>.</summary>
+    public Func<string, bool> UninstallerExists { get; set; } = p => p == UninstallExe;
     public string SessionsDir => P("sessions");
     public List<(string Name, object Data)> Events { get; } = [];
 
@@ -93,7 +95,7 @@ public sealed class UninstallRig : IDisposable
     public AppCatalog Catalog(Func<ScanResult?>? lastScan = null)
     {
         var markers = new LiveMarkers(Tree.Root, new BroadMarkerRoots(Env));
-        var folders = new InstallFolderResolver(new BroadLocations(Env, markers), File.Exists);
+        var folders = new InstallFolderResolver(new BroadLocations(Env, markers), File.Exists, new PersonalDataClassifier(Env));
         return new AppCatalog(Inventory, Store, folders, () => new LastUsedResolver(new NoUsage(), null), Protection, () => Env,
             lastScan ?? (() => null), () => Elevated, () => OtherAccount);
     }
@@ -106,7 +108,7 @@ public sealed class UninstallRig : IDisposable
         var shortcuts = new NoShortcuts();
         var personal = new PersonalDataClassifier(Env);
         var snapshots = new SnapshotBuilder(shortcuts, new NoStartup(), services, tasks, Env, () => DateTime.UtcNow);
-        var runner = new UninstallerRunner(Launcher, Inventory, Store, Env.WindowsDir, p => p == UninstallExe, (_, _) => Task.CompletedTask);
+        var runner = new UninstallerRunner(Launcher, Inventory, Store, Env.WindowsDir, UninstallerExists, (_, _) => Task.CompletedTask);
         LeftoverScanner ScannerFor(bool elevated)
         {
             ScannerCalls++;

@@ -9,6 +9,8 @@ namespace PcCleaner.Core.Apps;
 /// </summary>
 public sealed class PackageSizes
 {
+    private const long MaxCacheBytes = 4 * 1024 * 1024;
+
     private readonly string _cacheFile;
     private readonly Func<string, long?> _measure;
     private readonly object _gate = new();
@@ -47,7 +49,7 @@ public sealed class PackageSizes
         }
     }
 
-    /// <summary>Completes when the measurements queued so far are done and saved.</summary>
+    /// <summary>Test seam: completes when the measurements queued so far are done and saved. The app never waits on it.</summary>
     public Task Idle
     {
         get { lock (_gate) return _worker; }
@@ -101,7 +103,9 @@ public sealed class PackageSizes
         var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
         try
         {
-            if (!File.Exists(file)) return sizes;
+            var info = new FileInfo(file);
+            // Larger than any real cache (a few KB): treated as empty, like a corrupt one.
+            if (!info.Exists || info.Length > MaxCacheBytes) return sizes;
             var read = JsonSerializer.Deserialize<Dictionary<string, long>>(File.ReadAllText(file));
             foreach (var (name, bytes) in read ?? [])
                 if (!string.IsNullOrWhiteSpace(name) && bytes >= 0) sizes[name] = bytes;
@@ -117,9 +121,18 @@ public sealed class PackageSizes
             string json;
             lock (_gate) json = JsonSerializer.Serialize(_sizes);
             Directory.CreateDirectory(Path.GetDirectoryName(_cacheFile)!);
-            var temp = _cacheFile + ".tmp";
-            File.WriteAllText(temp, json);
-            File.Move(temp, _cacheFile, overwrite: true);
+            var temp = _cacheFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+                using (var writer = new StreamWriter(stream))
+                    writer.Write(json);
+                File.Move(temp, _cacheFile, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
         }
         catch (Exception) { /* not saved: measured again next session */ }
     }

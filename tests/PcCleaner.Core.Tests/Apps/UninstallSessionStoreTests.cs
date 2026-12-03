@@ -74,6 +74,26 @@ public class UninstallSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void SessionStore_RoundTripsGuessedFolder_OldFilesAreNotGuessed()
+    {
+        var store = Store();
+        var id = UninstallSessionStore.NewId();
+        store.Save(Session(id, Now) with { Snapshot = Snap() with { InstallFolderGuessed = true } });
+        Assert.True(store.Load(id)!.Snapshot.InstallFolderGuessed);
+
+        // A session saved before the field existed.
+        var old = UninstallSessionStore.NewId();
+        store.Save(Session(old, Now));
+        var file = Path.Combine(_dir, old + ".json");
+        var text = File.ReadAllText(file);
+        Assert.Contains("installfolderguessed", text, StringComparison.OrdinalIgnoreCase);
+        File.WriteAllText(file, System.Text.RegularExpressions.Regex.Replace(text, @",?\s*""InstallFolderGuessed""\s*:\s*false", "",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant));
+        Assert.DoesNotContain("installfolderguessed", File.ReadAllText(file), StringComparison.OrdinalIgnoreCase);
+        Assert.False(store.Load(old)!.Snapshot.InstallFolderGuessed);
+    }
+
+    [Fact]
     public void SessionStore_WritesEnumsAsText()
     {
         var id = UninstallSessionStore.NewId();
