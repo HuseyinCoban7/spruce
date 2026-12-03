@@ -74,7 +74,11 @@ public sealed class AppCatalog(
 
             // Merged before ids are given: one row, one id, whatever number of registrations it stands for.
             try { drafts = [.. AppMerger.Merge(drafts, folders.IsBroad)]; }
-            catch (Exception) { /* merging failed: every registration keeps its own row, nothing is hidden */ }
+            catch (Exception e)
+            {
+                // Merging failed: every registration keeps its own row, nothing is hidden.
+                System.Diagnostics.Debug.WriteLine($"App merge failed: {e}");
+            }
 
             var older = DevToolVersions.OlderIds(drafts.Select((d, i) => (i.ToString(), d.Name, d.Version)));
             var apps = new List<AppRecord>(drafts.Count);

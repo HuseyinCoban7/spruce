@@ -47,7 +47,7 @@ public sealed class WinRtStorePackages : IStorePackages
                         p.Id.FullName, p.Id.FamilyName, name, Safe(() => p.PublisherDisplayName),
                         $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}",
                         Safe(() => p.InstalledPath), Safe(() => (DateTime?)p.InstalledDate.LocalDateTime),
-                        Safe(() => p.SignatureKind == PackageSignatureKind.Developer)));
+                        DeveloperSigned(() => p.SignatureKind)));
                 }
                 catch (Exception) { /* unreadable package: skip */ }
             }
@@ -88,6 +88,10 @@ public sealed class WinRtStorePackages : IStorePackages
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { return (false, ex.Message); }
     }
+
+    /// <summary>True only for a readable Developer signature: an unreadable package is never merged into another row.</summary>
+    internal static bool DeveloperSigned(Func<PackageSignatureKind> signatureKind) =>
+        Safe(() => signatureKind() == PackageSignatureKind.Developer);
 
     private static string DisplayNameOf(Package p)
     {

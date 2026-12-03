@@ -15,8 +15,8 @@ public sealed record SiblingInfo(string Name, AppKind Kind, UninstallKeyRef? Key
 /// <para>Rule B: a Developer-signed Store package (the identity package a classic program registers, e.g. for its context
 /// menu) joins the classic entry of the same publisher whose name equals it or starts with it.</para>
 /// <para>Never merged: different folders, a different version or bitness, PC Cleaner itself. The row is the keeper's (name,
-/// uninstaller, blocked reason, protection); the others are listed in <see cref="AppRecord.AlsoRegisteredAs"/>. Sizes are
-/// never added up.</para>
+/// uninstaller, blocked reason, protection; a sibling's protection when the keeper has none); the others are listed in
+/// <see cref="AppRecord.AlsoRegisteredAs"/>. Sizes are never added up.</para>
 /// </summary>
 public static partial class AppMerger
 {
@@ -69,7 +69,10 @@ public static partial class AppMerger
             .ToList();
     }
 
-    /// <summary>The keeper with the others as siblings, its own size (or a classic sibling's) and the newest last use.</summary>
+    /// <summary>
+    /// The keeper with the others as siblings, its own size (or a classic sibling's), its own protection (or the first
+    /// sibling's: merging never drops one) and the newest last use.
+    /// </summary>
     private static AppRecord Merged(IReadOnlyList<AppRecord> records, List<int> members)
     {
         var keeper = members.OrderBy(m => Rank(records[m])).ThenBy(m => m).First();
@@ -89,6 +92,7 @@ public static partial class AppMerger
         {
             SizeBytes = size,
             SizeSource = source,
+            Protection = k.Protection ?? others.Select(o => o.Protection).FirstOrDefault(p => p is not null),
             LastUsedUtc = members.Select(m => records[m].LastUsedUtc).Max(),
             AlsoRegisteredAs = others.Select(o => new SiblingInfo(o.Name, o.Kind, o.Entry?.Key, o.Package?.FamilyName)).ToList(),
         };
@@ -113,11 +117,16 @@ public static partial class AppMerger
         catch (Exception) { return null; } // cannot be judged: not merged
     }
 
-    /// <summary>False when both name a version (or bitness) and they differ: VC++ x86 / x64, Python 3.12 / 3.13.</summary>
+    /// <summary>False when both state a version and they differ, or <see cref="SameNamedEdition"/> is false.</summary>
     private static bool Compatible(AppRecord a, AppRecord b) =>
-        !Differ(a.Version?.Trim(), b.Version?.Trim())
-        && !Differ(Bitness(a.Name), Bitness(b.Name))
-        && !Differ(NameVersion(a.Name), NameVersion(b.Name));
+        !Differ(a.Version?.Trim(), b.Version?.Trim()) && SameNamedEdition(a, b);
+
+    /// <summary>
+    /// False when both names state a bitness or a dotted version and they differ: VC++ x86 / x64, Python 3.12 / 3.13. Rule B uses
+    /// only this: an identity package's own version (1.0.0.0) says nothing about the program's.
+    /// </summary>
+    private static bool SameNamedEdition(AppRecord a, AppRecord b) =>
+        !Differ(Bitness(a.Name), Bitness(b.Name)) && !Differ(NameVersion(a.Name), NameVersion(b.Name));
 
     private static bool Differ(string? a, string? b) =>
         !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) && !a.Equals(b, StringComparison.OrdinalIgnoreCase);
@@ -127,7 +136,11 @@ public static partial class AppMerger
 
     private static string? NameVersion(string name) => DottedVersion().Match(name) is { Success: true } m ? m.Value : null;
 
-    /// <summary>The first classic entry of the package's publisher whose name equals the package's, else whose name starts with it (or the reverse).</summary>
+    /// <summary>
+    /// The first classic entry of the package's publisher and edition whose name equals the package's, else whose name starts
+    /// with it. Never the reverse: a longer package name ("Microsoft Edge Game Assist", "Python Install Manager") is another
+    /// product of the same publisher.
+    /// </summary>
     private static int? ClassicOf(IReadOnlyList<AppRecord> records, int store)
     {
         var s = records[store];
@@ -139,11 +152,11 @@ public static partial class AppMerger
         for (var i = 0; i < records.Count; i++)
         {
             var c = records[i];
-            if (c.Kind != AppKind.Classic || c.Entry is null || c.Blocked == BlockedReason.Self || Publisher(c.Publisher) != publisher) continue;
+            if (c.Kind != AppKind.Classic || c.Entry is null || c.Blocked == BlockedReason.Self || Publisher(c.Publisher) != publisher
+                || !SameNamedEdition(c, s)) continue;
             var classicNames = Names(c.Name, publisher);
             if (classicNames.Any(n => storeNames.Contains(n))) return i;
-            if (prefix is null && classicNames.Any(n => storeNames.Any(m => n.StartsWith(m + " ", StringComparison.Ordinal)
-                                                                             || m.StartsWith(n + " ", StringComparison.Ordinal))))
+            if (prefix is null && classicNames.Any(n => storeNames.Any(m => n.StartsWith(m + " ", StringComparison.Ordinal))))
                 prefix = i;
         }
         return prefix;

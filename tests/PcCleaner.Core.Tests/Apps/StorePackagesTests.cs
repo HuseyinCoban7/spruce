@@ -1,3 +1,4 @@
+using Windows.ApplicationModel;
 using PcCleaner.Core.Apps;
 
 namespace PcCleaner.Core.Tests.Apps;
@@ -43,6 +44,16 @@ public class StorePackagesTests
         Assert.False(operation.Task.IsCompleted);
         operation.SetResult(7);
         Assert.Equal(7, await operation.Task);
+    }
+
+    [Fact]
+    public void DeveloperSigned_OnlyDeveloperKind_UnreadableIsFalse()
+    {
+        Assert.True(WinRtStorePackages.DeveloperSigned(() => PackageSignatureKind.Developer));
+        Assert.False(WinRtStorePackages.DeveloperSigned(() => PackageSignatureKind.Store));
+        Assert.False(WinRtStorePackages.DeveloperSigned(() => PackageSignatureKind.Enterprise));
+        // Unreadable: never merged into another row.
+        Assert.False(WinRtStorePackages.DeveloperSigned(() => throw new InvalidOperationException("unreadable")));
     }
 
     [Fact]

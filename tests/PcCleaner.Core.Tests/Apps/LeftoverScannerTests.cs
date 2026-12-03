@@ -736,9 +736,14 @@ public class LeftoverScannerTests : IDisposable
         _reg.AddKey(RegistryHive.LocalMachine, nested, ("DisplayName", "B"));
         var users = new SiblingInfo("U", AppKind.Classic, new UninstallKeyRef(RegistryHive.Users, RegistryView.Registry64,
             @"S-1-5-21\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\U"), null);
+        // A valid entry, but in the Default view (only 64- and 32-bit views are named explicitly).
+        var defaultView = WowUninstall + @"\DefaultView";
+        _reg.AddKey(RegistryHive.LocalMachine, defaultView, ("DisplayName", "D"));
+        var defaultViewSibling = new SiblingInfo("D", AppKind.Classic, new UninstallKeyRef(RegistryHive.LocalMachine, RegistryView.Default,
+            defaultView), null);
 
         var items = Scan(Snap(siblings: [ClassicSibling("Renamed", renamed), ClassicSibling("Gone", gone),
-            ClassicSibling("X", outside), ClassicSibling("B", nested), users]));
+            ClassicSibling("X", outside), ClassicSibling("B", nested), users, defaultViewSibling]));
 
         Assert.DoesNotContain(items, i => i.Reason == LeftoverReason.SiblingEntry);
     }

@@ -78,16 +78,27 @@ public class AppMergerTests
     }
 
     [Fact]
-    public void Merge_KeeperKeepsItsOwnBlockedAndProtection()
+    public void Merge_KeeperKeepsItsOwnBlocked_ProtectionNeverDropped()
     {
+        var devTool = new AppProtection(ProtectionReason.DevTool, "Dev tool", []);
         var protectedSibling = Classic("Sib", FcFolder, uninstall: null, key: "Sib", blocked: BlockedReason.NoUninstaller)
-            with { Protection = new AppProtection(ProtectionReason.DevTool, "Dev tool", []) };
+            with { Protection = devTool };
         var keeper = Classic("Keep", FcFolder, key: "Keep", blocked: BlockedReason.NeedsAdmin);
 
         var row = Assert.Single(Merge(protectedSibling, keeper));
 
         Assert.Equal(BlockedReason.NeedsAdmin, row.Blocked);
-        Assert.Null(row.Protection);
+        Assert.Equal(devTool, row.Protection); // the keeper has none: the sibling's is kept
+    }
+
+    [Fact]
+    public void Merge_KeeperProtectionWinsOverSiblings()
+    {
+        var keeperRule = new AppProtection(ProtectionReason.EnvironmentVariable, "PATH", ["PATH"]);
+        var first = Classic("A", FcFolder, uninstall: null, key: "A") with { Protection = new AppProtection(ProtectionReason.DevTool, "Dev tool", []) };
+        var keeper = Classic("Keep", FcFolder, key: "Keep") with { Protection = keeperRule };
+
+        Assert.Equal(keeperRule, Assert.Single(Merge(first, keeper)).Protection);
     }
 
     [Fact]
@@ -204,6 +215,30 @@ public class AppMergerTests
     }
 
     [Fact]
+    public void Merge_DeveloperStorePackage_LongerThanClassicName_NotMerged()
+    {
+        // The Store name may only be the shorter one: a longer package name is another product of the same publisher.
+        var edge = Classic("Microsoft Edge", @"C:\Apps\Edge", key: "Edge", publisher: "Microsoft Corporation");
+        Assert.Equal(2, Merge(edge, Store("Microsoft Edge Game Assist", "Microsoft.Edge.GameAssist_abc", "Microsoft Corporation")).Count);
+
+        var python = Classic("Python 3.13.5 (64-bit)", @"C:\Users\u\AppData\Local\Programs\Python\Python313", key: "py313",
+            publisher: "Python Software Foundation", version: "3.13.5150.0", hive: RegistryHive.CurrentUser);
+        Assert.Equal(2, Merge(python, Store("Python Install Manager", "PythonSoftwareFoundation.PythonManager_abc",
+            "Python Software Foundation")).Count);
+    }
+
+    [Fact]
+    public void Merge_DeveloperStorePackage_DifferentNameVersionOrBitness_NotMerged()
+    {
+        var python = Classic("Python 3.13.5 (64-bit)", @"C:\Users\u\AppData\Local\Programs\Python\Python313", key: "py313",
+            publisher: "Python Software Foundation", version: "3.13.5150.0", hive: RegistryHive.CurrentUser);
+        Assert.Equal(2, Merge(python, Store("Python 3.12", "PythonSoftwareFoundation.Python.3.12_abc", "Python Software Foundation")).Count);
+
+        var tool = Classic("Tool (x86)", @"C:\Apps\Tool", key: "Tool", publisher: "Pub");
+        Assert.Equal(2, Merge(tool, Store("Tool (x64)", "Tool_abc", "Pub")).Count);
+    }
+
+    [Fact]
     public void Merge_DeveloperStorePackage_PrefersExactNameOverPrefix()
     {
         var webView = Classic("Microsoft Edge WebView2 Runtime", @"C:\Apps\WebView2", key: "WebView2", publisher: "Microsoft Corporation");
@@ -282,6 +317,6 @@ public class AppMergerTests
     {
         var a = Classic("Alpha", @"C:\Apps\A", key: "a");
 
-        Assert.Equal(a, Assert.Single(Merge(a)));
+        Assert.Same(a, Assert.Single(Merge(a)));
     }
 }
