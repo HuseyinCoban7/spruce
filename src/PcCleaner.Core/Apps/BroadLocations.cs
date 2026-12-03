@@ -25,7 +25,15 @@ public sealed class BroadLocations
         _windows = Normalize([env.WindowsDir]).FirstOrDefault();
     }
 
-    public bool IsBroad(string path)
+    public bool IsBroad(string path) => Judge(path, ancestors: true);
+
+    /// <summary>
+    /// As <see cref="IsBroad"/>, but judges only the folder itself: no project marker is looked for above it (R13). For a Store
+    /// package folder, whose parent (WindowsApps) a standard user cannot list: an unlistable parent must not make it broad.
+    /// </summary>
+    public bool IsBroadItself(string path) => Judge(path, ancestors: false);
+
+    private bool Judge(string path, bool ancestors)
     {
         try
         {
@@ -33,6 +41,7 @@ public sealed class BroadLocations
             if (PathUtil.IsDriveRoot(n)) return true;
             if (_exact.Any(r => r.Equals(n, StringComparison.OrdinalIgnoreCase))) return true;
             if (_windows is not null && PathUtil.IsSameOrUnder(n, _windows)) return true;
+            if (!ancestors) return !Directory.Exists(n) || _markers.InSelf(n);
             return _markers.InSelf(n) || _markers.AnyInAncestors(n, isFile: false);
         }
         catch (Exception)

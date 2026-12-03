@@ -62,15 +62,15 @@ public class AppCatalogTests : IDisposable
     private AppCatalog Make(IUninstallInventory inventory, IStorePackages? store = null, ScanResult? scan = null,
         bool elevated = false, bool other = false, IReadOnlyDictionary<string, string>? vars = null, string? programFiles = null,
         Action<ProtectionService>? configure = null, Func<LastUsedResolver>? lastUsed = null, string? selfFolder = null,
-        Func<SteamLibrary>? steam = null, PackageSizes? sizes = null)
+        Func<SteamLibrary>? steam = null, PackageSizes? sizes = null, Func<string, bool>? holdsMarker = null)
     {
         var env = new FakeEnvironmentInfo
         {
             EnvironmentVariables = vars ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
             ProgramFiles = programFiles ?? @"C:\Program Files",
         };
-        var folders = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env))), File.Exists,
-            new PersonalDataClassifier(env));
+        var folders = new InstallFolderResolver(new BroadLocations(env, new LiveMarkers(_t.Root, new BroadMarkerRoots(env), holdsMarker)),
+            File.Exists, new PersonalDataClassifier(env));
         var service = new ProtectionService(env, new SettingsStore(_settings));
         configure?.Invoke(service);
         return new AppCatalog(inventory, store ?? new FakeStore(), folders, lastUsed ?? (() => new LastUsedResolver(new NoUsage(), null)),
@@ -314,11 +314,32 @@ public class AppCatalogTests : IDisposable
     }
 
     [Fact]
+    public async Task Catalog_PackageFolderUnderUnlistableParent_IsMeasured()
+    {
+        // R13: a standard user cannot list WindowsApps. Only the package folder itself is judged, never its parents.
+        var windowsApps = Dir("WindowsApps");
+        var install = Dir(@"WindowsApps\Microsoft.Paint_11.0_x64__8wekyb3d8bbwe");
+        var pkg = new StorePackageInfo("Microsoft.Paint_11.0_x64__8wekyb3d8bbwe", "Microsoft.Paint_8wekyb3d8bbwe", "Paint", "Microsoft",
+            "11.0.0.0", install, null);
+        var sizes = new PackageSizes(Path.Combine(_t.Root, "paket-boyutlari.json"), _ => 420 * Mb);
+        // Stub listing: the parent cannot be listed (counts as "may hold a marker"); the package folder holds none.
+        var c = Make(new FakeInventory(), new FakeStore(pkg), sizes: sizes,
+            holdsMarker: d => d.Equals(windowsApps, StringComparison.OrdinalIgnoreCase));
+
+        c.Refresh();
+        await sizes.Idle.WaitAsync(TimeSpan.FromSeconds(10));
+        var paint = Single(c);
+
+        Assert.Equal(420 * Mb, paint.SizeBytes);
+        Assert.Equal(SizeSource.Measured, paint.SizeSource);
+    }
+
+    [Fact]
     public async Task Catalog_BroadPackageFolder_NotMeasured()
     {
         // A package registered from a project folder (a marker inside) or a folder that is gone cannot be judged.
-        var project = Dir(@"src\MyApp\bin\AppX");
-        File.WriteAllText(Path.Combine(_t.Root, @"src\MyApp\.git"), "");
+        var project = Dir(@"src\MyApp\AppX");
+        File.WriteAllText(Path.Combine(project, ".git"), "");
         var gone = Path.Combine(_t.Root, @"WindowsApps\Gone_1.0_x64__abc");
         var measured = new List<string>();
         var sizes = new PackageSizes(Path.Combine(_t.Root, "paket-boyutlari.json"), p => { lock (measured) measured.Add(p); return 5 * Mb; });

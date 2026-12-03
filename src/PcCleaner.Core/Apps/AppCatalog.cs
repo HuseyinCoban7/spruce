@@ -190,13 +190,14 @@ public sealed class AppCatalog(
         var folder = string.IsNullOrWhiteSpace(p.InstalledLocation) ? null : p.InstalledLocation;
         var exes = ExeFinder.Find(folder);
         // The installed size (spec §2.3): the package folder, from the scan tree (an elevated scan reaches WindowsApps) or
-        // measured directly, unless it cannot be judged (broad: missing, a project, a shared root). The app's data under
+        // measured directly, unless the folder itself cannot be judged (missing, a project, a shared root; its parents are not
+        // looked at: a standard user cannot list WindowsApps, R13). The app's data under
         // Packages\<family> is not added.
         long? size = null;
         var source = SizeSource.Unknown;
         if (folder is not null && root is not null && TreeQueries.Find(root, folder) is { } own)
             (size, source) = (own.SizeBytes, SizeSource.Measured);
-        else if (folder is not null && packageSizes is not null && !folders.IsBroad(folder) && packageSizes.Get(p.FullName, folder) is { } bytes)
+        else if (folder is not null && packageSizes is not null && !folders.IsBroadItself(folder) && packageSizes.Get(p.FullName, folder) is { } bytes)
             (size, source) = (bytes, SizeSource.Measured);
 
         return new AppRecord("", AppKind.Store, p.DisplayName, p.Publisher, p.Version, InstallScope.User,

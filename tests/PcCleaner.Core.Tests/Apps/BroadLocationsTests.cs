@@ -85,4 +85,33 @@ public class BroadLocationsTests : IDisposable
         Assert.True(_broad.IsBroad(P(@"Program Files\Proj")));
         Assert.True(_broad.IsBroad(P(@"Program Files\Proj\sub\deep")));
     }
+    [Fact]
+    public void BroadItself_IgnoresAncestors_IsBroadStillWalksThem()
+    {
+        // R13: a parent that cannot be listed (stub: "may hold a marker") makes IsBroad true, never IsBroadItself.
+        var parent = P("WindowsApps");
+        var package = Directory.CreateDirectory(P("WindowsApps/Paint_11_x64__8we")).FullName;
+        var broad = new BroadLocations(_env, new LiveMarkers(_t.Root, new BroadMarkerRoots(_env),
+            d => d.Equals(parent, StringComparison.OrdinalIgnoreCase)));
+
+        Assert.True(broad.IsBroad(package));
+        Assert.False(broad.IsBroadItself(package));
+    }
+
+    [Fact]
+    public void BroadItself_RootsListsMarkersAndMissing()
+    {
+        Directory.CreateDirectory(P("Program Files/Proj/.git"));
+        Directory.CreateDirectory(P("Program Files/Proj/sub"));
+
+        Assert.True(_broad.IsBroadItself("C:/"));
+        Assert.True(_broad.IsBroadItself(_env.ProgramFiles));
+        Assert.True(_broad.IsBroadItself(_env.LocalAppData));
+        Assert.True(_broad.IsBroadItself(P("Windows/System32/x")));
+        Assert.True(_broad.IsBroadItself(P("Program Files/Proj")));     // marker in the folder itself
+        Assert.False(_broad.IsBroadItself(P("Program Files/Proj/sub"))); // a marker above does not count here
+        Assert.True(_broad.IsBroadItself(P("Program Files/Nope")));     // missing: cannot be judged
+        Assert.True(_broad.IsBroadItself("relative/dir"));
+        Assert.False(_broad.IsBroadItself(P("Program Files/Discord")));
+    }
 }
