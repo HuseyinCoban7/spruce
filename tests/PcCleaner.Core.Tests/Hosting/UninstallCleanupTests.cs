@@ -117,6 +117,29 @@ public class UninstallCleanupTests : IDisposable
     }
 
     [Fact]
+    public void WithDataDeletion_NotRequested_KeepsTheCleanupCode_DeletesNothing()
+    {
+        var called = false;
+        Assert.Equal(UninstallCleanup.Ok, UninstallCleanup.WithDataDeletion(UninstallCleanup.Ok, false, () => called = true));
+        Assert.False(called);
+    }
+
+    [Fact]
+    public void WithDataDeletion_Deleted_KeepsTheCleanupCode() =>
+        Assert.Equal(UninstallCleanup.Ok, UninstallCleanup.WithDataDeletion(UninstallCleanup.Ok, true, () => true));
+
+    // Fix round 1: the uninstaller logs a distinct code when the data folder was not (fully) deleted.
+    [Fact]
+    public void WithDataDeletion_NotDeleted_DistinctCode()
+    {
+        var code = UninstallCleanup.WithDataDeletion(UninstallCleanup.Ok, true, () => false);
+
+        Assert.Equal(UninstallCleanup.DataNotDeleted, code);
+        Assert.NotEqual(UninstallCleanup.Ok, code);
+        Assert.NotEqual(UninstallCleanup.UnsafeEnvironment, code);
+    }
+
+    [Fact]
     public void Run_UnregisterFails_StillDeletesTaskAndReturnsZero()
     {
         _tasks.State = new TaskState(TaskPresence.Registered, "<x/>");

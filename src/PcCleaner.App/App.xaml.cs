@@ -139,7 +139,8 @@ public partial class App : Application
     /// <see cref="UninstallCleanup.UnsafeEnvironment"/>), and writes its log only into a checked data folder (spec §2.5 F3).
     /// An invalid data-dir override must not block the uninstall, so it falls back to the default folder (only the log goes
     /// there). With <c>--delete-data</c> (the user's yes to the data question) the default data folder is emptied except
-    /// Yedekler, through pinned no-follow handles (<see cref="UninstallData"/>). Otherwise exits 0.
+    /// Yedekler, through pinned no-follow handles (<see cref="UninstallData"/>); if anything else is left the exit code is
+    /// <see cref="UninstallCleanup.DataNotDeleted"/>. Otherwise exits 0.
     /// </summary>
     private void RunUninstallCleanup(string? dataDir, string[] args)
     {
@@ -164,14 +165,13 @@ public partial class App : Application
                     // The log folder's pin and sentinel must be gone before the data folder is emptied.
                     ReleaseDataPins();
                 }
-                if (StartupArgs.IsUninstallDeleteData(args))
+                // Always the default folder (the old uninstaller ignored PCCLEANER_DATA_DIR too). Not fully deleted: exit
+                // UninstallCleanup.DataNotDeleted, which the uninstaller logs.
+                return UninstallCleanup.WithDataDeletion(result, StartupArgs.IsUninstallDeleteData(args), () =>
                 {
-                    // Always the default folder (the old uninstaller ignored PCCLEANER_DATA_DIR too).
                     using var identity = WindowsIdentity.GetCurrent();
-                    if (!UninstallData.DeleteExceptBackups(defaultDataDir, identity.User!.Value))
-                        System.Diagnostics.Debug.WriteLine("Uninstall: the data folder was not fully deleted");
-                }
-                return result;
+                    return UninstallData.DeleteExceptBackups(defaultDataDir, identity.User!.Value);
+                });
             });
         }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"Uninstall cleanup failed: {ex}"); }

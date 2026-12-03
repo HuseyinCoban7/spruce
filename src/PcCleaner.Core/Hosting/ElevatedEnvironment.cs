@@ -27,16 +27,23 @@ public static class ElevatedEnvironment
 
     /// <summary>
     /// The first variable that loads foreign code into a .NET process (a profiler, a startup hook, extra dependencies),
-    /// or null. They act before managed code runs, so the elevated copy can only refuse to go on.
+    /// or null. They act before managed code runs, so the elevated copy can only refuse to go on. A profiler switch is off
+    /// only when it is blank or exactly <c>0</c> after trimming. The uninstaller (<c>FirstDangerousVariable</c> in
+    /// installer\PCCleaner.iss, R32) applies the same rules to the same variables in the same order: keep them in step.
     /// </summary>
     public static string? FirstDangerous(Func<string, string?> getEnv)
     {
         foreach (var name in ProfilerSwitches)
-            if (getEnv(name)?.Trim() is { Length: > 0 } v && v != "0") return name;
+            if (TrimBlanks(getEnv(name)) is { Length: > 0 } v && v != "0") return name;
         foreach (var name in CodePathVars)
-            if (!string.IsNullOrWhiteSpace(getEnv(name))) return name;
+            if (TrimBlanks(getEnv(name)).Length > 0) return name;
         return null;
     }
+
+    /// <summary>The characters trimmed as blank: space, tab, LF, VT, FF, CR (what the installer's Pascal check can match).</summary>
+    private static readonly char[] Blanks = [' ', '\t', '\n', '\v', '\f', '\r'];
+
+    private static string TrimBlanks(string? value) => value?.Trim(Blanks) ?? "";
 
     /// <summary>
     /// Clears <see cref="WebViewVars"/>, <see cref="DataDirectory.EnvVar"/> (the elevated copy always uses the default data

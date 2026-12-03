@@ -100,28 +100,79 @@ begin
     RemoveOldPerUserInstall();
 end;
 
+{ True for the characters ElevatedEnvironment trims as blank: space, tab, LF, VT, FF, CR. }
+function IsBlankChar(C: Char): Boolean;
+begin
+  Result := (C = ' ') or ((Ord(C) >= 9) and (Ord(C) <= 13));
+end;
+
+function TrimBlanks(const S: String): String;
+var
+  First, Last: Integer;
+begin
+  First := 1;
+  Last := Length(S);
+  while (First <= Last) and IsBlankChar(S[First]) do
+    First := First + 1;
+  while (Last >= First) and IsBlankChar(S[Last]) do
+    Last := Last - 1;
+  Result := Copy(S, First, Last - First + 1);
+end;
+
+{ R32: the elevated uninstaller's environment comes partly from HKCU\Environment, which the user can write. A profiler is
+  a native DLL that would load into the app as administrator before the app's own refusal could run, so the uninstaller
+  checks first. Same variables, order and rules as ElevatedEnvironment.FirstDangerous (keep them in step): a profiler
+  switch is off only when blank or exactly 0; any non-blank startup hook or extra dependencies count. '' when none. }
+function FirstDangerousVariable(): String;
+var
+  Value: String;
+begin
+  Result := '';
+  Value := TrimBlanks(GetEnv('CORECLR_ENABLE_PROFILING'));
+  if (Value <> '') and (Value <> '0') then
+    Result := 'CORECLR_ENABLE_PROFILING'
+  else
+  begin
+    Value := TrimBlanks(GetEnv('COR_ENABLE_PROFILING'));
+    if (Value <> '') and (Value <> '0') then
+      Result := 'COR_ENABLE_PROFILING'
+    else if TrimBlanks(GetEnv('DOTNET_STARTUP_HOOKS')) <> '' then
+      Result := 'DOTNET_STARTUP_HOOKS'
+    else if TrimBlanks(GetEnv('DOTNET_ADDITIONAL_DEPS')) <> '' then
+      Result := 'DOTNET_ADDITIONAL_DEPS';
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
+  Dangerous: String;
   Params: String;
   ResultCode: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin
-    { Asked before the files go: the app removes the data, so it must still be there. }
-    Params := '--uninstall-cleanup';
-    if (not UninstallSilent) and
-       (MsgBox('Geçmiş ve ayarlar da silinsin mi?' + #13#10 + #13#10 +
-               'Kaldırılan programların yedekleri (Yedekler klasörü) silinmez.',
-               mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
-      Params := Params + ' --delete-data';
-    { Removes the scheduled task and the notification keys, and after a yes the data folder except Yedekler, of the
-      account that confirmed UAC. It refuses (non-zero exit) when the environment would load foreign code into it. A
-      failure or a non-zero exit never blocks the uninstall. }
-    if not Exec(ExpandConstant('{app}\PcCleaner.App.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      Log('PC Cleaner cleanup could not start: ' + SysErrorMessage(ResultCode))
-    else if ResultCode <> 0 then
-      Log('PC Cleaner cleanup exit code ' + IntToStr(ResultCode));
-    { Fallback for when the exe cannot run the cleanup. The task may already be gone, so the result is ignored. }
+    { The app is never started then: no data question either, and the data stays (README). }
+    Dangerous := FirstDangerousVariable();
+    if Dangerous <> '' then
+      Log('PC Cleaner cleanup skipped for safety: ' + Dangerous + ' is set in the environment')
+    else
+    begin
+      { Asked before the files go: the app removes the data, so it must still be there. }
+      Params := '--uninstall-cleanup';
+      if (not UninstallSilent) and
+         (MsgBox('Geçmiş ve ayarlar da silinsin mi?' + #13#10 + #13#10 +
+                 'Kaldırılan programların yedekleri (Yedekler klasörü) silinmez.',
+                 mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
+        Params := Params + ' --delete-data';
+      { Removes the scheduled task and the notification keys, and after a yes the data folder except Yedekler, of the
+        account that confirmed UAC. Non-zero exit codes: 5 = refused (unsafe environment), 6 = the data folder was not
+        fully deleted. A failure or a non-zero exit never blocks the uninstall. }
+      if not Exec(ExpandConstant('{app}\PcCleaner.App.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+        Log('PC Cleaner cleanup could not start: ' + SysErrorMessage(ResultCode))
+      else if ResultCode <> 0 then
+        Log('PC Cleaner cleanup exit code ' + IntToStr(ResultCode));
+    end;
+    { Runs either way, also when the exe cannot run the cleanup. The task may already be gone, so the result is ignored. }
     Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "PC Cleaner zamanlanmış tarama" /F', '',
       SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;

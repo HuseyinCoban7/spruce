@@ -57,11 +57,12 @@ eklenir; masaüstü kısayolu isteğe bağlıdır (varsayılan kapalı). Son ekr
 
 **Eski kurulumdan geçiş:** Önceki sürümler kullanıcıya özel kuruluyordu (`%LOCALAPPDATA%\Programs\PC Cleaner`). Yeni setup onu
 bulursa önce kendisi sessizce kaldırır, sonra yenisini `C:\Program Files\PC Cleaner` altına kurar. Ayarlarınız, geçmişiniz ve
-yedekleriniz silinmez. Sessiz kaldırma zamanlanmış tarama görevini ve bildirim kayıtlarını siler: zamanlanmış tarama
-kullanıyorsanız Ayarlar'dan yeniden açın (Ayarlar "Görev eski bir konumu gösteriyor" diyorsa "Onar"a basın). Görev çubuğuna
-sabitlenmiş eski simge artık çalışmaz; kaldırıp Başlat menüsündeki yeni kısayoldan yeniden sabitleyin. Eski kurulum
-kaldırılamazsa (ya da UAC'yi başka bir yönetici hesabıyla onayladıysanız) setup yine de devam eder; eski "PC Cleaner"
-girdisini Ayarlar > Uygulamalar > Yüklü uygulamalar'dan elle kaldırın.
+yedekleriniz silinmez. Sessiz kaldırma zamanlanmış tarama görevini ve bildirim kayıtlarını siler; Ayarlar'da zamanlanmış tarama
+"Kapalı" görünür: kullanıyorsanız sıklığı yeniden seçin (Ayarlar "Görev eski bir konumu gösteriyor" diyorsa "Onar"a basın).
+Görev çubuğuna sabitlenmiş eski simge artık çalışmaz; kaldırıp Başlat menüsündeki yeni kısayoldan yeniden sabitleyin. Eski
+kurulum kaldırılamazsa (ya da UAC'yi başka bir yönetici hesabıyla onayladıysanız) setup yine de devam eder; eski "PC Cleaner"
+girdisini Ayarlar > Uygulamalar > Yüklü uygulamalar'dan elle kaldırın. Setup'ı sağ tıklayıp "Yönetici olarak çalıştır" ile
+başlatırsanız eski kullanıcıya özel kaldırıcı da yönetici olarak çalışır; setup'ı normal biçimde, çift tıklayarak başlatın.
 
 **Görev çubuğuna sabitleme:** Başlat menüsündeki "PC Cleaner" kısayoluna sağ tıklayıp "Görev çubuğuna sabitle"yi seçin
 ya da program açıkken görev çubuğundaki simgesine sağ tıklayıp sabitleyin. Sabitlenen simge, açık pencere ve bildirimler
@@ -79,8 +80,9 @@ kendisi yapar: veri klasörü bir bağlantıysa ya da başka bir hesaba aitse hi
 Kaldırıcı, UAC'yi onaylayan hesabın verisini temizler. UAC'yi başka bir yönetici hesabının parolasıyla onayladıysanız kendi veri
 klasörünüz (`C:\Users\<kullanıcı adınız>\AppData\Local\PCCleaner`) ve bildirim kayıtlarınız yerinde kalır; istemiyorsanız
 klasörü elle silin. Ortamda .NET'e dışarıdan kod yükleten bir değişken tanımlıysa (`DOTNET_STARTUP_HOOKS`,
-`DOTNET_ADDITIONAL_DEPS`, profil oluşturucu) temizlik güvenlik nedeniyle atlanır; program yine kaldırılır, zamanlanmış görev de
-silinir. PC Cleaner kendi Uygulamalar ekranından kendini kaldıramaz.
+`DOTNET_ADDITIONAL_DEPS`, `CORECLR_ENABLE_PROFILING` / `COR_ENABLE_PROFILING` profil oluşturucu) kaldırıcı güvenlik nedeniyle
+PC Cleaner'ı hiç çalıştırmaz: soru sorulmaz, geçmiş ve ayarlar silinmez ve bildirim kayıtları kalır; program yine kaldırılır,
+zamanlanmış görev de silinir. PC Cleaner kendi Uygulamalar ekranından kendini kaldıramaz.
 
 **Elle kontrol listesi** (Program Files kurulumu; gerçek UAC ve gerçek sistem gerektiği için otomatik testlerde yapılmaz):
 
@@ -88,7 +90,8 @@ silinir. PC Cleaner kendi Uygulamalar ekranından kendini kaldıramaz.
 2. Ayarlar > Uygulamalar > Yüklü uygulamalar'da tek bir "PC Cleaner" görünmeli; program `C:\Program Files\PC Cleaner` altında
    olmalı, `%LOCALAPPDATA%\Programs\PC Cleaner` kalmamalı.
 3. Program açılınca ayarlar, geçmiş ve koruma listesi eskisi gibi durmalı (`%LOCALAPPDATA%\PCCleaner` silinmemeli).
-4. Zamanlanmış tarama açıktıysa Ayarlar'da durumuna bakın; gerekiyorsa yeniden açın ya da "Onar"a basın.
+4. Zamanlanmış tarama açıktıysa Ayarlar'da "Kapalı" görünmeli (görevi olmadan "açık" görünmemeli); sıklığı yeniden seçin,
+   Görev Zamanlayıcı'daki görev `C:\Program Files\PC Cleaner\PcCleaner.App.exe`'yi göstermeli.
 5. Başlat menüsündeki "PC Cleaner" kısayolu programı açmalı; görev çubuğu sabitlemesini yenileyin.
 6. Uygulamalar ekranında PC Cleaner'ın kendi satırı kaldırılamaz olarak görünmeli.
 7. "Yönetici olarak yeniden başlat" artık etkin olmalı (UAC ister).

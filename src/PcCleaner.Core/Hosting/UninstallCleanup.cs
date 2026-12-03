@@ -23,6 +23,16 @@ public sealed class UninstallCleanup(ITaskScheduler tasks, NotificationRegistrat
     public static int Execute(bool elevated, Func<string, string?> getEnv, Func<int> run) =>
         elevated && ElevatedEnvironment.FirstDangerous(getEnv) is not null ? UnsafeEnvironment : run();
 
+    /// <summary>The user said yes to deleting the data, but the data folder was not (fully) deleted; the uninstaller logs it.</summary>
+    public const int DataNotDeleted = 6;
+
+    /// <summary>
+    /// <paramref name="cleanupCode"/>, then, when <paramref name="requested"/> (<c>--delete-data</c>), the data deletion:
+    /// <see cref="DataNotDeleted"/> when <paramref name="delete"/> reports that something other than the backups is left.
+    /// </summary>
+    public static int WithDataDeletion(int cleanupCode, bool requested, Func<bool> delete) =>
+        requested && !delete() ? DataNotDeleted : cleanupCode;
+
     public int Run()
     {
         var failures = 0;

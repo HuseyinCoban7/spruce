@@ -155,6 +155,30 @@ public class ScheduleServiceTests : IDisposable
         Assert.True(reg.IsCurrent());
     }
 
+    // Task 8 migration: the old per-user uninstaller deleted the task (its keys may be left pointing at the old exe). The
+    // Program Files copy then removes the keys and reports the schedule as absent (the Settings card shows it as off).
+    [Fact]
+    public void AfterMigration_TaskGone_ReconcileRemovesOldKeys_GetReportsAbsent()
+    {
+        const string oldExe = @"C:\Users\u\AppData\Local\Programs\PC Cleaner\PcCleaner.App.exe";
+        const string newExe = @"C:\Program Files\PC Cleaner\PcCleaner.App.exe";
+        _settings.Update(x => x with { ScheduleOfferDismissed = true });
+        Registration(oldExe).Register();
+        _tasks.State = Registered(ScheduleFrequency.Weekly, oldExe);
+        _tasks.Delete(); // the old uninstaller's --uninstall-cleanup
+
+        var service = Make(Registration(newExe), newExe);
+        service.Reconcile();
+        var status = service.Get();
+
+        Assert.Null(_reg.Key.OpenSubKey(NotificationRegistration.Scheme));
+        Assert.Null(_reg.Key.OpenSubKey(@"AppUserModelId\" + NotificationRegistration.Aumid));
+        Assert.Equal(TaskPresence.Absent, status.State);
+        Assert.Null(status.Frequency);
+        Assert.False(status.PathMismatch);
+        Assert.False(status.OfferVisible);
+    }
+
     [Fact]
     public void Reconcile_TaskAbsent_RemovesKeys()
     {

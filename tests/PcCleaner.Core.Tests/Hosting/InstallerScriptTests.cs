@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using PcCleaner.Core.Apps;
+using PcCleaner.Core.Hosting;
 using PcCleaner.Core.Notifications;
 
 namespace PcCleaner.Core.Tests.Hosting;
@@ -97,6 +98,39 @@ public class InstallerScriptTests
         Assert.Matches(new Regex(@"\(not UninstallSilent\) and\s*\(MsgBox\('Geçmiş ve ayarlar da silinsin mi\?'.*?Yedekler klasörü\) silinmez\.'.*?MB_DEFBUTTON2\) = IDYES\) then\s*Params := Params \+ ' --delete-data';",
             RegexOptions.Singleline), body);
         Assert.Matches(@"Exec\(ExpandConstant\('\{app\}\\PcCleaner\.App\.exe'\), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode\)", body);
+    }
+
+    // R32: the elevated uninstaller's environment comes partly from the user-writable HKCU\Environment. A profiler loads as
+    // a native DLL before the app's own refusal can run, so the uninstaller checks first and never starts the app then.
+    [Fact]
+    public void Uninstall_DangerousEnvironment_GuardsTheAppExec()
+    {
+        var script = ReadScript();
+        var check = Regex.Match(script, @"function FirstDangerousVariable\(\): String;.*?^end;", RegexOptions.Multiline | RegexOptions.Singleline).Value;
+        Assert.NotEmpty(check);
+        foreach (var profiler in new[] { "CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING" })
+            Assert.Matches($@"Value := TrimBlanks\(GetEnv\('{profiler}'\)\);\s*if \(Value <> ''\) and \(Value <> '0'\) then", check);
+        foreach (var codePath in new[] { "DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS" })
+            Assert.Matches($@"if TrimBlanks\(GetEnv\('{codePath}'\)\) <> '' then", check);
+
+        var body = Regex.Match(script, @"procedure CurUninstallStepChanged\(.*?^end;", RegexOptions.Multiline | RegexOptions.Singleline).Value;
+        Assert.Matches(new Regex(
+            @"Dangerous := FirstDangerousVariable\(\);\s*if Dangerous <> '' then\s*Log\([^;]*Dangerous[^;]*\)\s*else\s*begin" +
+            @"(?:(?!\bend;).)*?Exec\(ExpandConstant\('\{app\}\\PcCleaner\.App\.exe'\)", RegexOptions.Singleline), body);
+        // The task fallback runs either way: after the guarded block, not inside it.
+        Assert.Matches(new Regex(@"end;\s*\{[^}]*\}\s*Exec\(ExpandConstant\('\{sys\}\\schtasks\.exe'\)", RegexOptions.Singleline), body);
+        Assert.Single(Regex.Matches(script, @"\{app\}\\PcCleaner\.App\.exe'\), Params"));
+    }
+
+    // R32: the installer and the app judge the same variables the same way (ElevatedEnvironment.FirstDangerous).
+    [Fact]
+    public void Uninstall_DangerousVariables_MatchTheApp()
+    {
+        var check = Regex.Match(ReadScript(), @"function FirstDangerousVariable\(\): String;.*?^end;", RegexOptions.Multiline | RegexOptions.Singleline).Value;
+        var named = Regex.Matches(check, @"GetEnv\('([A-Z_]+)'\)").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(["CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING", "DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS"], named);
+        foreach (var name in named)
+            Assert.Equal(name, ElevatedEnvironment.FirstDangerous(n => n == name ? "1" : null));
     }
 
     // Spec §6.6: the old per-user install (same AppId, under HKCU) is removed silently, as the user it belongs to.

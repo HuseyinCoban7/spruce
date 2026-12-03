@@ -25,6 +25,13 @@ public class ElevatedEnvironmentTests
     [InlineData("DOTNET_STARTUP_HOOKS", "", null)]
     [InlineData("DOTNET_ADDITIONAL_DEPS", "   ", null)]
     [InlineData("PATH", @"C:\Windows", null)]
+    // R32: blank means only space, tab, CR, LF, VT, FF (the uninstaller's Pascal check uses the same set).
+    [InlineData("DOTNET_STARTUP_HOOKS", "\t\r\n\v\f ", null)]
+    [InlineData("DOTNET_STARTUP_HOOKS", "\u00A0", "DOTNET_STARTUP_HOOKS")]
+    [InlineData("CORECLR_ENABLE_PROFILING", "\u00A00", "CORECLR_ENABLE_PROFILING")]
+    [InlineData("CORECLR_ENABLE_PROFILING", "\t0\r\n", null)]
+    [InlineData("CORECLR_ENABLE_PROFILING", "00", "CORECLR_ENABLE_PROFILING")]   // only the literal 0 is off
+    [InlineData("CORECLR_ENABLE_PROFILING", "0x0", "CORECLR_ENABLE_PROFILING")]
     public void FirstDangerous_Detects(string name, string value, string? expected) =>
         Assert.Equal(expected, ElevatedEnvironment.FirstDangerous(Env((name, value))));
 
