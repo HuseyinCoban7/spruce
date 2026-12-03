@@ -146,8 +146,7 @@ export function Apps(props: { bridge?: Bridge; uninstall: UninstallApi; onElevat
 
   const summary = useMemo(() => {
     const idle = apps.filter((a) => isUnused(a, months, now))
-    const total = apps.reduce((sum, a) => sum + (a.sizeBytes ?? 0), 0)
-    return tr.apps.summary(apps.length, total, idle.length, months, idle.reduce((sum, a) => sum + (a.sizeBytes ?? 0), 0))
+    return tr.apps.summary(apps.length, idle.length, months, idle.reduce((sum, a) => sum + (a.sizeBytes ?? 0), 0))
   }, [apps, months, now])
 
   // A reload may drop the selected program (uninstalled elsewhere): the panel then shows nothing.

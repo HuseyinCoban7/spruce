@@ -50,14 +50,13 @@ async function select(user: ReturnType<typeof userEvent.setup>, name: string) {
 describe('Apps screen', () => {
   test('renders header summary with the unused part', async () => {
     setup()
-    const total = APPS.reduce((n, a) => n + (a.sizeBytes ?? 0), 0)
-    expect(await screen.findByText(tr.apps.summary(6, total, 1, 6, 420 * MB))).toBeInTheDocument()
-    expect(screen.getByText(/^6 program · 3,3 GB · 1'i 6 aydır açılmadı \(420,0 MB\)$/)).toBeInTheDocument()
+    expect(await screen.findByText(tr.apps.summary(6, 1, 6, 420 * MB))).toBeInTheDocument()
+    expect(screen.getByText(/^6 program · 1'i 6 aydır açılmadı \(420,0 MB\)$/)).toBeInTheDocument()
   })
 
-  test('header shows program count and total size', async () => {
+  test('header shows only the program count when none is unused (no total size)', async () => {
     setup([app('a', 'Alpha', { sizeBytes: 100 * MB }), app('b', 'Beta', { sizeBytes: 50 * MB }), app('c', 'Gamma', { sizeBytes: null })])
-    expect(await screen.findByText('3 program · 150,0 MB')).toBeInTheDocument()
+    expect(await screen.findByText(/^3 program$/)).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
   })
 
