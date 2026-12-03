@@ -57,6 +57,17 @@ public class StorePackagesTests
     }
 
     [Fact]
+    public void ExternalPath_EmptyOrUnreadableIsNull()
+    {
+        Assert.Equal(@"C:\Program Files\Notepad++", WinRtStorePackages.ExternalPath(() => @"C:\Program Files\Notepad++"));
+        Assert.Null(WinRtStorePackages.ExternalPath(() => ""));
+        Assert.Null(WinRtStorePackages.ExternalPath(() => "  "));
+        Assert.Null(WinRtStorePackages.ExternalPath(() => null));
+        // Older Windows without the API, or an unreadable package.
+        Assert.Null(WinRtStorePackages.ExternalPath(() => throw new InvalidCastException("no such interface")));
+    }
+
+    [Fact]
     public async Task WaitOnly_OperationEnds_ReturnsItsResult()
     {
         using var stop = new CancellationTokenSource();

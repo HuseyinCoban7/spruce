@@ -13,7 +13,8 @@ public sealed record SiblingInfo(string Name, AppKind Kind, UninstallKeyRef? Key
 /// Merges the registrations of one program into one row (spec §2.2).
 /// <para>Rule A: classic entries with the same install folder, when that folder is not a broad location.</para>
 /// <para>Rule B: a Developer-signed Store package (the identity package a classic program registers, e.g. for its context
-/// menu) joins the classic entry of the same publisher whose name equals it or starts with it.</para>
+/// menu) joins the classic entry of the same publisher whose name equals it, or starts with it when the package lies in the
+/// program's folder.</para>
 /// <para>Never merged: different folders, a different version or bitness, PC Cleaner itself. The row is the keeper's (name,
 /// uninstaller, blocked reason, protection; a sibling's protection when the keeper has none); the others are listed in
 /// <see cref="AppRecord.AlsoRegisteredAs"/>. Sizes are never added up.</para>
@@ -57,7 +58,7 @@ public static partial class AppMerger
         for (var i = 0; i < records.Count; i++)
         {
             if (records[i] is not { Kind: AppKind.Store, Package.IsDeveloperSigned: true } || groups[groupOf[i]].Count != 1) continue;
-            if (ClassicOf(records, i) is not { } classic) continue;
+            if (ClassicOf(records, i, isBroadFolder) is not { } classic) continue;
             groups[groupOf[i]].Clear();
             groupOf[i] = groupOf[classic];
             groups[groupOf[i]].Add(i);
@@ -138,10 +139,11 @@ public static partial class AppMerger
 
     /// <summary>
     /// The first classic entry of the package's publisher and edition whose name equals the package's, else whose name starts
-    /// with it. Never the reverse: a longer package name ("Microsoft Edge Game Assist", "Python Install Manager") is another
-    /// product of the same publisher.
+    /// with it and whose folder holds the package (<see cref="InFolderOf"/>). Never the reverse: a longer package name
+    /// ("Microsoft Edge Game Assist", "Python Install Manager") is another product of the same publisher. A prefix alone is
+    /// not enough either: "Microsoft Teams" is not the "Microsoft Teams Meeting Add-in for Microsoft Office".
     /// </summary>
-    private static int? ClassicOf(IReadOnlyList<AppRecord> records, int store)
+    private static int? ClassicOf(IReadOnlyList<AppRecord> records, int store, Func<string, bool> isBroadFolder)
     {
         var s = records[store];
         var publisher = Publisher(s.Publisher);
@@ -156,10 +158,27 @@ public static partial class AppMerger
                 || !SameNamedEdition(c, s)) continue;
             var classicNames = Names(c.Name, publisher);
             if (classicNames.Any(n => storeNames.Contains(n))) return i;
-            if (prefix is null && classicNames.Any(n => storeNames.Any(m => n.StartsWith(m + " ", StringComparison.Ordinal))))
+            if (prefix is null && classicNames.Any(n => storeNames.Any(m => n.StartsWith(m + " ", StringComparison.Ordinal)))
+                && InFolderOf(s.Package, c.InstallFolder, isBroadFolder))
                 prefix = i;
         }
         return prefix;
+    }
+
+    /// <summary>
+    /// True when the package's install folder or (sparse package) external folder is the program's folder or inside it. An
+    /// unknown or broad program folder links nothing.
+    /// </summary>
+    private static bool InFolderOf(StorePackageInfo? package, string? folder, Func<string, bool> isBroadFolder)
+    {
+        if (package is null || string.IsNullOrWhiteSpace(folder)) return false;
+        try
+        {
+            if (isBroadFolder(folder)) return false;
+            return new[] { package.InstalledLocation, package.ExternalLocation }
+                .Any(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p) && PathUtil.IsSameOrUnder(p, folder));
+        }
+        catch (Exception) { return false; } // cannot be judged: no link
     }
 
     /// <summary>The normalized name, and that name without a leading publisher ("Microsoft Visual Studio Code" → "visual studio code").</summary>

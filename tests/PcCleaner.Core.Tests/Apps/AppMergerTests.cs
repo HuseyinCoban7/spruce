@@ -27,10 +27,11 @@ public class AppMergerTests
     }
 
     private static AppRecord Store(string name, string family, string? publisher, bool developer = true, long? size = 8192,
-        DateTime? lastUsed = null)
+        DateTime? lastUsed = null, string? location = null, string? external = null)
     {
-        var folder = @"C:\Program Files\WindowsApps\" + family.Replace("_", "_1.0.0.0_neutral__");
-        var pkg = new StorePackageInfo(family.Replace("_", "_1.0.0.0_neutral__"), family, name, publisher, "1.0.0.0", folder, null, developer);
+        var folder = location ?? @"C:\Program Files\WindowsApps\" + family.Replace("_", "_1.0.0.0_neutral__");
+        var pkg = new StorePackageInfo(family.Replace("_", "_1.0.0.0_neutral__"), family, name, publisher, "1.0.0.0", folder, null, developer,
+            external);
         return new AppRecord("", AppKind.Store, name, publisher, "1.0.0.0", InstallScope.User, size,
             size is null ? SizeSource.Unknown : SizeSource.Measured, null, lastUsed, folder, [], null, false, null, null, pkg, []);
     }
@@ -187,6 +188,7 @@ public class AppMergerTests
     [InlineData("Copilot", "Microsoft Corporation", "Copilot", "Microsoft Corporation")]
     public void Merge_DeveloperStorePackage_RealNamesJoin(string classicName, string classicPub, string storeName, string storePub)
     {
+        // Exact name matches: no folder link (the package sits under WindowsApps, outside the program's folder) is needed.
         var classic = Classic(classicName, @"C:\Apps\" + storeName, key: classicName, publisher: classicPub);
         var store = Store(storeName, "Pkg_abc", storePub);
 
@@ -236,6 +238,47 @@ public class AppMergerTests
 
         var tool = Classic("Tool (x86)", @"C:\Apps\Tool", key: "Tool", publisher: "Pub");
         Assert.Equal(2, Merge(tool, Store("Tool (x64)", "Tool_abc", "Pub")).Count);
+    }
+
+    [Fact]
+    public void Merge_DeveloperStorePackage_PrefixWithoutFolderLink_NotMerged()
+    {
+        // Real case: the Teams package must keep its own row (uninstaller, size), not vanish into the Office add-in.
+        var addIn = Classic("Microsoft Teams Meeting Add-in for Microsoft Office", @"C:\Users\u\AppData\Local\Microsoft\TeamsMeetingAdd-in\1.0",
+            key: "{A7AB73A3-0000-0000-0000-000000000001}", publisher: "Microsoft", msi: true);
+        var teams = Store("Microsoft Teams", "MSTeams_8wekyb3d8bbwe", "Microsoft");
+
+        var rows = Merge(addIn, teams);
+
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r => Assert.Empty(r.AlsoRegisteredAs));
+
+        // No known folder on the classic side: no link either.
+        Assert.Equal(2, Merge(Classic("Contoso Editor Pro", null, key: "c", publisher: "Contoso"),
+            Store("Contoso Editor", "Contoso.Editor_abc", "Contoso", external: @"C:\Apps\Contoso")).Count);
+    }
+
+    [Fact]
+    public void Merge_DeveloperStorePackage_PrefixWithFolderLink_Merges()
+    {
+        var classic = Classic("Contoso Editor Pro", @"C:\Apps\Contoso", key: "c", publisher: "Contoso");
+
+        // A sparse package whose external location is the program's folder (or inside it)...
+        Assert.Single(Merge(classic, Store("Contoso Editor", "Contoso.Editor_abc", "Contoso", external: @"C:\Apps\Contoso")));
+        Assert.Single(Merge(classic, Store("Contoso Editor", "Contoso.Editor_abc", "Contoso", external: @"c:\apps\contoso\Identity\")));
+        // ...or a package installed inside it.
+        Assert.Single(Merge(classic, Store("Contoso Editor", "Contoso.Editor_abc", "Contoso", location: @"C:\Apps\Contoso\Pkg")));
+        // A sibling folder with the same prefix is not inside.
+        Assert.Equal(2, Merge(classic, Store("Contoso Editor", "Contoso.Editor_abc", "Contoso", external: @"C:\Apps\ContosoOld")).Count);
+    }
+
+    [Fact]
+    public void Merge_DeveloperStorePackage_PrefixLink_BroadClassicFolderDoesNotCount()
+    {
+        var classic = Classic("Contoso Editor Pro", @"C:\Program Files", key: "c", publisher: "Contoso");
+        var store = Store("Contoso Editor", "Contoso.Editor_abc", "Contoso", external: @"C:\Program Files\Contoso");
+
+        Assert.Equal(2, AppMerger.Merge([classic, store], p => p.TrimEnd('\\').Equals(@"C:\Program Files", StringComparison.OrdinalIgnoreCase)).Count);
     }
 
     [Fact]

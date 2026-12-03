@@ -7,9 +7,14 @@ namespace PcCleaner.Core.Apps;
 /// Signed by its developer rather than the Store: sideloaded or an identity package a classic program registers for itself
 /// (e.g. its Explorer context-menu extension).
 /// </param>
+/// <param name="ExternalLocation">
+/// For a sparse package, the folder of the program it gives an identity to (its files live there, not under WindowsApps);
+/// otherwise null.
+/// </param>
 public sealed record StorePackageInfo(
     string FullName, string FamilyName, string DisplayName, string? Publisher,
-    string? Version, string? InstalledLocation, DateTime? InstalledOn, bool IsDeveloperSigned = false);
+    string? Version, string? InstalledLocation, DateTime? InstalledOn, bool IsDeveloperSigned = false,
+    string? ExternalLocation = null);
 
 public interface IStorePackages
 {
@@ -47,7 +52,7 @@ public sealed class WinRtStorePackages : IStorePackages
                         p.Id.FullName, p.Id.FamilyName, name, Safe(() => p.PublisherDisplayName),
                         $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}",
                         Safe(() => p.InstalledPath), Safe(() => (DateTime?)p.InstalledDate.LocalDateTime),
-                        DeveloperSigned(() => p.SignatureKind)));
+                        DeveloperSigned(() => p.SignatureKind), ExternalPath(() => p.EffectiveExternalPath)));
                 }
                 catch (Exception) { /* unreadable package: skip */ }
             }
@@ -92,6 +97,9 @@ public sealed class WinRtStorePackages : IStorePackages
     /// <summary>True only for a readable Developer signature: an unreadable package is never merged into another row.</summary>
     internal static bool DeveloperSigned(Func<PackageSignatureKind> signatureKind) =>
         Safe(() => signatureKind() == PackageSignatureKind.Developer);
+
+    /// <summary>The sparse package's external folder; null when there is none or it cannot be read (or the API is missing).</summary>
+    internal static string? ExternalPath(Func<string?> read) => Safe(read) is { } path && !string.IsNullOrWhiteSpace(path) ? path : null;
 
     private static string DisplayNameOf(Package p)
     {
