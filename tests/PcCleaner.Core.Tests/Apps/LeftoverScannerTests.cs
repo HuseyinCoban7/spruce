@@ -1128,6 +1128,7 @@ public class LeftoverScannerTests : IDisposable
     private sealed class FakeShortcuts(Dictionary<string, string?> targets) : IShortcutReader
     {
         public string? TargetOf(string lnkPath) => targets.GetValueOrDefault(lnkPath);
+        public string? AppIdOf(string lnkPath) => null;
     }
 
     private sealed class FakeRegistry : IRegistryAccess

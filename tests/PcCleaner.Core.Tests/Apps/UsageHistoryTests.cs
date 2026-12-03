@@ -33,18 +33,43 @@ public sealed class UsageHistoryTests : IDisposable
         count.SetValue(Rot13(plainName), data, RegistryValueKind.Binary);
     }
 
+    private const string ExeGuid = "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}";
+    private const string LnkGuid = "{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}";
+    private static readonly Guid UserPinnedGuid = Guid.Parse("9E3995AB-1F9C-4F13-B827-48B24B6C7174");
+    private static readonly Guid ProgramsGuid = Guid.Parse("A77F5D77-2E2B-44C3-A6A2-ABA601054A51");
+    private static readonly Guid CommonProgramsGuid = Guid.Parse("0139D44E-6AFE-49F2-8690-3DAFCAE6FFB8");
+    private const string UserPinned = @"C:\Users\u\AppData\Roaming\Microsoft\Internet Explorer\Quick Launch\User Pinned";
+    private const string Programs = @"C:\Users\u\AppData\Roaming\Microsoft\Windows\Start Menu\Programs";
+    private const string CommonPrograms = @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs";
+
+    /// <summary>Shortcut folders as listed by the reader: folder → .lnk files (nothing real is listed).</summary>
+    private readonly Dictionary<string, string[]> _lnkFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _listed = [];
+
     private UserAssistReader Reader(IShortcutReader? shortcuts = null) =>
         new(() => _reg.Key, shortcuts ?? new FakeShortcuts(),
             new Dictionary<Guid, string>
             {
                 [ProgramFilesGuid] = @"C:\Program Files",
                 [Guid.Parse("F1B32785-6FBA-4FCF-9D55-7B8E7F157091")] = @"C:\Users\u\AppData\Local",
+                [UserPinnedGuid] = UserPinned,
+                [ProgramsGuid] = Programs,
+                [CommonProgramsGuid] = CommonPrograms,
+            },
+            folder =>
+            {
+                _listed.Add(folder);
+                return _lnkFiles.GetValueOrDefault(folder) ?? [];
             });
 
     private sealed class FakeShortcuts(params (string Lnk, string Target)[] map) : IShortcutReader
     {
+        public Dictionary<string, string> AppIds { get; } = new(StringComparer.OrdinalIgnoreCase);
         public string? TargetOf(string lnkPath) => map.FirstOrDefault(m => m.Lnk == lnkPath).Target;
+        public string? AppIdOf(string lnkPath) => AppIds.GetValueOrDefault(lnkPath);
     }
+
+    private static DateTime Utc(int y, int m, int d) => new(y, m, d, 0, 0, 0, DateTimeKind.Utc);
 
     [Fact]
     public void UserAssist_DecodesRot13AndFiletime()
@@ -93,9 +118,10 @@ public sealed class UsageHistoryTests : IDisposable
         Assert.Empty(new PrefetchReader(Path.Combine(_dir, "nope")).LastRunByExeName());
     }
 
-    private sealed class FakeUsage(Dictionary<string, DateTime> d) : IUsageSource
+    private sealed class FakeUsage(Dictionary<string, DateTime> d, Dictionary<string, DateTime>? aumids = null) : IUsageSource
     {
         public IReadOnlyDictionary<string, DateTime> LastRunByPath() => d;
+        public IReadOnlyDictionary<string, DateTime> LastByAumid() => aumids ?? new Dictionary<string, DateTime>();
     }
 
     [Fact]
@@ -114,10 +140,10 @@ public sealed class UsageHistoryTests : IDisposable
         var exes = new[] { @"C:\Apps\Foo\discord.exe", @"C:\Other\newer.exe" };
 
         Assert.Equal(new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc),
-            new LastUsedResolver(ua, new PrefetchReader(_dir)).Resolve(folder, exes));
+            new LastUsedResolver(ua, new PrefetchReader(_dir), _ => true).Resolve(folder, exes));
         // UserAssist only, outside-folder exe ignored.
         Assert.Equal(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            new LastUsedResolver(ua, null).Resolve(folder, exes));
+            new LastUsedResolver(ua, null, _ => true).Resolve(folder, exes));
         Assert.Null(new LastUsedResolver(new FakeUsage(new()), null).Resolve(folder, exes));
         Assert.Null(new LastUsedResolver(ua, null).Resolve(null, exes));
     }
@@ -140,7 +166,9 @@ public sealed class UsageHistoryTests : IDisposable
     private sealed class CountingUsage(Dictionary<string, DateTime> d) : IUsageSource
     {
         public int Calls;
+        public int AumidCalls;
         public IReadOnlyDictionary<string, DateTime> LastRunByPath() { Calls++; return d; }
+        public IReadOnlyDictionary<string, DateTime> LastByAumid() { AumidCalls++; return new Dictionary<string, DateTime>(); }
     }
 
     [Fact]
@@ -148,8 +176,13 @@ public sealed class UsageHistoryTests : IDisposable
     {
         var ua = new CountingUsage(new(StringComparer.OrdinalIgnoreCase) { [@"C:\Apps\Foo\a.exe"] = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc) });
         var r = new LastUsedResolver(ua, null);
-        for (var i = 0; i < 3; i++) r.Resolve(@"C:\Apps\Foo", new[] { @"C:\Apps\Foo\a.exe" });
+        for (var i = 0; i < 3; i++)
+        {
+            r.Resolve(@"C:\Apps\Foo", new[] { @"C:\Apps\Foo\a.exe" });
+            r.ForPackageFamily("Fam_abc");
+        }
         Assert.Equal(1, ua.Calls);
+        Assert.Equal(1, ua.AumidCalls);
     }
 
     [Fact]
@@ -164,8 +197,148 @@ public sealed class UsageHistoryTests : IDisposable
             [@"C:\Apps\FooBar\x.exe"] = new DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc),
             [@"C:\Apps\Foo\a.exe"] = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
         });
-        var r = new LastUsedResolver(ua, new PrefetchReader(_dir));
+        var r = new LastUsedResolver(ua, new PrefetchReader(_dir), _ => true);
         var exes = new[] { @"C:\Apps\Foo\sub\..\a.exe", @"C:\Apps\FooBar\x.exe", @"C:\Elsewhere\out.exe" };
         Assert.Equal(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), r.Resolve(@"C:\Apps\Foo", exes));
+    }
+
+    [Fact]
+    public void KnownFolders_IncludeShortcutFolders()
+    {
+        // Taskbar pins and Start menu shortcuts are recorded under these folders' ids.
+        Assert.Contains(UserPinnedGuid, UserAssistReader.KnownFolderIds);
+        Assert.Contains(ProgramsGuid, UserAssistReader.KnownFolderIds);
+        Assert.Contains(CommonProgramsGuid, UserAssistReader.KnownFolderIds);
+    }
+
+    [Fact]
+    public void UserAssist_TaskbarPinnedShortcut_Resolved()
+    {
+        Put(LnkGuid, @"{9E3995AB-1F9C-4F13-B827-48B24B6C7174}\TaskBar\Steam.lnk", Data(Utc(2026, 11, 30)));
+        Put(LnkGuid, @"{A77F5D77-2E2B-44C3-A6A2-ABA601054A51}\Discord Inc\Discord.lnk", Data(Utc(2026, 11, 24)));
+        var shortcuts = new FakeShortcuts(
+            (UserPinned + @"\TaskBar\Steam.lnk", @"C:\Program Files (x86)\Steam\steam.exe"),
+            (Programs + @"\Discord Inc\Discord.lnk", @"C:\Users\u\AppData\Local\Discord\Update.exe"));
+
+        var d = Reader(shortcuts).LastRunByPath();
+
+        Assert.Equal(Utc(2026, 11, 30), d[@"C:\Program Files (x86)\Steam\steam.exe"]);
+        Assert.Equal(Utc(2026, 11, 24), d[@"C:\Users\u\AppData\Local\Discord\Update.exe"]);
+    }
+
+    [Fact]
+    public void UserAssist_AumidEntry_MapsToStoreFamily()
+    {
+        Put(ExeGuid, "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", Data(Utc(2026, 12, 1)));
+        Put(ExeGuid, "Microsoft.WindowsCalculator_8wekyb3d8bbwe!Other", Data(Utc(2026, 10, 1)));
+        Put(ExeGuid, "Microsoft.WindowsCalculatorPro_8wekyb3d8bbwe!App", Data(Utc(2026, 12, 2)));
+        Put(ExeGuid, "UEME_CTLSESSION", Data(Utc(2026, 12, 2)));
+
+        var reader = Reader();
+        var aumids = reader.LastByAumid();
+        Assert.Equal(Utc(2026, 12, 1), aumids["microsoft.windowscalculator_8wekyb3d8bbwe!app"]);
+        Assert.DoesNotContain("UEME_CTLSESSION", aumids.Keys);
+        // An app id is no path: never in the path map.
+        Assert.Empty(reader.LastRunByPath());
+
+        var r = new LastUsedResolver(reader, null);
+        // The newest of the family's apps; another family sharing a prefix does not count.
+        Assert.Equal(Utc(2026, 12, 1), r.ForPackageFamily("Microsoft.WindowsCalculator_8wekyb3d8bbwe"));
+        Assert.Equal(Utc(2026, 12, 1), r.ForPackageFamily("MICROSOFT.WINDOWSCALCULATOR_8WEKYB3D8BBWE"));
+        Assert.Null(r.ForPackageFamily("Microsoft.WindowsCalc"));
+        Assert.Null(r.ForPackageFamily(null));
+    }
+
+    [Fact]
+    public void UserAssist_AumidEntry_MapsToShortcutWithThatAppId()
+    {
+        // Chrome and Discord record their runs under the app id their Start menu shortcut carries.
+        Put(ExeGuid, "Chrome", Data(Utc(2026, 12, 3)));
+        Put(ExeGuid, "com.squirrel.Discord.Discord", Data(Utc(2026, 11, 24)));
+        Put(ExeGuid, "Microsoft.AutoGenerated.{99A2C15A-D735-1A5A-6FC3-B485FC2E0FEA}", Data(Utc(2026, 12, 1)));
+        _lnkFiles[CommonPrograms] = [CommonPrograms + @"\Google Chrome.lnk", CommonPrograms + @"\Other.lnk"];
+        _lnkFiles[Programs] = [Programs + @"\Discord Inc\Discord.lnk"];
+        _lnkFiles[UserPinned] = [UserPinned + @"\TaskBar\Chrome.lnk"];
+        var shortcuts = new FakeShortcuts(
+            (CommonPrograms + @"\Google Chrome.lnk", @"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            (CommonPrograms + @"\Other.lnk", @"C:\Other\other.exe"),
+            (Programs + @"\Discord Inc\Discord.lnk", @"C:\Users\u\AppData\Local\Discord\Update.exe"),
+            (UserPinned + @"\TaskBar\Chrome.lnk", @"C:\Elsewhere\chrome.exe"));
+        shortcuts.AppIds[CommonPrograms + @"\Google Chrome.lnk"] = "Chrome";
+        shortcuts.AppIds[Programs + @"\Discord Inc\Discord.lnk"] = "com.squirrel.Discord.Discord";
+        shortcuts.AppIds[UserPinned + @"\TaskBar\Chrome.lnk"] = "Chrome";
+
+        var d = Reader(shortcuts).LastRunByPath();
+
+        Assert.Equal(Utc(2026, 12, 3), d[@"C:\Program Files\Google\Chrome\Application\chrome.exe"]);
+        Assert.Equal(Utc(2026, 11, 24), d[@"C:\Users\u\AppData\Local\Discord\Update.exe"]);
+        // Same app id on two shortcuts: the first folder's (Start menu before taskbar) wins; no shortcut, no path.
+        Assert.DoesNotContain(@"C:\Elsewhere\chrome.exe", d.Keys);
+        Assert.DoesNotContain(@"C:\Other\other.exe", d.Keys);
+        Assert.Equal(2, d.Count);
+    }
+
+    [Fact]
+    public void UserAssist_NoAppIdEntries_ShortcutFoldersNotListed()
+    {
+        Put(ExeGuid, @"C:\X\Discord.exe", Data(Utc(2026, 5, 1)));
+        Reader().LastRunByPath();
+        Assert.Empty(_listed);
+    }
+
+    [Fact]
+    public void Resolve_TakesNewestOfSources()
+    {
+        var folder = @"C:\Apps\Foo";
+        var exes = new[] { @"C:\Apps\Foo\foo.exe" };
+        var ua = new FakeUsage(new(StringComparer.OrdinalIgnoreCase) { [@"C:\Apps\Foo\foo.exe"] = Utc(2024, 7, 28) });
+        var r = new LastUsedResolver(ua, null, _ => true, () => Utc(2026, 12, 3));
+
+        // Steam's LastPlayed is newer than the exe's own run.
+        Assert.Equal(Utc(2026, 12, 2), r.Resolve(folder, exes, Utc(2026, 12, 2)));
+        // The exe's run is newer than the extra date.
+        Assert.Equal(Utc(2024, 7, 28), r.Resolve(folder, exes, Utc(2023, 1, 1)));
+        // The extra date stands alone without a folder or exes.
+        Assert.Equal(Utc(2026, 12, 2), r.Resolve(null, [], Utc(2026, 12, 2)));
+        Assert.Null(r.Resolve(null, [], null));
+    }
+
+    [Fact]
+    public void Resolve_IgnoresDateFromMissingExe()
+    {
+        Directory.CreateDirectory(_dir);
+        var pf = Path.Combine(_dir, "GONE.EXE-AAAA1111.pf");
+        File.WriteAllText(pf, "x");
+        File.SetLastWriteTimeUtc(pf, Utc(2026, 9, 1));
+        var folder = @"C:\Apps\Foo";
+        var ua = new FakeUsage(new(StringComparer.OrdinalIgnoreCase)
+        {
+            [@"C:\Apps\Foo\gone.exe"] = Utc(2026, 8, 1),
+            [@"C:\Apps\Foo\here.exe"] = Utc(2026, 1, 1),
+        });
+        var r = new LastUsedResolver(ua, new PrefetchReader(_dir), p => !p.EndsWith("gone.exe", StringComparison.OrdinalIgnoreCase),
+            () => Utc(2026, 12, 3));
+
+        Assert.Equal(Utc(2026, 1, 1), r.Resolve(folder, [@"C:\Apps\Foo\gone.exe", @"C:\Apps\Foo\here.exe"]));
+        Assert.Null(r.Resolve(folder, [@"C:\Apps\Foo\gone.exe"]));
+    }
+
+    [Fact]
+    public void Resolve_IgnoresFutureDates()
+    {
+        var now = Utc(2026, 12, 3);
+        var folder = @"C:\Apps\Foo";
+        var ua = new FakeUsage(new(StringComparer.OrdinalIgnoreCase)
+            {
+                [@"C:\Apps\Foo\a.exe"] = now.AddDays(400),
+                [@"C:\Apps\Foo\b.exe"] = Utc(2026, 6, 1),
+            },
+            new(StringComparer.OrdinalIgnoreCase) { ["Fam_abc!App"] = now.AddYears(5), ["Fam_abc!Two"] = Utc(2026, 2, 1) });
+        var r = new LastUsedResolver(ua, null, _ => true, () => now);
+
+        Assert.Equal(Utc(2026, 6, 1), r.Resolve(folder, [@"C:\Apps\Foo\a.exe", @"C:\Apps\Foo\b.exe"], now.AddDays(3)));
+        // Up to a day ahead is clock skew, not a hostile value.
+        Assert.Equal(now.AddHours(20), r.Resolve(folder, [@"C:\Apps\Foo\b.exe"], now.AddHours(20)));
+        Assert.Equal(Utc(2026, 2, 1), r.ForPackageFamily("Fam_abc"));
     }
 }

@@ -248,6 +248,7 @@ public sealed class UninstallRig : IDisposable
     private sealed class NoUsage : IUsageSource
     {
         public IReadOnlyDictionary<string, DateTime> LastRunByPath() => new Dictionary<string, DateTime>();
+        public IReadOnlyDictionary<string, DateTime> LastByAumid() => new Dictionary<string, DateTime>();
     }
 
     private sealed class EmptyRegistry : IRegistryAccess
@@ -279,6 +280,7 @@ public sealed class UninstallRig : IDisposable
     private sealed class NoShortcuts : IShortcutReader
     {
         public string? TargetOf(string lnkPath) => null;
+        public string? AppIdOf(string lnkPath) => null;
     }
 
     private sealed class NoStartup : IStartupEntries

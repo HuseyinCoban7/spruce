@@ -20,11 +20,13 @@ public class SnapshotBuilderTests : IDisposable
     private sealed class FakeShortcuts(Dictionary<string, string?> map) : IShortcutReader
     {
         public string? TargetOf(string lnkPath) => map.TryGetValue(lnkPath, out var t) ? t : null;
+        public string? AppIdOf(string lnkPath) => null;
     }
 
     private sealed class NameShortcuts(string target) : IShortcutReader
     {
         public string? TargetOf(string lnkPath) => target;
+        public string? AppIdOf(string lnkPath) => null;
     }
 
     private sealed class FakeStartup(params StartupValueRef[] items) : IStartupEntries

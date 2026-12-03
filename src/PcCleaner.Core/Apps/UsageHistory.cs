@@ -8,9 +8,19 @@ public interface IUsageSource
 {
     /// <summary>Full exe path (case-insensitive) to last run time (UTC).</summary>
     IReadOnlyDictionary<string, DateTime> LastRunByPath();
+
+    /// <summary>
+    /// App user model id (case-insensitive) to last run time (UTC): runs Windows recorded under an app's id instead of a path,
+    /// e.g. "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" (a Store app: package family, '!', app) or "Chrome".
+    /// </summary>
+    IReadOnlyDictionary<string, DateTime> LastByAumid();
 }
 
-/// <summary>Last-run times from HKCU UserAssist (read-only). Names are ROT13; FILETIME sits at offset 60 of the value.</summary>
+/// <summary>
+/// Last-run times from HKCU UserAssist (read-only). Names are ROT13; FILETIME sits at offset 60 of the value. A name is a path
+/// (possibly under a known folder's id, e.g. a taskbar pin under User Pinned), a shortcut (its target counts) or an app id. A
+/// program's app id counts for the exe of the Start menu or taskbar shortcut that carries it. Read once per instance.
+/// </summary>
 public sealed class UserAssistReader : IUsageSource
 {
     private const string RootPath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist";
@@ -18,28 +28,46 @@ public sealed class UserAssistReader : IUsageSource
     private const string LnkGuid = "{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}";
     private const int MinLength = 68;
     private const int FileTimeOffset = 60;
+    private const int MaxAppIdLength = 128;
+
+    /// <summary>At most this many shortcuts are opened to find app ids (a few hundred is usual).</summary>
+    private const int MaxShortcuts = 2000;
 
     private readonly Func<RegistryKey?> _openRoot;
     private readonly IShortcutReader _shortcuts;
     private readonly IReadOnlyDictionary<Guid, string> _knownFolders;
+    private readonly Func<string, IEnumerable<string>> _shortcutFiles;
+    private readonly Lazy<(Dictionary<string, DateTime> ByPath, Dictionary<string, DateTime> ByAumid)> _read;
 
     public UserAssistReader(IShortcutReader shortcuts)
-        : this(() => Registry.CurrentUser.OpenSubKey(RootPath, writable: false), shortcuts, KnownFolders.Load()) { }
+        : this(() => Registry.CurrentUser.OpenSubKey(RootPath, writable: false), shortcuts, KnownFolders.Load(), ShortcutFiles) { }
 
-    internal UserAssistReader(Func<RegistryKey?> openUserAssistRoot, IShortcutReader shortcuts, IReadOnlyDictionary<Guid, string> knownFolders)
+    /// <param name="shortcutFiles">The .lnk files in a folder and below it.</param>
+    internal UserAssistReader(Func<RegistryKey?> openUserAssistRoot, IShortcutReader shortcuts, IReadOnlyDictionary<Guid, string> knownFolders,
+        Func<string, IEnumerable<string>> shortcutFiles)
     {
         _openRoot = openUserAssistRoot;
         _shortcuts = shortcuts;
         _knownFolders = knownFolders;
+        _shortcutFiles = shortcutFiles;
+        _read = new(Read);
     }
 
-    public IReadOnlyDictionary<string, DateTime> LastRunByPath()
+    /// <summary>The known folders whose ids prefix UserAssist names.</summary>
+    internal static IReadOnlyList<Guid> KnownFolderIds => KnownFolders.Ids;
+
+    public IReadOnlyDictionary<string, DateTime> LastRunByPath() => _read.Value.ByPath;
+
+    public IReadOnlyDictionary<string, DateTime> LastByAumid() => _read.Value.ByAumid;
+
+    private (Dictionary<string, DateTime> ByPath, Dictionary<string, DateTime> ByAumid) Read()
     {
-        var result = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        var byPath = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        var byAumid = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         try
         {
             using var root = _openRoot();
-            if (root is null) return result;
+            if (root is null) return (byPath, byAumid);
             foreach (var guid in new[] { ExeGuid, LnkGuid })
             {
                 using var count = root.OpenSubKey(guid + @"\Count");
@@ -52,17 +80,77 @@ public sealed class UserAssistReader : IUsageSource
                     DateTime when;
                     try { when = DateTime.FromFileTimeUtc(ft); } catch (ArgumentOutOfRangeException) { continue; }
 
-                    var path = Expand(Rot13(name));
+                    var plain = Rot13(name);
+                    if (IsAppId(plain))
+                    {
+                        Keep(byAumid, plain, when);
+                        continue;
+                    }
+                    var path = Expand(plain);
                     if (path is null) continue;
                     if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) path = _shortcuts.TargetOf(path);
                     if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) continue;
-                    if (!result.TryGetValue(path, out var old) || when > old) result[path] = when;
+                    Keep(byPath, path, when);
                 }
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-        return result;
+
+        if (byAumid.Count > 0)
+            foreach (var (appId, target) in ShortcutTargets(byAumid))
+                Keep(byPath, target, byAumid[appId]);
+        return (byPath, byAumid);
     }
+
+    private static void Keep(Dictionary<string, DateTime> map, string key, DateTime when)
+    {
+        if (!map.TryGetValue(key, out var old) || when > old) map[key] = when;
+    }
+
+    /// <summary>
+    /// An app user model id: no path, URL or space ("Chrome", "Valve.Steam.Client", "Fam_abc!App"). "UEME_…" names are
+    /// UserAssist's own counters.
+    /// </summary>
+    private static bool IsAppId(string name) =>
+        name.Length is > 0 and <= MaxAppIdLength && name.IndexOfAny(['\\', '/', ':', ' ']) < 0
+        && !name.StartsWith("UEME_", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The exe started by the shortcut carrying each wanted app id. Start menu shortcuts (the user's, then everyone's) come
+    /// before taskbar pins; the first shortcut with an id and a target wins. Unreadable folders and shortcuts are skipped.
+    /// </summary>
+    private Dictionary<string, string> ShortcutTargets(IReadOnlyDictionary<string, DateTime> wanted)
+    {
+        var targets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var opened = 0;
+        foreach (var id in new[] { KnownFolders.Programs, KnownFolders.CommonPrograms, KnownFolders.UserPinned })
+        {
+            if (!_knownFolders.TryGetValue(id, out var folder)) continue;
+            try
+            {
+                foreach (var lnk in _shortcutFiles(folder))
+                {
+                    if (++opened > MaxShortcuts) return targets;
+                    if (_shortcuts.AppIdOf(lnk) is not { } appId || !wanted.ContainsKey(appId) || targets.ContainsKey(appId)) continue;
+                    if (_shortcuts.TargetOf(lnk) is { } target && Path.IsPathFullyQualified(target)) targets[appId] = target;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        }
+        return targets;
+    }
+
+    /// <summary>The .lnk files in the folder and four levels below it; links are not followed, unreadable folders skipped.</summary>
+    private static IEnumerable<string> ShortcutFiles(string folder) =>
+        Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.lnk", new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                MaxRecursionDepth = 4,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+            })
+            : [];
 
     private string? Expand(string name)
     {
@@ -88,8 +176,12 @@ public sealed class UserAssistReader : IUsageSource
 
     private static class KnownFolders
     {
+        public static readonly Guid UserPinned = Guid.Parse("9E3995AB-1F9C-4F13-B827-48B24B6C7174");
+        public static readonly Guid Programs = Guid.Parse("A77F5D77-2E2B-44C3-A6A2-ABA601054A51");
+        public static readonly Guid CommonPrograms = Guid.Parse("0139D44E-6AFE-49F2-8690-3DAFCAE6FFB8");
+
         // ProgramFilesX64 is what UserAssist writes for 64-bit Program Files; ProgramFiles covers 32-bit hosts.
-        private static readonly Guid[] Ids =
+        public static readonly Guid[] Ids =
         [
             Guid.Parse("905E63B6-C1BF-494E-B29C-65B732D3D21A"), // ProgramFiles
             Guid.Parse("6D809377-6AF0-444B-8957-A3773F02200E"), // ProgramFilesX64
@@ -102,6 +194,9 @@ public sealed class UserAssistReader : IUsageSource
             Guid.Parse("5CD7AEE2-2219-4A67-B85D-6C9CE15660CB"), // UserProgramFiles
             Guid.Parse("B4BFCC3A-DB2C-424C-B029-7FE99A87C641"), // Desktop
             Guid.Parse("5E6C858F-0E22-4760-9AFE-EA3317B67173"), // Profile
+            UserPinned,      // %APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned (taskbar pins)
+            Programs,        // the user's Start menu programs
+            CommonPrograms,  // everyone's Start menu programs
         ];
 
         public static IReadOnlyDictionary<Guid, string> Load()
@@ -145,38 +240,84 @@ public sealed class PrefetchReader(string prefetchDir)
     }
 }
 
-public sealed class LastUsedResolver(IUsageSource userAssist, PrefetchReader? prefetch)
+/// <summary>
+/// The newest known use of an app across its sources: UserAssist runs of its exes, Prefetch (elevated only), its Store
+/// package family's app ids and an extra date such as Steam's LastPlayed. A run of an exe that is no longer there and any
+/// date more than a day ahead of the clock (skew or a forged value) are ignored.
+/// </summary>
+public sealed class LastUsedResolver
 {
-    // Both sources are expensive (registry walk with one COM call per .lnk; folder enumeration): read once per resolver.
-    private readonly Lazy<IReadOnlyDictionary<string, DateTime>> _ua = new(userAssist.LastRunByPath);
-    private readonly Lazy<IReadOnlyDictionary<string, DateTime>> _pf =
-        new(() => prefetch?.LastRunByExeName() ?? new Dictionary<string, DateTime>());
+    private static readonly TimeSpan AllowedSkew = TimeSpan.FromDays(1);
 
-    /// <summary>Newest known run of any exe at/under the install folder; null when nothing is known.</summary>
-    public DateTime? Resolve(string? installFolder, IReadOnlyList<string> exePaths)
+    private readonly PrefetchReader? _prefetch;
+    private readonly Func<string, bool> _exists;
+    private readonly DateTime _latest;
+    // Both sources are expensive (registry walk with one COM call per .lnk; folder enumeration): read once per resolver.
+    private readonly Lazy<IReadOnlyDictionary<string, DateTime>> _ua;
+    private readonly Lazy<IReadOnlyDictionary<string, DateTime>> _pf;
+    private readonly Lazy<Dictionary<string, DateTime>> _families;
+
+    /// <param name="fileExists">Whether an exe is still there; default <see cref="File.Exists(string?)"/>.</param>
+    /// <param name="utcNow">The clock dates are checked against; default <see cref="DateTime.UtcNow"/>.</param>
+    public LastUsedResolver(IUsageSource userAssist, PrefetchReader? prefetch, Func<string, bool>? fileExists = null, Func<DateTime>? utcNow = null)
     {
-        if (string.IsNullOrWhiteSpace(installFolder)) return null;
-        var own = new List<string>();
+        _prefetch = prefetch;
+        _exists = fileExists ?? File.Exists;
+        _latest = (utcNow ?? (() => DateTime.UtcNow))() + AllowedSkew;
+        _ua = new(userAssist.LastRunByPath);
+        _pf = new(() => prefetch?.LastRunByExeName() ?? new Dictionary<string, DateTime>());
+        _families = new(() => Families(userAssist.LastByAumid()));
+    }
+
+    /// <summary>
+    /// The newest of <paramref name="extra"/> and the known runs of the exes at/under the install folder that still exist;
+    /// null when nothing is known.
+    /// </summary>
+    public DateTime? Resolve(string? installFolder, IReadOnlyList<string> exePaths, DateTime? extra = null)
+    {
+        DateTime? best = null;
+        void Take(DateTime? d)
+        {
+            if (d is { } v && v <= _latest && (best is null || v > best)) best = v;
+        }
+
+        Take(extra);
+        if (string.IsNullOrWhiteSpace(installFolder)) return best;
         foreach (var e in exePaths)
         {
-            try { if (PathUtil.IsSameOrUnder(e, installFolder)) own.Add(PathUtil.Normalize(e)); }
-            catch (ArgumentException) { }
-        }
-        if (own.Count == 0) return null;
+            string own;
+            try
+            {
+                if (!PathUtil.IsSameOrUnder(e, installFolder)) continue;
+                own = PathUtil.Normalize(e);
+            }
+            catch (ArgumentException) { continue; }
 
-        DateTime? best = null;
-        void Take(DateTime d) { if (best is null || d > best) best = d; }
-
-        var ua = _ua.Value;
-        foreach (var e in own)
-            if (ua.TryGetValue(e, out var d)) Take(d);
-
-        if (prefetch is not null)
-        {
-            var pf = _pf.Value;
-            foreach (var e in own)
-                if (pf.TryGetValue(Path.GetFileName(e).ToUpperInvariant(), out var d)) Take(d);
+            DateTime? run = _ua.Value.TryGetValue(own, out var u) ? u : null;
+            DateTime? fetched = _prefetch is not null && _pf.Value.TryGetValue(Path.GetFileName(own).ToUpperInvariant(), out var p) ? p : null;
+            if (run is null && fetched is null) continue;
+            // A run of an exe that is gone from the folder says nothing about the program installed there now.
+            if (!_exists(own)) continue;
+            Take(run);
+            Take(fetched);
         }
         return best;
+    }
+
+    /// <summary>The newest run of any app of the Store package family ("&lt;family&gt;!&lt;app&gt;"); null when none is known.</summary>
+    public DateTime? ForPackageFamily(string? familyName) =>
+        !string.IsNullOrWhiteSpace(familyName) && _families.Value.TryGetValue(familyName, out var d) ? d : null;
+
+    private Dictionary<string, DateTime> Families(IReadOnlyDictionary<string, DateTime> byAumid)
+    {
+        var families = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (aumid, when) in byAumid)
+        {
+            var bang = aumid.IndexOf('!');
+            if (bang <= 0 || when > _latest) continue;
+            var family = aumid[..bang];
+            if (!families.TryGetValue(family, out var old) || when > old) families[family] = when;
+        }
+        return families;
     }
 }

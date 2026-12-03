@@ -40,11 +40,27 @@ public class AppCatalogTests : IDisposable
     private sealed class NoUsage : IUsageSource
     {
         public IReadOnlyDictionary<string, DateTime> LastRunByPath() => new Dictionary<string, DateTime>();
+        public IReadOnlyDictionary<string, DateTime> LastByAumid() => new Dictionary<string, DateTime>();
     }
+
+    private sealed class FakeUsage(Dictionary<string, DateTime> byPath, Dictionary<string, DateTime>? byAumid = null) : IUsageSource
+    {
+        public IReadOnlyDictionary<string, DateTime> LastRunByPath() => byPath;
+        public IReadOnlyDictionary<string, DateTime> LastByAumid() => byAumid ?? new Dictionary<string, DateTime>();
+    }
+
+    private static readonly DateTime Now = new(2026, 12, 3, 12, 0, 0, DateTimeKind.Utc);
+
+    private static DateTime Utc(int y, int m, int d) => new(y, m, d, 0, 0, 0, DateTimeKind.Utc);
+
+    private static Func<LastUsedResolver> Usage(Dictionary<string, DateTime> byPath, Dictionary<string, DateTime>? byAumid = null) =>
+        () => new LastUsedResolver(new FakeUsage(new(byPath, StringComparer.OrdinalIgnoreCase),
+            byAumid is null ? null : new(byAumid, StringComparer.OrdinalIgnoreCase)), null, utcNow: () => Now);
 
     private sealed class ThrowingUsage : IUsageSource
     {
         public IReadOnlyDictionary<string, DateTime> LastRunByPath() => throw new IOException("boom");
+        public IReadOnlyDictionary<string, DateTime> LastByAumid() => throw new IOException("boom");
     }
 
     private string Dir(string rel)
@@ -187,7 +203,11 @@ public class AppCatalogTests : IDisposable
             new UninstallKeyRef(RegistryHive.LocalMachine, RegistryView.Registry64, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App " + id));
 
     /// <summary>A Steam install at <c>&lt;temp&gt;\Steam</c> with one library (itself) holding the given games.</summary>
-    private Func<SteamLibrary> Steam(params (string Id, string Dir, string Size)[] games)
+    private Func<SteamLibrary> Steam(params (string Id, string Dir, string Size)[] games) =>
+        SteamPlayed(games.Select(g => (g.Id, g.Dir, g.Size, (string?)null)).ToArray());
+
+    /// <summary>As <see cref="Steam"/>, each manifest with its <c>LastPlayed</c> (Unix seconds) when given.</summary>
+    private Func<SteamLibrary> SteamPlayed(params (string Id, string Dir, string Size, string? LastPlayed)[] games)
     {
         var root = Path.Combine(_t.Root, "Steam");
         var esc = root.Replace(@"\", @"\\");
@@ -196,9 +216,10 @@ public class AppCatalogTests : IDisposable
             [Path.Combine(root, "steamapps", "libraryfolders.vdf")] =
                 $"\"libraryfolders\" {{ \"0\" {{ \"path\" \"{esc}\" \"apps\" {{ {string.Join(" ", games.Select(g => $"\"{g.Id}\" \"1\""))} }} }} }}",
         };
-        foreach (var (id, dir, size) in games)
+        foreach (var (id, dir, size, played) in games)
             files[Path.Combine(root, "steamapps", $"appmanifest_{id}.acf")] =
-                $"\"AppState\" {{ \"appid\" \"{id}\" \"installdir\" \"{dir}\" \"SizeOnDisk\" \"{size}\" }}";
+                $"\"AppState\" {{ \"appid\" \"{id}\" \"installdir\" \"{dir}\" \"SizeOnDisk\" \"{size}\"" +
+                (played is null ? "" : $" \"LastPlayed\" \"{played}\"") + " }";
         return () => new SteamLibrary(() => root, p => files.GetValueOrDefault(p), _ => DriveType.Fixed, _ => true);
     }
 
@@ -254,6 +275,74 @@ public class AppCatalogTests : IDisposable
         else Assert.Null(app.InstallFolder);
         Assert.Null(app.SizeBytes);
         Assert.Equal(SizeSource.Unknown, app.SizeSource);
+    }
+
+    [Fact]
+    public void Catalog_SteamGame_UsesLastPlayed()
+    {
+        // CS2: Steam starts cs2.exe itself, so UserAssist last saw it in 2024; the manifest knows the last session.
+        var steamExe = Touch(@"Steam\steam.exe");
+        var game = Dir(@"Steam\steamapps\common\Counter-Strike Global Offensive");
+        var cs2 = Touch(@"Steam\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe");
+        var entry = SteamEntry("730", "Counter-Strike 2", game, steamExe);
+        var usage = Usage(new() { [cs2] = Utc(2024, 7, 28) });
+
+        var app = Single(Make(new FakeInventory(entry), lastUsed: usage,
+            steam: SteamPlayed(("730", "Counter-Strike Global Offensive", "79350000000", "1796196825"))));
+        Assert.Equal(new DateTime(2026, 12, 2, 7, 33, 45, DateTimeKind.Utc), app.LastUsedUtc);
+
+        // Without a LastPlayed the exe's own date stays.
+        var unplayed = Single(Make(new FakeInventory(entry), lastUsed: usage,
+            steam: Steam(("730", "Counter-Strike Global Offensive", "79350000000"))));
+        Assert.Equal(Utc(2024, 7, 28), unplayed.LastUsedUtc);
+    }
+
+    [Fact]
+    public void Catalog_SteamGameWithoutFolder_StillUsesLastPlayed()
+    {
+        // The game's folder is gone: no exes, but the manifest still knows the last session.
+        var steamExe = Touch(@"Steam\steam.exe");
+        var entry = SteamEntry(R6Id, "Tom Clancy's Rainbow Six Siege", null, steamExe);
+
+        var app = Single(Make(new FakeInventory(entry), lastUsed: Usage([]),
+            steam: SteamPlayed((R6Id, R6Dir, "5", "1796196825"))));
+
+        Assert.Equal(new DateTime(2026, 12, 2, 7, 33, 45, DateTimeKind.Utc), app.LastUsedUtc);
+    }
+
+    [Fact]
+    public void Catalog_StoreApp_UsesPackageFamilyAppId()
+    {
+        var calc = new StorePackageInfo("Microsoft.WindowsCalculator_11.0.0.0_x64__8wekyb3d8bbwe", "Microsoft.WindowsCalculator_8wekyb3d8bbwe",
+            "Calculator", "Microsoft Corporation", "11.0.0.0", null, null);
+        var usage = Usage([], new()
+        {
+            ["Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"] = Utc(2026, 12, 1),
+            ["Microsoft.WindowsCalculatorBeta_8wekyb3d8bbwe!App"] = Utc(2026, 12, 2),
+        });
+
+        var app = Single(Make(new FakeInventory(), new FakeStore(calc), lastUsed: usage));
+
+        Assert.Equal(Utc(2026, 12, 1), app.LastUsedUtc);
+    }
+
+    [Theory]
+    [InlineData(2026, 11, 20, 2026, 1, 1)]  // the package's app id is newer
+    [InlineData(2026, 1, 1, 2026, 11, 25)]  // the program's exe is newer
+    public void Catalog_MergedRow_TakesNewestOfProgramAndItsPackage(int py, int pm, int pd, int ey, int em, int ed)
+    {
+        var folder = Dir(@"Program Files\Notepad++");
+        var exe = Touch(@"Program Files\Notepad++\notepad++.exe");
+        var classic = Entry("Notepad++ (64-bit x64)", folder);
+        var pkg = new StorePackageInfo("NotepadPlusPlus_1.0.0.0_neutral__abc", "NotepadPlusPlus_abc", "Notepad++", "Pub", "1.0.0.0",
+            null, null, IsDeveloperSigned: true);
+        var usage = Usage(new() { [exe] = Utc(ey, em, ed) }, new() { ["NotepadPlusPlus_abc!NotepadPlusPlus"] = Utc(py, pm, pd) });
+
+        var app = Single(Make(new FakeInventory(classic), new FakeStore(pkg), lastUsed: usage));
+
+        Assert.Equal(["Notepad++"], app.AlsoRegisteredAs.Select(s => s.Name));
+        var newest = Utc(py, pm, pd) > Utc(ey, em, ed) ? Utc(py, pm, pd) : Utc(ey, em, ed);
+        Assert.Equal(newest, app.LastUsedUtc);
     }
 
     [Fact]

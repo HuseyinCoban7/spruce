@@ -172,7 +172,7 @@ public sealed class AppCatalog(
             : BlockedOf(e.Scope, elevated, other);
 
         return new AppRecord("", AppKind.Classic, e.DisplayName, e.Publisher, e.DisplayVersion, e.Scope,
-            size, source, e.InstallDate, LastUsed(usage, folder, exes), folder, exes,
+            size, source, e.InstallDate, LastUsed(usage, folder, exes, _ => game?.LastPlayedUtc), folder, exes,
             ProtectionOf(e.DisplayName, folder, environment, useRules: true), false, blocked, e, null, [], guessed);
     }
 
@@ -201,14 +201,17 @@ public sealed class AppCatalog(
             (size, source) = (bytes, SizeSource.Measured);
 
         return new AppRecord("", AppKind.Store, p.DisplayName, p.Publisher, p.Version, InstallScope.User,
-            size, source, p.InstalledOn, LastUsed(usage, folder, exes), folder, exes,
+            size, source, p.InstalledOn, LastUsed(usage, folder, exes, u => u.ForPackageFamily(p.FamilyName)), folder, exes,
             ProtectionOf(p.DisplayName, folder, environment, useRules: false), false, BlockedOf(InstallScope.User, elevated, other), null, p, []);
     }
 
-    /// <summary>A usage source failing for this app costs only its date, never its row.</summary>
-    private static DateTime? LastUsed(LastUsedResolver? usage, string? folder, IReadOnlyList<string> exes)
+    /// <summary>
+    /// The newest use of the app's exes and of its <paramref name="extra"/> source (a Steam game's LastPlayed, a Store
+    /// package's app ids). A usage source failing for this app costs only its date, never its row.
+    /// </summary>
+    private static DateTime? LastUsed(LastUsedResolver? usage, string? folder, IReadOnlyList<string> exes, Func<LastUsedResolver, DateTime?> extra)
     {
-        try { return usage?.Resolve(folder, exes); }
+        try { return usage?.Resolve(folder, exes, extra(usage)); }
         catch (Exception) { return null; }
     }
 
