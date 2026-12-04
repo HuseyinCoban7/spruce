@@ -212,6 +212,11 @@ internal static class NoFollowFs
         GetFileInformationByHandleEx(h, FileStandardInfoClass, out FILE_STANDARD_INFO i, (uint)Marshal.SizeOf<FILE_STANDARD_INFO>())
             ? (i.NumberOfLinks > 1 ? 0 : i.EndOfFile) : null;
 
+    /// <summary>How many names (hard links) the object has; null when it cannot be read.</summary>
+    public static uint? LinkCount(SafeFileHandle h) =>
+        GetFileInformationByHandleEx(h, FileStandardInfoClass, out FILE_STANDARD_INFO i, (uint)Marshal.SizeOf<FILE_STANDARD_INFO>())
+            ? i.NumberOfLinks : null;
+
     /// <summary>The object's final path (<c>\\?\C:\...</c> form, normalized), or null.</summary>
     public static string? FinalPath(SafeFileHandle h)
     {

@@ -5,13 +5,14 @@ namespace PcCleaner.Core.Apps;
 /// <summary>
 /// Installed size of Store packages, by package full name (which carries the version: an update is measured anew). A size not
 /// known yet is measured in the background, one package at a time, so the app list never waits for it; it shows up in a later
-/// list. Sizes are kept in <c>cacheFile</c> (JSON <c>{fullName: bytes}</c>) between sessions.
+/// list. Sizes are kept in <c>cacheFile</c> (JSON <c>{fullName: bytes}</c>) between sessions; with no cache file (the elevated
+/// copy when that file is a link, R35) only for this session.
 /// </summary>
 public sealed class PackageSizes
 {
     private const long MaxCacheBytes = 4 * 1024 * 1024;
 
-    private readonly string _cacheFile;
+    private readonly string? _cacheFile;
     private readonly Func<string, long?> _measure;
     private readonly object _gate = new();
     private readonly Dictionary<string, long> _sizes;
@@ -21,7 +22,7 @@ public sealed class PackageSizes
     private Task _worker = Task.CompletedTask;
 
     /// <param name="measure">Bytes in a package folder, or null when it cannot be measured; see <see cref="MeasureFolder"/>.</param>
-    public PackageSizes(string cacheFile, Func<string, long?> measure)
+    public PackageSizes(string? cacheFile, Func<string, long?> measure)
     {
         _cacheFile = cacheFile;
         _measure = measure;
@@ -98,9 +99,10 @@ public sealed class PackageSizes
         }
     }
 
-    private static Dictionary<string, long> Load(string file)
+    private static Dictionary<string, long> Load(string? file)
     {
         var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
+        if (file is null) return sizes;
         try
         {
             var info = new FileInfo(file);
@@ -116,6 +118,7 @@ public sealed class PackageSizes
 
     private void Save()
     {
+        if (_cacheFile is null) return;
         try
         {
             string json;

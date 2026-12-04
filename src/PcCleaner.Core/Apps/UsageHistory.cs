@@ -242,16 +242,15 @@ public sealed class PrefetchReader(string prefetchDir)
 
 /// <summary>
 /// The newest known use of an app across its sources: UserAssist runs of its exes, Prefetch (elevated only), its Store
-/// package family's app ids and an extra date such as Steam's LastPlayed. A run of an exe that is no longer there and any
-/// date more than a day ahead of the clock (skew or a forged value) are ignored.
+/// package family's app ids and an extra date such as Steam's LastPlayed. A run of an exe that is no longer there is
+/// ignored. A date ahead of the clock (skew or a forged value) counts as now (R35): dropping it could make a program that
+/// is in use look unused.
 /// </summary>
 public sealed class LastUsedResolver
 {
-    private static readonly TimeSpan AllowedSkew = TimeSpan.FromDays(1);
-
     private readonly PrefetchReader? _prefetch;
     private readonly Func<string, bool> _exists;
-    private readonly DateTime _latest;
+    private readonly DateTime _now;
     // Both sources are expensive (registry walk with one COM call per .lnk; folder enumeration): read once per resolver.
     private readonly Lazy<IReadOnlyDictionary<string, DateTime>> _ua;
     private readonly Lazy<IReadOnlyDictionary<string, DateTime>> _pf;
@@ -263,7 +262,7 @@ public sealed class LastUsedResolver
     {
         _prefetch = prefetch;
         _exists = fileExists ?? File.Exists;
-        _latest = (utcNow ?? (() => DateTime.UtcNow))() + AllowedSkew;
+        _now = (utcNow ?? (() => DateTime.UtcNow))();
         _ua = new(userAssist.LastRunByPath);
         _pf = new(() => prefetch?.LastRunByExeName() ?? new Dictionary<string, DateTime>());
         _families = new(() => Families(userAssist.LastByAumid()));
@@ -278,7 +277,9 @@ public sealed class LastUsedResolver
         DateTime? best = null;
         void Take(DateTime? d)
         {
-            if (d is { } v && v <= _latest && (best is null || v > best)) best = v;
+            if (d is not { } v) return;
+            if (v > _now) v = _now;
+            if (best is null || v > best) best = v;
         }
 
         Take(extra);
@@ -314,9 +315,10 @@ public sealed class LastUsedResolver
         foreach (var (aumid, when) in byAumid)
         {
             var bang = aumid.IndexOf('!');
-            if (bang <= 0 || when > _latest) continue;
+            if (bang <= 0) continue;
             var family = aumid[..bang];
-            if (!families.TryGetValue(family, out var old) || when > old) families[family] = when;
+            var at = when > _now ? _now : when;
+            if (!families.TryGetValue(family, out var old) || at > old) families[family] = at;
         }
         return families;
     }

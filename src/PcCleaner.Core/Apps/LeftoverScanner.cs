@@ -168,8 +168,9 @@ public sealed class LeftoverScanner
             var product = string.IsNullOrWhiteSpace(snap.ProductName) ? OwnershipMatcher.ProductName(snap.DisplayName ?? "") : snap.ProductName;
             var bare = new OwnershipIdentity(product, snap.Publisher, []);
             // An exe name identifies the program only when it is related to the product or publisher name: "Update.exe",
-            // "unins000.exe" or "helper.exe" would otherwise make any same-named folder a certain leftover.
-            var exes = (snap.ExePaths ?? [])
+            // "unins000.exe" or "helper.exe" would otherwise make any same-named folder a certain leftover. A guessed install
+            // folder (R12) may be another program's, a host or launcher, so its exes say nothing about this one (R35).
+            var exes = (snap.InstallFolderGuessed ? [] : snap.ExePaths ?? [])
                 .Where(p => !string.IsNullOrWhiteSpace(p))
                 .Select(p => Path.GetFileNameWithoutExtension(p.Trim()))
                 .Where(n => !string.IsNullOrWhiteSpace(n)

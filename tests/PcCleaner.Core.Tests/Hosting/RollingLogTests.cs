@@ -60,6 +60,15 @@ public class RollingLogTests : IDisposable
     }
 
     [Fact]
+    public void Append_NoPath_WritesNothing()
+    {
+        // R35: the elevated copy's choice when the log file is a link.
+        var log = new RollingLog(null);
+        log.Append("line");
+        Assert.False(Directory.Exists(_dir));
+    }
+
+    [Fact]
     public void Append_IoError_Swallowed()
     {
         Directory.CreateDirectory(_dir);

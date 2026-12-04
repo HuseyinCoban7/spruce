@@ -108,7 +108,10 @@ public partial class App : Application
 
     /// <summary>
     /// The elevated copy's start (spec §2.5 F1). A variable that loads foreign code into .NET (a profiler, extra dependencies)
-    /// ends it with a warning (the headless scan with <see cref="HeadlessExit.UnsafeEnvironment"/>, no dialog). Otherwise the
+    /// ends it with a warning (the headless scan with <see cref="HeadlessExit.UnsafeEnvironment"/>, no dialog). Such code has
+    /// already run by then: this refusal is only the last line (R34). The protection is the normal copy's check of the
+    /// environment the elevated copy will get, before it offers and before it starts the relaunch
+    /// (<see cref="ElevatedEnvironment.CheckElevation"/>, in BridgeRouter and <see cref="AppHost.RestartElevated"/>). Otherwise the
     /// WebView2 variables and the data-folder override are cleared: the elevated copy always uses the default data folder.
     /// The uninstaller's cleanup is scrubbed like the rest; its refusal is <see cref="UninstallCleanup.Execute"/>'s (an exit
     /// code, no dialog: the uninstaller runs it hidden and must never be blocked).
@@ -180,14 +183,18 @@ public partial class App : Application
 
     /// <summary>
     /// The cleanup's log, <c>Kayitlar\kaldirma.log</c>. Elevated, only an existing data folder is used, and only when it and
-    /// its log folder pass the same check as the headless scan's (pinned in <see cref="_dataPins"/>); else no log.
+    /// its log folder pass the same check as the headless scan's (pinned in <see cref="_dataPins"/>) and the log file is no
+    /// link; else no log.
     /// </summary>
     private RollingLog? UninstallLog(string dataDir, bool elevated)
     {
+        var path = Path.Combine(dataDir, DataDirectory.Logs, "kaldirma.log");
+        // R35: nor when the log file itself is a link.
         if (elevated && (!Directory.Exists(dataDir)
-            || CheckDataFolder(dataDir, [DataDirectory.Logs]) is not { RootTrusted: true } trust || !trust.Trusts(DataDirectory.Logs)))
+            || CheckDataFolder(dataDir, [DataDirectory.Logs]) is not { RootTrusted: true } trust || !trust.Trusts(DataDirectory.Logs)
+            || DataDirectory.IsLinkedFile(path)))
             return null;
-        return new RollingLog(Path.Combine(dataDir, DataDirectory.Logs, "kaldirma.log"));
+        return new RollingLog(path);
     }
 
     /// <summary>
@@ -197,15 +204,28 @@ public partial class App : Application
     private async void RunHeadless(string dataDir)
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        // Started elevated by hand: the data folder and its log folder must not be links (spec §2.5 F3). Nothing is written
-        // otherwise, not even the log.
-        if (new AppHost(null).IsElevated && CheckDataFolder(dataDir, [DataDirectory.Logs]) is var trust
-            && (!trust.RootTrusted || !trust.Trusts(DataDirectory.Logs)))
+        const string logFile = DataDirectory.Logs + @"\sessiz-tarama.log";
+        var links = DataFileLinks.None;
+        if (new AppHost(null).IsElevated)
         {
+            // Started elevated by hand: the data folder and its log folder must not be links (spec §2.5 F3). Nothing is
+            // written otherwise, not even the log.
+            if (CheckDataFolder(dataDir, [DataDirectory.Logs]) is var trust && (!trust.RootTrusted || !trust.Trusts(DataDirectory.Logs)))
+            {
+                Shutdown(HeadlessExit.InvalidDataDir);
+                return;
+            }
+            // R35: nor may the files it opens by name be links: a linked log is not written, linked settings are not read.
+            links = DataDirectory.CheckFiles(dataDir, logFile, DataDirectory.IsLinkedFile);
+        }
+        var log = new RollingLog(links.Log ? null : Path.Combine(dataDir, logFile));
+        if (links.History)
+        {
+            // The history is what the scheduled scan is for: without it there is nothing to run.
+            log.Append("History database is a link; elevated scan not run");
             Shutdown(HeadlessExit.InvalidDataDir);
             return;
         }
-        var log = new RollingLog(Path.Combine(dataDir, DataDirectory.Logs, "sessiz-tarama.log"));
         DispatcherUnhandledException += (_, args) =>
         {
             log.Append($"Unhandled: {args.Exception}");
@@ -235,7 +255,7 @@ public partial class App : Application
             }
 
             // Off the UI thread: the catalog refresh and the folder walk are long synchronous stretches.
-            code = await Task.Run(() => ComposeHeadless(dataDir, log).RunAsync(CancellationToken.None));
+            code = await Task.Run(() => ComposeHeadless(dataDir, log, links.Settings).RunAsync(CancellationToken.None));
         }
         catch (Exception ex)
         {
@@ -283,20 +303,21 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    private static HeadlessScan ComposeHeadless(string dataDir, RollingLog log)
+    /// <param name="settingsLinked">The elevated copy found settings.json to be a link (R35): defaults, the file is not read.</param>
+    private static HeadlessScan ComposeHeadless(string dataDir, RollingLog log, bool settingsLinked)
     {
         const string root = @"C:\";
         Directory.CreateDirectory(dataDir);
 
         var env = new WindowsEnvironmentInfo();
-        var settingsStore = new SettingsStore(Path.Combine(dataDir, "settings.json"));
+        var settingsStore = settingsLinked ? SettingsStore.InMemory() : new SettingsStore(Path.Combine(dataDir, DataDirectory.SettingsFile));
         // Load() would move a corrupt settings.json aside; only the window may change the user's settings.
         var protection = new ProtectionService(env, settingsStore, readOnlySettings: true);
         var appHost = new AppHost(null);
         var elevated = appHost.IsElevated;
         var catalog = Composition.CreateCatalog(env, protection, new RegistryUninstallInventory(), new WinRtStorePackages(),
             new ShellLinkReader(), () => null, () => elevated, () => appHost.IsOtherAccount);
-        var history = new HistoryService(new HistoryStore(Path.Combine(dataDir, "gecmis.db")), () => DateTime.UtcNow);
+        var history = new HistoryService(new HistoryStore(Path.Combine(dataDir, DataDirectory.HistoryFile)), () => DateTime.UtcNow);
 
         return new HeadlessScan(() => ScannerSelector.Select(elevated, root), root, () => appHost.GetVolumeSpace(root),
             () => catalog.Refresh().Apps, history, settingsStore.LoadReadOnly,
@@ -336,6 +357,7 @@ public partial class App : Application
         Directory.CreateDirectory(dataDir);
         var appHost = new AppHost(originalSid);
         var dataTrust = DataFolderTrust.All;
+        var links = DataFileLinks.None;
         if (appHost.IsElevated)
         {
             dataTrust = CheckDataFolder(dataDir, [DataDirectory.Icons, DataDirectory.Backups, DataDirectory.Sessions]);
@@ -357,14 +379,16 @@ public partial class App : Application
                 Shutdown();
                 return;
             }
-            if (DisabledFeatures(dataTrust) is { Count: > 0 } off)
+            // R35: the files opened by name must not be links either; each one that is turns its feature off.
+            links = DataDirectory.CheckFiles(dataDir, null, DataDirectory.IsLinkedFile);
+            if (DisabledFeatures(dataTrust, links) is { Count: > 0 } off)
                 MessageBox.Show("Güvenlik nedeniyle yönetici modunda bu oturumda kapalı: " + string.Join("; ", off)
-                    + ". Veri klasöründeki ilgili klasör bir bağlantı ya da başka bir hesaba ait.",
+                    + ". Veri klasöründeki ilgili klasör ya da dosya bir bağlantı ya da başka bir hesaba ait.",
                     "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         var env = new WindowsEnvironmentInfo();
-        var settingsStore = new SettingsStore(Path.Combine(dataDir, "settings.json"));
+        var settingsStore = links.Settings ? SettingsStore.InMemory() : new SettingsStore(Path.Combine(dataDir, DataDirectory.SettingsFile));
         var protection = new ProtectionService(env, settingsStore);
         if (settingsStore.LoadedFromCorruptFile)
             MessageBox.Show("Ayar dosyası bozuktu; koruma listen sıfırlandı. Eski dosya settings.json.bad olarak saklandı.",
@@ -399,15 +423,15 @@ public partial class App : Application
         }
 
         var apps = Composition.CreateUninstallService(env, protection, personal, actions, recycleBin, recycleBinInfo, appHost, map, dataDir, dataTrust,
-            () => cacheLocations.Value.Roots().Select(r => r.Path).ToList());
+            !links.PackageSizes, () => cacheLocations.Value.Roots().Select(r => r.Path).ToList());
 
-        var historyPath = Path.Combine(dataDir, "gecmis.db");
-        var history = new HistoryService(new HistoryStore(historyPath), () => DateTime.UtcNow);
+        var historyPath = Path.Combine(dataDir, DataDirectory.HistoryFile);
+        var history = links.History ? null : new HistoryService(new HistoryStore(historyPath), () => DateTime.UtcNow);
         var schedule = CreateScheduleService(settingsStore, history, appHost, userSid);
 
         var router = new BridgeRouter(map, actions, protection, personal,
             appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore,
-            suggestions: CreateSuggestions, apps: apps, history: history, historyBadPath: historyPath + ".bad",
+            suggestions: CreateSuggestions, apps: apps, history: history, historyBadPath: history is null ? null : historyPath + ".bad",
             schedule: schedule, startScreen: startScreen, icons: CreateIconService(dataTrust.Trusts(DataDirectory.Icons) ? Path.Combine(dataDir, DataDirectory.Icons) : null, appHost));
         // Brings the notification keys in line with the task: removed when it is gone, re-pointed when the app moved.
         _ = Task.Run(schedule.Reconcile);
@@ -470,13 +494,19 @@ public partial class App : Application
         _dataPins = null;
     }
 
-    /// <summary>What the elevated copy turns off for this session, one entry per untrusted subfolder it uses.</summary>
-    private static List<string> DisabledFeatures(DataFolderTrust trust)
+    /// <summary>
+    /// What the elevated copy turns off for this session: one entry per untrusted subfolder it uses and per linked file
+    /// (R35). Shown in one warning.
+    /// </summary>
+    private static List<string> DisabledFeatures(DataFolderTrust trust, DataFileLinks links)
     {
         var off = new List<string>();
         if (!trust.Trusts(DataDirectory.Icons)) off.Add("program ikonlarının önbelleği");
         if (!trust.Trusts(DataDirectory.Backups)) off.Add("kalıntı temizliğinde registry, görev ve servis silme (yedek alınamıyor)");
         if (!trust.Trusts(DataDirectory.Sessions)) off.Add("kaldırma oturumlarının kaydı");
+        if (links.History) off.Add("tarama geçmişi");
+        if (links.Settings) off.Add("ayarların kaydı (değişiklikler yalnızca bu oturumda geçerli)");
+        if (links.PackageSizes) off.Add("Store paket boyutlarının önbelleği");
         return off;
     }
 
@@ -523,7 +553,7 @@ public partial class App : Application
     /// The user this window serves: the account that asked for an elevated relaunch, else the current one. Its task is
     /// the one shown and changed.
     /// </param>
-    private static ScheduleService CreateScheduleService(SettingsStore settings, HistoryService history, AppHost appHost,
+    private static ScheduleService CreateScheduleService(SettingsStore settings, HistoryService? history, AppHost appHost,
         string userSid)
     {
         var exePath = Environment.ProcessPath!;

@@ -5,9 +5,19 @@ namespace PcCleaner.Core.Settings;
 public sealed class SettingsStore
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private readonly string _filePath;
+    /// <summary>Null: <see cref="InMemory"/>, nothing is read from or written to disk.</summary>
+    private readonly string? _filePath;
+    private AppSettings? _memory;
 
     public SettingsStore(string filePath) => _filePath = filePath;
+
+    private SettingsStore() => _filePath = null;
+
+    /// <summary>
+    /// Settings that start from the defaults and live only as long as this object (R35): the elevated copy's choice when
+    /// settings.json is a link, which it must neither read nor write through.
+    /// </summary>
+    public static SettingsStore InMemory() => new();
 
     public static string DefaultPath { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCCleaner", "settings.json");
@@ -34,6 +44,7 @@ public sealed class SettingsStore
     /// </summary>
     private AppSettings ReadStrict()
     {
+        if (_filePath is null) return _memory ?? new AppSettings();
         string text;
         try
         {
@@ -73,6 +84,7 @@ public sealed class SettingsStore
     /// </summary>
     public AppSettings LoadReadOnly()
     {
+        if (_filePath is null) return _memory ?? new AppSettings();
         try
         {
             if (!File.Exists(_filePath)) return new AppSettings();
@@ -97,6 +109,11 @@ public sealed class SettingsStore
 
     internal void Save(AppSettings s)
     {
+        if (_filePath is null)
+        {
+            _memory = s;
+            return;
+        }
         var dir = Path.GetDirectoryName(Path.GetFullPath(_filePath));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         // A fresh random temp name that must be new: nothing planted in advance is ever written through.

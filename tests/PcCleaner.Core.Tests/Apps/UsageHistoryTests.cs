@@ -324,8 +324,9 @@ public sealed class UsageHistoryTests : IDisposable
     }
 
     [Fact]
-    public void Resolve_IgnoresFutureDates()
+    public void Resolve_CapsFutureDatesAtNow()
     {
+        // R35: a date ahead of the clock (skew or a forged value) counts as now; dropping it could make an app in use look unused.
         var now = Utc(2026, 12, 3);
         var folder = @"C:\Apps\Foo";
         var ua = new FakeUsage(new(StringComparer.OrdinalIgnoreCase)
@@ -333,12 +334,19 @@ public sealed class UsageHistoryTests : IDisposable
                 [@"C:\Apps\Foo\a.exe"] = now.AddDays(400),
                 [@"C:\Apps\Foo\b.exe"] = Utc(2026, 6, 1),
             },
-            new(StringComparer.OrdinalIgnoreCase) { ["Fam_abc!App"] = now.AddYears(5), ["Fam_abc!Two"] = Utc(2026, 2, 1) });
+            new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Fam_abc!App"] = now.AddYears(5), ["Fam_abc!Two"] = Utc(2026, 2, 1),
+                ["Old_xyz!App"] = Utc(2026, 3, 1),
+            });
         var r = new LastUsedResolver(ua, null, _ => true, () => now);
 
-        Assert.Equal(Utc(2026, 6, 1), r.Resolve(folder, [@"C:\Apps\Foo\a.exe", @"C:\Apps\Foo\b.exe"], now.AddDays(3)));
-        // Up to a day ahead is clock skew, not a hostile value.
-        Assert.Equal(now.AddHours(20), r.Resolve(folder, [@"C:\Apps\Foo\b.exe"], now.AddHours(20)));
-        Assert.Equal(Utc(2026, 2, 1), r.ForPackageFamily("Fam_abc"));
+        Assert.Equal(now, r.Resolve(folder, [@"C:\Apps\Foo\a.exe", @"C:\Apps\Foo\b.exe"]));
+        Assert.Equal(now, r.Resolve(folder, [@"C:\Apps\Foo\b.exe"], now.AddDays(3)));
+        Assert.Equal(now, r.Resolve(folder, [@"C:\Apps\Foo\b.exe"], now.AddHours(20)));
+        Assert.Equal(now, r.Resolve(null, [], now.AddYears(1)));
+        Assert.Equal(Utc(2026, 6, 1), r.Resolve(folder, [@"C:\Apps\Foo\b.exe"], Utc(2026, 1, 1)));
+        Assert.Equal(now, r.ForPackageFamily("Fam_abc"));
+        Assert.Equal(Utc(2026, 3, 1), r.ForPackageFamily("Old_xyz"));
     }
 }

@@ -805,6 +805,29 @@ public class AppCatalogTests : IDisposable
     }
 
     [Fact]
+    public void Refresh_OtherAccount_NoLastUsedDates()
+    {
+        // R35: elevated as another administrator, the usage sources (UserAssist, shortcuts, Steam) are that account's.
+        var steamExe = Touch(@"Steam\steam.exe");
+        var calc = new StorePackageInfo("Microsoft.WindowsCalculator_11.0.0.0_x64__8wekyb3d8bbwe", "Microsoft.WindowsCalculator_8wekyb3d8bbwe",
+            "Calculator", "Microsoft Corporation", "11.0.0.0", null, null);
+        var calls = 0;
+        var usage = Usage([], new() { ["Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"] = Utc(2026, 12, 1) });
+        Func<LastUsedResolver> counted = () => { calls++; return usage(); };
+        var entries = new FakeInventory(SteamEntry(R6Id, "Tom Clancy's Rainbow Six Siege", null, steamExe));
+        var steam = SteamPlayed((R6Id, R6Dir, "5", "1796196825"));
+
+        var mine = Make(entries, new FakeStore(calc), elevated: true, lastUsed: counted, steam: steam).Refresh().Apps;
+        Assert.All(mine, a => Assert.NotNull(a.LastUsedUtc));
+        Assert.Equal(1, calls);
+
+        var other = Make(entries, new FakeStore(calc), elevated: true, other: true, lastUsed: counted, steam: steam).Refresh().Apps;
+        Assert.Equal(2, other.Count);
+        Assert.All(other, a => Assert.Null(a.LastUsedUtc));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void Refresh_LastUsedFactoryCalledOncePerRefresh()
     {
         var calls = 0;

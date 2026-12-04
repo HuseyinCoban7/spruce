@@ -9,6 +9,21 @@ public class SettingsStoreTests : IDisposable
     public void Dispose() { if (Directory.Exists(_dir)) Directory.Delete(_dir, true); }
 
     [Fact]
+    public void InMemory_StartsFromDefaults_KeepsUpdatesWithoutAnyFile()
+    {
+        // R35: the elevated copy's choice when settings.json is a link: neither read nor written.
+        var store = SettingsStore.InMemory();
+        Assert.Equal(new AppSettings().StaleThresholdMonths, store.Load().StaleThresholdMonths);
+
+        store.Update(s => s with { StaleThresholdMonths = 3 });
+
+        Assert.Equal(3, store.Load().StaleThresholdMonths);
+        Assert.Equal(3, store.LoadReadOnly().StaleThresholdMonths);
+        Assert.False(store.LoadedFromCorruptFile);
+        Assert.False(Directory.Exists(_dir));
+    }
+
+    [Fact]
     public void Load_OldFile_NewFieldsDefault()
     {
         Directory.CreateDirectory(_dir);

@@ -79,10 +79,35 @@ kendisi yapar: veri klasörü bir bağlantıysa ya da başka bir hesaba aitse hi
 
 Kaldırıcı, UAC'yi onaylayan hesabın verisini temizler. UAC'yi başka bir yönetici hesabının parolasıyla onayladıysanız kendi veri
 klasörünüz (`C:\Users\<kullanıcı adınız>\AppData\Local\PCCleaner`) ve bildirim kayıtlarınız yerinde kalır; istemiyorsanız
-klasörü elle silin. Ortamda .NET'e dışarıdan kod yükleten bir değişken tanımlıysa (`DOTNET_STARTUP_HOOKS`,
-`DOTNET_ADDITIONAL_DEPS`, `CORECLR_ENABLE_PROFILING` / `COR_ENABLE_PROFILING` profil oluşturucu) kaldırıcı güvenlik nedeniyle
-PC Cleaner'ı hiç çalıştırmaz: soru sorulmaz, geçmiş ve ayarlar silinmez ve bildirim kayıtları kalır; program yine kaldırılır,
-zamanlanmış görev de silinir. PC Cleaner kendi Uygulamalar ekranından kendini kaldıramaz.
+klasörü elle silin. Ortamda .NET'e dışarıdan kod yükleten ya da onu kullanıcının seçtiği yere yazdıran bir değişken
+tanımlıysa (aşağıdaki listede) kaldırıcı güvenlik nedeniyle PC Cleaner'ı hiç çalıştırmaz: soru sorulmaz, geçmiş ve ayarlar
+silinmez ve bildirim kayıtları kalır; program yine kaldırılır, zamanlanmış görev de silinir. PC Cleaner kendi Uygulamalar
+ekranından kendini kaldıramaz.
+
+**Yönetici modu ve güvenlik.** Yönetici olarak yeniden başlatılan kopya normal kopyanın ortamını devralmaz: Windows ona
+ortamı registry'den yeniden kurar, buna her programın yazabildiği `HKCU\Environment` de dahildir. Oradaki bir profil oluşturucu
+ya da başlangıç kancası, yönetici kopyasının kendi denetimi çalışmadan önce yönetici olarak yüklenirdi. Bu yüzden normal kopya,
+yönetici kopyasının alacağı ortamı önceden kurup denetler; düğmeyi göstermeden önce ve yeniden başlatmadan hemen önce.
+Şu değişkenlerden biri tanımlıysa (anahtarlar boş ya da tam `0` değilse; diğerleri boş değilse) "Yönetici olarak yeniden
+başlat" düğmeleri devre dışıdır ve yanında "Güvenlik nedeniyle yönetici modu açılamaz: ortamda {ad} tanımlı." yazar
+(yalnız değişkenin adı, değeri asla): `CORECLR_ENABLE_PROFILING`, `CORECLR_ENABLE_NOTIFICATION_PROFILERS`, `COREHOST_TRACE`,
+`DOTNET_HOST_TRACE`, `DOTNET_EnableEventPipe`, `COMPlus_EnableEventPipe`, `DOTNET_DbgEnableMiniDump`,
+`COMPlus_DbgEnableMiniDump`, `DOTNET_STARTUP_HOOKS`, `DOTNET_ADDITIONAL_DEPS`, `DOTNET_GCPath`, `COMPlus_GCPath`,
+`DOTNET_DiagnosticPorts`, `COMPlus_DiagnosticPorts`. Değişkeni Sistem > Gelişmiş sistem ayarları > Ortam Değişkenleri'nden
+kaldırıp PC Cleaner'ı yeniden açın. Kaldırıcı aynı listeyi aynı sırayla kullanır.
+
+Bilinen kalan riskler (yönetici modunda):
+
+- **UAC sorusu sırasındaki boşluk:** ortam, UAC sorusu açılmadan hemen önce denetlenir. Soru ekrandayken aynı hesapta
+  çalışan bir program `HKCU\Environment`'a değişken ekleyebilir; yönetici kopyası bunu açılışta görüp kapanır, ama o anda
+  yüklenen kod çoktan çalışmış olur. Bu boşluğu kapatmanın yolu yoktur; UAC'yi yalnız kendiniz başlattığınızda onaylayın.
+- **Sabit adlı dosyalar:** yönetici kopyası veri klasöründeki `gecmis.db`, `gecmis.db-wal`, `gecmis.db-shm`, `settings.json`,
+  `paket-boyutlari.json` ve `Kayitlar` günlüklerini açmadan önce bağlantı olup olmadıklarına bakar; biri bağlantıysa o özellik
+  o oturumda kapanır (geçmiş yok, ayarlar yalnız bellekte, boyut önbelleği yok, günlük yok) ve tek bir uyarı gösterilir.
+  Geliştirici Modu açıksa kullanıcı dosya sembolik bağlantısı oluşturabilir; denetimden hemen sonra, doğru anda yapılan bir
+  değiştirme bu denetimi atlatabilir.
+- **Sahip denetimi:** veri klasörünün size ya da Yöneticiler'e ait olması yalnız başka hesaplara karşı korur; sizin hesabınızda
+  çalışan kötü amaçlı bir yazılımı durdurmaz.
 
 **Elle kontrol listesi** (Program Files kurulumu; gerçek UAC ve gerçek sistem gerektiği için otomatik testlerde yapılmaz):
 

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using PcCleaner.Core.Suggestions;
 
 namespace PcCleaner.Core.Hosting;
 
@@ -71,6 +72,61 @@ public static partial class DataDirectory
         }
         return new DataFolderTrust(true, untrusted);
     }
+}
+
+public static partial class DataDirectory
+{
+    /// <summary>Files directly in the data folder that are opened by name (R35).</summary>
+    public const string HistoryFile = "gecmis.db";
+    public const string SettingsFile = "settings.json";
+    public const string PackageSizesFile = "paket-boyutlari.json";
+
+    /// <summary>The history database and the two files SQLite keeps beside it.</summary>
+    public static IReadOnlyList<string> HistoryFiles { get; } = [HistoryFile, HistoryFile + "-wal", HistoryFile + "-shm"];
+
+    /// <summary>
+    /// The elevated copy's check of the fixed-name files it would open in a trusted data folder (R35): which of them are links
+    /// (<paramref name="isLinked"/>, e.g. <see cref="IsLinkedFile"/>). Opening one by name would read or write wherever the
+    /// user pointed it, as administrator; the feature behind it is turned off for the session instead. <paramref name="logFile"/>
+    /// is relative to the data folder (e.g. <c>Kayitlar\sessiz-tarama.log</c>); null: no log is checked. A probe that throws
+    /// counts as a link.
+    /// </summary>
+    public static DataFileLinks CheckFiles(string dataDir, string? logFile, Func<string, bool> isLinked)
+    {
+        bool Linked(string name)
+        {
+            try { return isLinked(Path.Combine(dataDir, name)); }
+            catch (Exception) { return true; }
+        }
+
+        return new DataFileLinks(HistoryFiles.Any(Linked), Linked(SettingsFile), Linked(PackageSizesFile),
+            logFile is not null && Linked(logFile));
+    }
+
+    /// <summary>
+    /// True when <paramref name="path"/> is anything but a plain file with one name, or nothing: a symbolic link or other
+    /// reparse point, a folder, a file with more than one hard link, or something that cannot be probed. Opened without
+    /// following links, attributes only. A missing file is false: the app creates it as a plain file.
+    /// </summary>
+    public static bool IsLinkedFile(string path)
+    {
+        using var h = NoFollowFs.OpenProbe(Path.GetFullPath(path), out var error);
+        if (h.IsInvalid) return !NoFollowFs.IsNotFound(error);
+        if (NoFollowFs.Attributes(h) is not { } attributes || (attributes & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+            return true;
+        return NoFollowFs.LinkCount(h) != 1;
+    }
+}
+
+/// <summary>Which fixed-name data files are links (<see cref="DataDirectory.CheckFiles"/>): their features are off for the session.</summary>
+/// <param name="History">gecmis.db, -wal or -shm: no history (not read, not recorded).</param>
+/// <param name="Settings">settings.json: settings kept in memory only, starting from the defaults.</param>
+/// <param name="PackageSizes">paket-boyutlari.json: Store package sizes measured but not cached.</param>
+/// <param name="Log">The log file: no log.</param>
+public sealed record DataFileLinks(bool History, bool Settings, bool PackageSizes, bool Log)
+{
+    /// <summary>The normal copy: its own files, no checks.</summary>
+    public static DataFileLinks None { get; } = new(false, false, false, false);
 }
 
 /// <param name="RootTrusted">False: nothing in the data folder may be used.</param>

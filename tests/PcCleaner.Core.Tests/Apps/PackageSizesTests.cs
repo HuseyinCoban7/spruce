@@ -22,6 +22,15 @@ public sealed class PackageSizesTests : IDisposable
     }
 
     [Fact]
+    public async Task PackageSizes_NoCacheFile_MeasuresForTheSessionOnly()
+    {
+        // R35: the elevated copy found paket-boyutlari.json to be a link: sizes are measured but never read or written there.
+        var sizes = new PackageSizes(null, _ => 7L);
+        Assert.Equal(7L, await GetMeasured(sizes, Paint, PaintFolder));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_t.Root));
+    }
+
+    [Fact]
     public async Task PackageSizes_CachesByFullName()
     {
         var calls = new List<string>();

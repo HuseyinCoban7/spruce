@@ -641,6 +641,23 @@ public class LeftoverScannerTests : IDisposable
     }
 
     [Fact]
+    public void Scan_GuessedInstallFolder_ExeNamesDoNotIdentify()
+    {
+        // R35: the exes of a guessed folder may be a host's or a launcher's; a folder named after one is no certain leftover.
+        var data = Dir(Path.Combine(Local, "WidgetProHelper"));
+        FileAt(Path.Combine(data, "x.json"));
+        var snap = Snap(display: "Widget Pro", publisher: "Acme Inc.", exes: ["WidgetProHelper"]);
+
+        var known = At(Scan(snap), data);
+        var guessed = Scan(snap with { InstallFolderGuessed = true }).Where(i => i.Target is FileTarget f
+            && f.Path.Equals(data, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        Assert.Equal(LeftoverLabel.Certain, known.Label);
+        Assert.All(guessed, i => Assert.NotEqual(LeftoverLabel.Certain, i.Label));
+        Assert.All(guessed, i => Assert.False(i.DefaultSelected));
+    }
+
+    [Fact]
     public void Scan_InstallFolderInPersonalFolder_NotPreselected()
     {
         var docs = Dir(Path.Combine(Docs, "Stuff"));

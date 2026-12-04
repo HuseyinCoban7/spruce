@@ -31,9 +31,12 @@ internal static class Composition
             protection, () => new WindowsEnvironmentInfo(), lastScan, isElevated, isOtherAccount, AppContext.BaseDirectory,
             LiveSteamLibrary, packageSizes);
 
-    /// <summary>Store package sizes, cached in the data folder; measured only on fixed local drives, links not followed.</summary>
-    public static PackageSizes CreatePackageSizes(string dataDir) =>
-        new(Path.Combine(dataDir, "paket-boyutlari.json"), folder => PackageSizes.MeasureFolder(folder, DriveTypeOf));
+    /// <summary>
+    /// Store package sizes, cached in the data folder unless <paramref name="cache"/> is false (R35: the elevated copy found
+    /// the cache file to be a link); measured only on fixed local drives, links not followed.
+    /// </summary>
+    public static PackageSizes CreatePackageSizes(string dataDir, bool cache) =>
+        new(cache ? Path.Combine(dataDir, DataDirectory.PackageSizesFile) : null, folder => PackageSizes.MeasureFolder(folder, DriveTypeOf));
 
     /// <summary>Steam's libraries as they are now; Steam keeps its own folder in HKCU\Software\Valve\Steam\SteamPath.</summary>
     private static SteamLibrary LiveSteamLibrary() => new(SteamRoot, ReadSmallText, DriveTypeOf, Directory.Exists);
@@ -70,9 +73,11 @@ internal static class Composition
     /// registry entries, tasks and services are not deleted); without <see cref="DataDirectory.Sessions"/> sessions are kept
     /// in memory for this run only.
     /// </param>
+    /// <param name="cachePackageSizes">False: Store package sizes are not cached in the data folder (<see cref="CreatePackageSizes"/>).</param>
     public static UninstallService CreateUninstallService(WindowsEnvironmentInfo env, ProtectionService protection,
         PersonalDataClassifier personal, DiskActions actions, ShellRecycleBin recycleBin, ShellRecycleBinInfo recycleBinInfo,
-        AppHost appHost, DiskMapService map, string dataDir, DataFolderTrust dataTrust, Func<IEnumerable<string>> cacheRoots)
+        AppHost appHost, DiskMapService map, string dataDir, DataFolderTrust dataTrust, bool cachePackageSizes,
+        Func<IEnumerable<string>> cacheRoots)
     {
         var inventory = new RegistryUninstallInventory();
         var store = new WinRtStorePackages();
@@ -82,7 +87,7 @@ internal static class Composition
         var shortcuts = new ShellLinkReader();
 
         var catalog = CreateCatalog(env, protection, inventory, store, shortcuts,
-            () => map.Last, () => appHost.IsElevated, () => appHost.IsOtherAccount, CreatePackageSizes(dataDir));
+            () => map.Last, () => appHost.IsElevated, () => appHost.IsOtherAccount, CreatePackageSizes(dataDir, cachePackageSizes));
 
         var snapshots = new SnapshotBuilder(shortcuts, new RegistryStartupEntries(registry), services, tasks, env, () => DateTime.UtcNow);
         var runner = new UninstallerRunner(new JobProcessLauncher(), inventory, store, env.WindowsDir, File.Exists,

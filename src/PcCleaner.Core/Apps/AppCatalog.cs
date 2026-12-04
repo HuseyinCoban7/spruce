@@ -58,10 +58,12 @@ public sealed class AppCatalog(
             var generation = _generation + 1;
             // A failing source degrades to "unknown" (no env vars, no tree, no dates, not elevated), never to a failed refresh.
             var environment = Safe(env, null);
-            var usage = Safe(lastUsed, null);
             var root = Safe(lastScan, null)?.Root;
             var elevated = Safe(isElevated, false);
             var other = Safe(isOtherAccount, false);
+            // R35: elevated as another administrator, UserAssist, shortcuts and Steam are that account's, not the user's:
+            // no last-used dates at all rather than another person's (the resolver is not even built).
+            var usage = other ? null : Safe(lastUsed, null);
 
             var drafts = new List<AppRecord>();
             IReadOnlyList<UninstallEntry> entries;

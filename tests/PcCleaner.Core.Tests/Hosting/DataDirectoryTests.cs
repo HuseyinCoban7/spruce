@@ -204,4 +204,90 @@ public class DataFolderPinsTests : IDisposable
         }
         Directory.Move(dir, dir + "-moved");
     }
+
+    // ---------------- R35: fixed-name files the elevated copy opens by name ----------------
+
+    [Fact]
+    public void CheckFiles_NothingLinked_None()
+    {
+        var asked = new List<string>();
+        var links = DataDirectory.CheckFiles(@"C:\d", @"Kayitlar\sessiz-tarama.log", p => { asked.Add(p); return false; });
+
+        Assert.Equal(DataFileLinks.None, links);
+        Assert.Equal(
+        [
+            @"C:\d\gecmis.db", @"C:\d\gecmis.db-wal", @"C:\d\gecmis.db-shm", @"C:\d\settings.json", @"C:\d\paket-boyutlari.json",
+            @"C:\d\Kayitlar\sessiz-tarama.log",
+        ], asked);
+    }
+
+    [Theory]
+    [InlineData("gecmis.db", true, false, false, false)]
+    [InlineData("gecmis.db-wal", true, false, false, false)]
+    [InlineData("gecmis.db-shm", true, false, false, false)]
+    [InlineData("settings.json", false, true, false, false)]
+    [InlineData("paket-boyutlari.json", false, false, true, false)]
+    [InlineData(@"Kayitlar\kaldirma.log", false, false, false, true)]
+    public void CheckFiles_EachLinkedFileTurnsOffItsFeature(string linked, bool history, bool settings, bool sizes, bool log) =>
+        Assert.Equal(new DataFileLinks(history, settings, sizes, log),
+            DataDirectory.CheckFiles(@"C:\d", @"Kayitlar\kaldirma.log", p => p.Equals(Path.Combine(@"C:\d", linked), StringComparison.OrdinalIgnoreCase)));
+
+    [Fact]
+    public void CheckFiles_ProbeThrows_CountsAsLinked() =>
+        Assert.Equal(new DataFileLinks(true, true, true, true),
+            DataDirectory.CheckFiles(@"C:\d", "x.log", _ => throw new UnauthorizedAccessException()));
+
+    [Fact]
+    public void CheckFiles_NoLogFile_LogNeverChecked()
+    {
+        var links = DataDirectory.CheckFiles(@"C:\d", null, p => p.EndsWith(".log", StringComparison.OrdinalIgnoreCase));
+        Assert.False(links.Log);
+    }
+
+    [Fact]
+    public void IsLinkedFile_PlainOrMissingFile_False()
+    {
+        var file = _t.File("settings.json", 10);
+        Assert.False(DataDirectory.IsLinkedFile(file));
+        Assert.False(DataDirectory.IsLinkedFile(Path.Combine(_t.Root, "gecmis.db")));
+        Assert.False(DataDirectory.IsLinkedFile(Path.Combine(_t.Root, "missing", "gecmis.db")));
+    }
+
+    [Fact]
+    public void IsLinkedFile_FolderOrJunction_True()
+    {
+        Directory.CreateDirectory(Path.Combine(_t.Root, "privileged"));
+        Directory.CreateDirectory(Path.Combine(_t.Root, "gecmis.db"));
+        Assert.True(DataDirectory.IsLinkedFile(Path.Combine(_t.Root, "gecmis.db")));
+        Assert.True(DataDirectory.IsLinkedFile(_t.Junction("settings.json", "privileged")));
+    }
+
+    [Fact]
+    public void IsLinkedFile_HardLink_True()
+    {
+        var target = _t.File(@"privileged\target.txt", 10);
+        var link = Path.Combine(_t.Root, "paket-boyutlari.json");
+        Assert.True(CreateHardLinkW(link, target, IntPtr.Zero), "hard link not created");
+        Assert.True(DataDirectory.IsLinkedFile(link));
+        Assert.True(DataDirectory.IsLinkedFile(target));
+    }
+
+    [Fact]
+    public void IsLinkedFile_FileSymlink_TrueAndTargetUntouched()
+    {
+        var target = _t.File(@"privileged\target.txt", 10);
+        var link = Path.Combine(_t.Root, "gecmis.db-wal");
+        try { File.CreateSymbolicLink(link, target); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // No Developer Mode and not elevated: a file symlink cannot be made here. Covered by the fakes above.
+            return;
+        }
+        Assert.True(DataDirectory.IsLinkedFile(link));
+        Assert.Equal(DataFileLinks.None with { History = true }, DataDirectory.CheckFiles(_t.Root, null, DataDirectory.IsLinkedFile));
+        Assert.Equal(10, new FileInfo(target).Length);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLinkW(string fileName, string existingFileName, IntPtr securityAttributes);
 }
