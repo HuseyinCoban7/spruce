@@ -7,3 +7,4 @@ src/PcCleaner.App/wwwroot/
 *.user
 .vs/
 artifacts/
+docs/

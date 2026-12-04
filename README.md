@@ -9,6 +9,15 @@ Disk haritası hiçbir şeyi kalıcı olarak silmez; seçilen öğeler yalnızca
 Korunan öğeler (Windows, geliştirici araçları, ortam değişkenleri, WSL diskleri, koruma listen) hiçbir yoldan silinemez.
 Sürüm 1 yalnızca `C:\` sürücüsünü tarar.
 
+## Uyarı
+
+Spruce kişisel bir projedir ve olduğu gibi, hiçbir garanti olmadan sunulur. Disk temizliği veri kaybına yol açabilir:
+her temizlikten önce listeyi gözden geçirin ve önemli dosyalarınızın yedeğini alın. Kullanım sorumluluğu size aittir.
+
+Setup dosyası kod imzası taşımaz; ilk kurulumda Windows SmartScreen uyarı verebilir (**Ek bilgi → Yine de çalıştır**).
+İndirdiğiniz dosyanın değiştirilmediğini, sürüm notlarındaki SHA-256 değeriyle karşılaştırarak doğrulayabilirsiniz:
+`Get-FileHash .\Spruce-Setup-1.0.0.exe`
+
 ## Gereksinimler
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
@@ -109,7 +118,7 @@ temizliği ve Geri Dönüşüm Kutusu'nu boşaltma. Pencere yalnızca Spruce'un 
 bu pencereye tıklayamaz ve yazamaz. "Vazgeç" varsayılan düğmedir; onay düğmesi kısa bir süre sonra etkinleşir. Kişisel veri
 ve korunan programlar için bu pencerede ayrıca bir onay kutusu çıkar. Vazgeçerseniz hiçbir şey değişmez. Yönetici modunda
 başka hesapların profil klasörleri (`C:\Users\<başka hesap>`) disk haritasında tek bir düğüm ve toplam boyut olarak görünür,
-içleri listelenmez. Geçmişe de yalnız bu kök kaydedilir. Ayrıntı: `docs/superpowers/specs/2026-12-04-pc-cleaner-yonetici-kopyasi-tarayici-design.md`.
+içleri listelenmez. Geçmişe de yalnız bu kök kaydedilir.
 
 Bilinen kalan riskler (yönetici modunda):
 
@@ -229,7 +238,7 @@ tutulur ve 30 gün sonra kendiliğinden silinir.
 (`Saves`, `Profiles`, `User Data`, `*.sav` …) taşıyan klasörler **🔒 Kişisel** etiketiyle seçili gelmez. Roaming klasörünün
 içindeki bilinen önbellek alt klasörleri (`Cache`, `Code Cache`, `GPUCache`, `ShaderCache`, `Crashpad`, `logs` …) ayrı satır
 olarak listelenir ve seçili gelir. Kişisel bir klasörün (Belgeler, Masaüstü gibi) içinden bir şey seçersen ayrıca onay istenir.
-Projeler (`C:\Claude Projects` dahil, proje işaretçisi taşıyan her yol) ve geliştirici önbellekleri hiç listelenmez.
+Projeler (proje işaretçisi taşıyan her yol) ve geliştirici önbellekleri hiç listelenmez.
 
 **Silme yolları ve yedek klasörü:**
 
