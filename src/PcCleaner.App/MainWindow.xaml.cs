@@ -1,3 +1,4 @@
+using PcCleaner.Core;
 using System.Windows;
 using System.Windows.Interop;
 
@@ -38,7 +39,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Startup failed: {ex}");
-            MessageBox.Show($"Uygulama başlatılamadı: {ex.Message}", "PC Cleaner",
+            MessageBox.Show($"Uygulama başlatılamadı: {ex.Message}", Product.Name,
                 MessageBoxButton.OK, MessageBoxImage.Error);
             Application.Current.Shutdown();
         }

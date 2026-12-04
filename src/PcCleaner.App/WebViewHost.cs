@@ -1,3 +1,4 @@
+using PcCleaner.Core;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -49,7 +50,7 @@ public sealed class WebViewHost
         if (!_usesDevServer && !File.Exists(Path.Combine(WwwRoot, "index.html")))
         {
             MessageBox.Show("Arayüz dosyaları bulunamadı. Önce 'npm --prefix ui run build' çalıştırın.",
-                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+                Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
             Application.Current.Shutdown();
             return;
         }
@@ -62,7 +63,7 @@ public sealed class WebViewHost
         catch (WebView2RuntimeNotFoundException)
         {
             MessageBox.Show("WebView2 çalışma zamanı bulunamadı. Lütfen Microsoft Edge WebView2 Runtime'ı yükleyin.",
-                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+                Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
             Application.Current.Shutdown();
             return;
         }

@@ -35,6 +35,6 @@ public class NotificationTextTests
         Assert.Equal("C: sürücüsünde eşik 50 GB", NotificationText.LowSpaceBody(50));
         Assert.Equal("3 program uzun süredir açılmadı", NotificationText.UnusedTitle(3));
         Assert.Equal("Bildirimler çalışıyor", NotificationText.TestTitle);
-        Assert.Equal("PC Cleaner bildirimleri bu bilgisayarda açık.", NotificationText.TestBody);
+        Assert.Equal("Spruce bildirimleri bu bilgisayarda açık.", NotificationText.TestBody);
     }
 }

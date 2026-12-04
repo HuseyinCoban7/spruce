@@ -1,4 +1,6 @@
-# PC Cleaner
+# Spruce
+
+_Eski adı: PC Cleaner._
 
 Windows 11 için kişisel disk temizleme uygulaması: .NET 10 WPF + WebView2 kabuğu (`src/PcCleaner.App`),
 iş mantığı (`src/PcCleaner.Core`), React/Vite arayüzü (`ui/`).
@@ -31,7 +33,7 @@ Yalnızca `http://localhost:<port>` ve `http://127.0.0.1:<port>` kabul edilir.
 
 ## Kurulum
 
-PC Cleaner tek bir setup dosyasıyla bilgisayara kurulur: `C:\Program Files\PC Cleaner`. Kurulum ve kaldırma bir kez yönetici
+Spruce tek bir setup dosyasıyla bilgisayara kurulur: `C:\Program Files\Spruce`. Kurulum ve kaldırma bir kez yönetici
 izni (UAC) ister; program her zamanki gibi UAC istemeden, kendi hesabınızın yetkisiyle açılır. Program klasörünü yalnız
 yöneticiler değiştirebildiği için "Yönetici olarak yeniden başlat" yalnız bu kurulu sürümde kullanılabilir.
 
@@ -48,15 +50,15 @@ Microsoft Edge WebView2 çalışma ortamını kullanır.
    ```
    powershell -ExecutionPolicy Bypass -File .\build\setup.ps1
    ```
-   Sonuç: `artifacts\PCCleaner-Setup-<sürüm>.exe` (sürüm `src/PcCleaner.App/PcCleaner.App.csproj` içindeki `<Version>`).
+   Sonuç: `artifacts\Spruce-Setup-<sürüm>.exe` (sürüm `src/PcCleaner.App/PcCleaner.App.csproj` içindeki `<Version>`).
    ISCC.exe başka bir yerdeyse `-IsccPath <yol>` ile verin.
 
-**Kurma:** `PCCleaner-Setup-<sürüm>.exe` dosyasını çalıştırın ve UAC isteğini onaylayın. Başlat menüsüne "PC Cleaner" kısayolu
-eklenir; masaüstü kısayolu isteğe bağlıdır (varsayılan kapalı). Son ekrandaki "PC Cleaner'ı başlat" kutusuyla program hemen
+**Kurma:** `Spruce-Setup-<sürüm>.exe` dosyasını çalıştırın ve UAC isteğini onaylayın. Başlat menüsüne "Spruce" kısayolu
+eklenir; masaüstü kısayolu isteğe bağlıdır (varsayılan kapalı). Son ekrandaki "Spruce'u başlat" kutusuyla program hemen
 (yönetici olmadan) açılır. Ayarlar, geçmiş ve yedekler eskisi gibi `%LOCALAPPDATA%\PCCleaner` altındadır.
 
 **Eski kurulumdan geçiş:** Önceki sürümler kullanıcıya özel kuruluyordu (`%LOCALAPPDATA%\Programs\PC Cleaner`). Yeni setup onu
-bulursa önce kendisi sessizce kaldırır, sonra yenisini `C:\Program Files\PC Cleaner` altına kurar. Ayarlarınız, geçmişiniz ve
+bulursa önce kendisi sessizce kaldırır, sonra yenisini `C:\Program Files\Spruce` altına kurar. Ayarlarınız, geçmişiniz ve
 yedekleriniz silinmez. Sessiz kaldırma zamanlanmış tarama görevini ve bildirim kayıtlarını siler; Ayarlar'da zamanlanmış tarama
 "Kapalı" görünür: kullanıyorsanız sıklığı yeniden seçin (Ayarlar "Görev eski bir konumu gösteriyor" diyorsa "Onar"a basın).
 Görev çubuğuna sabitlenmiş eski simge artık çalışmaz; kaldırıp Başlat menüsündeki yeni kısayoldan yeniden sabitleyin. Eski
@@ -64,24 +66,28 @@ kurulum kaldırılamazsa (ya da UAC'yi başka bir yönetici hesabıyla onayladı
 girdisini Ayarlar > Uygulamalar > Yüklü uygulamalar'dan elle kaldırın. Setup'ı sağ tıklayıp "Yönetici olarak çalıştır" ile
 başlatırsanız eski kullanıcıya özel kaldırıcı da yönetici olarak çalışır; setup'ı normal biçimde, çift tıklayarak başlatın.
 
-**Görev çubuğuna sabitleme:** Başlat menüsündeki "PC Cleaner" kısayoluna sağ tıklayıp "Görev çubuğuna sabitle"yi seçin
+**Ad değişikliği:** Program eskiden "PC Cleaner" adını taşıyordu. `C:\Program Files\PC Cleaner` altında kurulu bir
+sürüm varsa setup o klasörü ve eski "PC Cleaner" kısayollarını siler, yerine "Spruce" kurar. Veri klasörü
+(`%LOCALAPPDATA%\PCCleaner`), bildirim kimliği ve zamanlanmış görevin adı değişmez; ayarlarınız ve geçmişiniz aynen kalır.
+
+**Görev çubuğuna sabitleme:** Başlat menüsündeki "Spruce" kısayoluna sağ tıklayıp "Görev çubuğuna sabitle"yi seçin
 ya da program açıkken görev çubuğundaki simgesine sağ tıklayıp sabitleyin. Sabitlenen simge, açık pencere ve bildirimler
 tek simge altında toplanır.
 
 **Güncelleme:** Yeni sürümün setup'ını eskisinin üstüne kurun; aynı klasör kullanılır, ayarlar, geçmiş ve zamanlanmış tarama
 korunur. Program ya da sessiz tarama açıksa setup önce kapatmanızı ister.
 
-**Kaldırma:** Windows Ayarlar > Uygulamalar > Yüklü uygulamalar'dan "PC Cleaner"ı kaldırın (ya da Başlat menüsünden) ve UAC
+**Kaldırma:** Windows Ayarlar > Uygulamalar > Yüklü uygulamalar'dan "Spruce"ı kaldırın (ya da Başlat menüsünden) ve UAC
 isteğini onaylayın. Kaldırıcı önce "Geçmiş ve ayarlar da silinsin mi?" diye sorar (varsayılan **Hayır**). Ardından zamanlanmış
 tarama görevi ve bildirim kayıtları her zaman silinir; Evet dediyseniz `%LOCALAPPDATA%\PCCleaner` altındaki her şey de silinir.
-Kaldırılan programların registry yedekleri (`Yedekler` klasörü) her durumda kalır. Silme işini kaldırıcı değil PC Cleaner'ın
+Kaldırılan programların registry yedekleri (`Yedekler` klasörü) her durumda kalır. Silme işini kaldırıcı değil Spruce'un
 kendisi yapar: veri klasörü bir bağlantıysa ya da başka bir hesaba aitse hiçbir şeye dokunmaz, içindeki bağlantıları izlemez.
 
 Kaldırıcı, UAC'yi onaylayan hesabın verisini temizler. UAC'yi başka bir yönetici hesabının parolasıyla onayladıysanız kendi veri
 klasörünüz (`C:\Users\<kullanıcı adınız>\AppData\Local\PCCleaner`) ve bildirim kayıtlarınız yerinde kalır; istemiyorsanız
 klasörü elle silin. Ortamda .NET'e dışarıdan kod yükleten ya da onu kullanıcının seçtiği yere yazdıran bir değişken
-tanımlıysa (aşağıdaki listede) kaldırıcı güvenlik nedeniyle PC Cleaner'ı hiç çalıştırmaz: soru sorulmaz, geçmiş ve ayarlar
-silinmez ve bildirim kayıtları kalır; program yine kaldırılır, zamanlanmış görev de silinir. PC Cleaner kendi Uygulamalar
+tanımlıysa (aşağıdaki listede) kaldırıcı güvenlik nedeniyle Spruce'u hiç çalıştırmaz: soru sorulmaz, geçmiş ve ayarlar
+silinmez ve bildirim kayıtları kalır; program yine kaldırılır, zamanlanmış görev de silinir. Spruce kendi Uygulamalar
 ekranından kendini kaldıramaz.
 
 **Yönetici modu ve güvenlik.** Yönetici olarak yeniden başlatılan kopya normal kopyanın ortamını devralmaz: Windows ona
@@ -94,7 +100,7 @@ başlat" düğmeleri devre dışıdır ve yanında "Güvenlik nedeniyle yönetic
 `DOTNET_HOST_TRACE`, `DOTNET_EnableEventPipe`, `COMPlus_EnableEventPipe`, `DOTNET_DbgEnableMiniDump`,
 `COMPlus_DbgEnableMiniDump`, `DOTNET_STARTUP_HOOKS`, `DOTNET_ADDITIONAL_DEPS`, `DOTNET_GCPath`, `COMPlus_GCPath`,
 `DOTNET_DiagnosticPorts`, `COMPlus_DiagnosticPorts`. Değişkeni Sistem > Gelişmiş sistem ayarları > Ortam Değişkenleri'nden
-kaldırıp PC Cleaner'ı yeniden açın. Kaldırıcı aynı listeyi aynı sırayla kullanır.
+kaldırıp Spruce'u yeniden açın. Kaldırıcı aynı listeyi aynı sırayla kullanır.
 
 Bilinen kalan riskler (yönetici modunda):
 
@@ -114,13 +120,13 @@ uyarı koruma listesinin bu oturumda uygulanmadığını söyler.
 **Elle kontrol listesi** (Program Files kurulumu; gerçek UAC ve gerçek sistem gerektiği için otomatik testlerde yapılmaz):
 
 1. Eski kullanıcıya özel kurulum varken yeni setup'ı çalıştırın: UAC yalnız bir kez sorulmalı.
-2. Ayarlar > Uygulamalar > Yüklü uygulamalar'da tek bir "PC Cleaner" görünmeli; program `C:\Program Files\PC Cleaner` altında
+2. Ayarlar > Uygulamalar > Yüklü uygulamalar'da tek bir "Spruce" görünmeli; program `C:\Program Files\Spruce` altında
    olmalı, `%LOCALAPPDATA%\Programs\PC Cleaner` kalmamalı.
 3. Program açılınca ayarlar, geçmiş ve koruma listesi eskisi gibi durmalı (`%LOCALAPPDATA%\PCCleaner` silinmemeli).
 4. Zamanlanmış tarama açıktıysa Ayarlar'da "Kapalı" görünmeli (görevi olmadan "açık" görünmemeli); sıklığı yeniden seçin,
-   Görev Zamanlayıcı'daki görev `C:\Program Files\PC Cleaner\PcCleaner.App.exe`'yi göstermeli.
-5. Başlat menüsündeki "PC Cleaner" kısayolu programı açmalı; görev çubuğu sabitlemesini yenileyin.
-6. Uygulamalar ekranında PC Cleaner'ın kendi satırı kaldırılamaz olarak görünmeli.
+   Görev Zamanlayıcı'daki görev `C:\Program Files\Spruce\PcCleaner.App.exe`'yi göstermeli.
+5. Başlat menüsündeki "Spruce" kısayolu programı açmalı; görev çubuğu sabitlemesini yenileyin.
+6. Uygulamalar ekranında Spruce'un kendi satırı kaldırılamaz olarak görünmeli.
 7. "Yönetici olarak yeniden başlat" artık etkin olmalı (UAC ister).
 8. Kaldırırken soruya Evet deyin: `%LOCALAPPDATA%\PCCleaner` içinde yalnız `Yedekler` kalmalı (yedek yoksa klasör de silinmeli);
    zamanlanmış görev ve `HKCU\Software\Classes\pccleaner` kaydı gitmeli.

@@ -26,7 +26,7 @@ public static class TaskXml
 
         var doc = new XDocument(new XDeclaration("1.0", "UTF-16", null),
             new XElement(Ns + "Task", new XAttribute("version", "1.2"),
-                Q("RegistrationInfo", Q("Description", "PC Cleaner sessiz disk taraması. Ayarlar'dan kapatılabilir.")),
+                Q("RegistrationInfo", Q("Description", Product.Name + " sessiz disk taraması. Ayarlar'dan kapatılabilir.")),
                 Q("Triggers", Q("CalendarTrigger",
                     Q("StartBoundary", NextRun(f, nowLocal).ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)),
                     Q("Enabled", "true"),

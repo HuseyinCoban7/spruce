@@ -54,13 +54,26 @@ public class InstallerScriptTests
     // Spec §6.6 / R25: per-machine in C:\Program Files (64-bit mode, so {autopf} is what InstallLocation.IsProtected checks).
     [Theory]
     [InlineData("PrivilegesRequired", "admin")]
-    [InlineData("DefaultDirName", @"{autopf}\PC Cleaner")]
+    [InlineData("DefaultDirName", @"{autopf}\Spruce")]
     [InlineData("DisableDirPage", "yes")]
     [InlineData("UsePreviousAppDir", "no")]
     [InlineData("ArchitecturesAllowed", "x64compatible")]
     [InlineData("ArchitecturesInstallIn64BitMode", "x64compatible")]
     public void Setup_InstallsPerMachineIntoProgramFiles(string name, string value) =>
         Assert.Equal(value, Directive(ReadScript(), name));
+
+    // Renamed from "PC Cleaner" to Spruce: the old machine-wide folder and shortcuts go, and only admin-only places are named.
+    [Fact]
+    public void Install_RemovesTheOldPcCleanerFolderAndShortcuts()
+    {
+        var section = Section(ReadScript(), "InstallDelete");
+        Assert.NotNull(section);
+        Assert.Contains(@"Type: filesandordirs; Name: ""{autopf}\PC Cleaner""", section);
+        Assert.Contains(@"Type: files; Name: ""{autoprograms}\PC Cleaner.lnk""", section);
+        Assert.Contains(@"Type: files; Name: ""{autodesktop}\PC Cleaner.lnk""", section);
+        var names = Regex.Matches(section, @"Name:\s*""([^""]*)""").Select(m => m.Groups[1].Value).ToList();
+        Assert.All(names, n => Assert.Matches(@"^\{(app|autopf|autoprograms|autodesktop)\}\\", n));
+    }
 
     [Fact]
     public void Run_StartsTheAppAsTheOriginalUser()

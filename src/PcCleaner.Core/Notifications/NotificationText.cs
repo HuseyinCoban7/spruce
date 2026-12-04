@@ -10,7 +10,7 @@ public static class NotificationText
     private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
 
     public const string TestTitle = "Bildirimler çalışıyor";
-    public const string TestBody = "PC Cleaner bildirimleri bu bilgisayarda açık.";
+    public const string TestBody = Product.Name + " bildirimleri bu bilgisayarda açık.";
 
     private static string Gb(long bytes) => (bytes / Gib).ToString("F1", Tr);
 

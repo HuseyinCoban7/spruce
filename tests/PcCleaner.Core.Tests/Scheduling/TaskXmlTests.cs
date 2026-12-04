@@ -42,7 +42,7 @@ public class TaskXmlTests
         Assert.Equal("true", Val(r, "Settings", "Enabled"));
         Assert.Equal("--scan-headless", Val(r, "Actions", "Exec", "Arguments"));
         Assert.Equal(Exe, Val(r, "Actions", "Exec", "Command"));
-        Assert.Equal("PC Cleaner sessiz disk taraması. Ayarlar'dan kapatılabilir.", Val(r, "RegistrationInfo", "Description"));
+        Assert.Equal("Spruce sessiz disk taraması. Ayarlar'dan kapatılabilir.", Val(r, "RegistrationInfo", "Description"));
     }
 
     [Fact]

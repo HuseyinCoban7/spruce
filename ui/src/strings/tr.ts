@@ -26,7 +26,7 @@ const ACC_TENS = ['', 'u', 'yi', 'u', 'ı', 'yi', 'ı', 'i', 'i', 'ı']
 const accusative = (n: number) => (n % 10 ? ACC_DIGIT[n % 10] : n % 100 ? ACC_TENS[Math.floor(n / 10) % 10] : 'ü')
 
 export const tr = {
-  app: { title: 'PC Cleaner' },
+  app: { title: 'Spruce' },
   common: { loading: 'Yükleniyor…' },
   nav: {
     label: 'Ana menü',
@@ -247,7 +247,7 @@ export const tr = {
       NoUninstaller: 'Bu programın kaldırıcısı yok; buradan kaldırılamaz.',
       NeedsAdmin: 'Kaldırmak için yönetici izni gerekir.',
       OtherAccount: 'Başka bir kullanıcı hesabına kurulu; o hesaptan kaldırılabilir.',
-      Self: "PC Cleaner kendini kaldıramaz; Windows Ayarlar > Uygulamalar'dan kaldır.",
+      Self: "Spruce kendini kaldıramaz; Windows Ayarlar > Uygulamalar'dan kaldır.",
       UserScopeElevated: 'Bu program senin hesabına kurulu; normal modda kaldır.',
     } as Record<string, string>,
     protectedReason: (reason: string) => `Korunan geliştirici aracı: ${reason}`,
@@ -391,7 +391,7 @@ export const tr = {
     unusedThreshold: (months: number) => `Eşik: Eski dosya eşiği (${months} ay)`,
     test: 'Deneme bildirimi gönder',
     testShown: 'Bildirim gönderildi',
-    testNotShown: 'Bildirim gösterilemedi. Windows ayarlarında PC Cleaner bildirimlerinin açık olduğunu kontrol et.',
+    testNotShown: 'Bildirim gösterilemedi. Windows ayarlarında Spruce bildirimlerinin açık olduğunu kontrol et.',
     needsSchedule: 'Bildirimler zamanlanmış taramayla çalışır.',
   },
   settings: {

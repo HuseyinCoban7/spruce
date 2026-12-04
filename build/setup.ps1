@@ -1,4 +1,4 @@
-﻿# Builds the UI, publishes the app and compiles the Inno Setup installer into artifacts\PCCleaner-Setup-<version>.exe.
+﻿# Builds the UI, publishes the app and compiles the Inno Setup installer into artifacts\Spruce-Setup-<version>.exe.
 # Usage: powershell -ExecutionPolicy Bypass -File build\setup.ps1 [-IsccPath <path to ISCC.exe>]
 param(
     [string]$IsccPath
@@ -42,7 +42,7 @@ if (-not $iscc) {
         "winget install --id JRSoftware.InnoSetup -e --scope user (ya da -IsccPath ile yolunu verin).")
 }
 
-Write-Host "PC Cleaner $version setup'ı derleniyor..."
+Write-Host "Spruce $version setup'ı derleniyor..."
 
 & npm --prefix (Join-Path $root 'ui') run build
 Assert-ExitCode 'Arayüz derlemesi (npm run build)'
@@ -62,7 +62,7 @@ Assert-ExitCode 'dotnet publish'
 & $iscc "/DMyAppVersion=$version" (Join-Path $root 'installer\PCCleaner.iss')
 Assert-ExitCode 'Inno Setup derlemesi (ISCC)'
 
-$setupPath = Join-Path $root "artifacts\PCCleaner-Setup-$version.exe"
+$setupPath = Join-Path $root "artifacts\Spruce-Setup-$version.exe"
 if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
     Stop-Build "Setup dosyası oluşmadı: $setupPath"
 }

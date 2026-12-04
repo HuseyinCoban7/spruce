@@ -17,12 +17,12 @@ public class NotificationRegistrationTests
 
         using var aumid = t.Key.OpenSubKey(@"AppUserModelId\PcCleaner.App");
         Assert.NotNull(aumid);
-        Assert.Equal("PC Cleaner", aumid!.GetValue("DisplayName"));
+        Assert.Equal("Spruce", aumid!.GetValue("DisplayName"));
         Assert.Equal(Icon, aumid.GetValue("IconUri"));
 
         using var proto = t.Key.OpenSubKey("pccleaner");
         Assert.NotNull(proto);
-        Assert.Equal("URL:PC Cleaner", proto!.GetValue(""));
+        Assert.Equal("URL:Spruce", proto!.GetValue(""));
         Assert.Equal("", proto.GetValue("URL Protocol"));
         using var icon = proto.OpenSubKey("DefaultIcon");
         Assert.Equal($"\"{Exe}\",0", icon!.GetValue(""));

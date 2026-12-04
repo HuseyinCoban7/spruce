@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- PC Cleaner icon, small variant for 16/20/24 px: no sparkle or dot, thicker ring, bigger centre dot.
+  <!-- Spruce icon, small variant for 16/20/24 px: no sparkle or dot, thicker ring, bigger centre dot.
        Without the sparkle the ring is centred, and the tile fills the whole canvas so its edge lands on the pixel grid. -->
   <defs>
     <linearGradient id="pccs-bg" x1="0" y1="0" x2="1" y2="1">

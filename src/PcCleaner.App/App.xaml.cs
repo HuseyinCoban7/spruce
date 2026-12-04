@@ -1,3 +1,4 @@
+using PcCleaner.Core;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Principal;
@@ -76,7 +77,7 @@ public partial class App : Application
             MessageBox.Show(
                 $"{DataDirectory.EnvVar} geçersiz: '{Environment.GetEnvironmentVariable(DataDirectory.EnvVar)}'. " +
                 @"Tam bir sürücü yolu olmalı (ör. D:\PCCleanerVeri). Uygulama kapatılıyor.",
-                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+                Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
             return;
         }
@@ -88,7 +89,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             System.Diagnostics.Debug.WriteLine($"Unhandled: {args.Exception}");
-            MessageBox.Show($"Beklenmeyen bir hata oluştu: {args.Exception.Message}", "PC Cleaner",
+            MessageBox.Show($"Beklenmeyen bir hata oluştu: {args.Exception.Message}", Product.Name,
                 MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
         };
@@ -100,7 +101,7 @@ public partial class App : Application
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Startup failed: {ex}");
-            MessageBox.Show($"Uygulama başlatılamadı: {ex.Message}", "PC Cleaner",
+            MessageBox.Show($"Uygulama başlatılamadı: {ex.Message}", Product.Name,
                 MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
         }
@@ -128,7 +129,7 @@ public partial class App : Application
                 return false;
             }
             MessageBox.Show($"Güvenlik nedeniyle yönetici modunda açılamadı: ortamda {name} tanımlı.",
-                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+                Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown();
             return false;
         }
@@ -378,7 +379,7 @@ public partial class App : Application
             if (!dataTrust.RootTrusted)
             {
                 MessageBox.Show($"Güvenlik nedeniyle yönetici modunda açılamadı: veri klasörü ({dataDir}) bir bağlantı ya da başka bir hesaba ait.",
-                    "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+                    Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown();
                 return;
             }
@@ -388,7 +389,7 @@ public partial class App : Application
             if (_adminProfile is null || _dataPins!.IsReparse(_adminProfile))
             {
                 MessageBox.Show("Güvenlik nedeniyle yönetici modunda açılamadı: tarayıcı profili klasörü oluşturulamadı.",
-                    "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Error);
+                    Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown();
                 return;
             }
@@ -400,7 +401,7 @@ public partial class App : Application
             if (DisabledFeatures(dataTrust, links, settingsSeeded) is { Count: > 0 } off)
                 MessageBox.Show("Güvenlik nedeniyle yönetici modunda bu oturumda kapalı: " + string.Join("; ", off)
                     + ". Veri klasöründeki ilgili klasör ya da dosya bir bağlantı ya da başka bir hesaba ait.",
-                    "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Product.Name, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         var env = new WindowsEnvironmentInfo();
@@ -408,7 +409,7 @@ public partial class App : Application
         var protection = new ProtectionService(env, settingsStore);
         if (settingsStore.LoadedFromCorruptFile)
             MessageBox.Show("Ayar dosyası bozuktu; koruma listen sıfırlandı. Eski dosya settings.json.bad olarak saklandı.",
-                "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Product.Name, MessageBoxButton.OK, MessageBoxImage.Warning);
         var personal = new PersonalDataClassifier(env);
         var recycleBin = new ShellRecycleBin();
         var recycleBinInfo = new ShellRecycleBinInfo();

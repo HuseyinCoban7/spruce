@@ -14,12 +14,12 @@ public sealed class NotificationRegistration(RegistryKey classesRoot, string exe
     {
         using (var k = classesRoot.CreateSubKey(AumidPath))
         {
-            k.SetValue("DisplayName", "PC Cleaner");
+            k.SetValue("DisplayName", Product.Name);
             k.SetValue("IconUri", iconPath);
         }
 
         using var proto = classesRoot.CreateSubKey(Scheme);
-        proto.SetValue("", "URL:PC Cleaner");
+        proto.SetValue("", "URL:" + Product.Name);
         proto.SetValue("URL Protocol", "");
         using (var icon = proto.CreateSubKey("DefaultIcon")) icon.SetValue("", $"\"{exePath}\",0");
         using (var cmd = proto.CreateSubKey(@"shell\open\command")) cmd.SetValue("", $"\"{exePath}\" \"%1\"");

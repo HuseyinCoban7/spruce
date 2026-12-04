@@ -1,4 +1,4 @@
-﻿; PC Cleaner installer (Inno Setup 6): per-machine, in Program Files. Build with build\setup.ps1, which passes /DMyAppVersion=<csproj Version>.
+﻿; Spruce (formerly PC Cleaner) installer (Inno Setup 6): per-machine, in Program Files. Build with build\setup.ps1, which passes /DMyAppVersion=<csproj Version>.
 
 #ifndef MyAppVersion
   #error MyAppVersion is not defined. Build with build\setup.ps1 (ISCC /DMyAppVersion=<version>).
@@ -7,22 +7,22 @@
 [Setup]
 ; Inno writes the HKLM uninstall key as "<AppId>_is1" = SelfIdentity.InnoUninstallKeyName. "{{" escapes the brace.
 AppId={{6E1B2C47-8D3A-4F59-9A2E-5C7D41B0F3A8}
-AppName=PC Cleaner
+AppName=Spruce
 AppVersion={#MyAppVersion}
-AppPublisher=PC Cleaner
+AppPublisher=Spruce
 ; Spec §2.5 F1 / §6.6: only administrators can change the files, so the app may offer "Yönetici olarak yeniden başlat".
 ; 64-bit install mode below makes {autopf} C:\Program Files, the folder InstallLocation.IsProtected checks.
-DefaultDirName={autopf}\PC Cleaner
+DefaultDirName={autopf}\Spruce
 ; Fixed folder: [InstallDelete] wipes {app}\wwwroot and {app}\runtimes, which must only ever be ours.
 DisableDirPage=yes
 UsePreviousAppDir=no
 PrivilegesRequired=admin
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\PcCleaner.App.exe
-UninstallDisplayName=PC Cleaner
+UninstallDisplayName=Spruce
 SetupIconFile=..\src\PcCleaner.App\app.ico
 OutputDir=..\artifacts
-OutputBaseFilename=PCCleaner-Setup-{#MyAppVersion}
+OutputBaseFilename=Spruce-Setup-{#MyAppVersion}
 ; The app holds Local\PCCleaner.UI / Local\PCCleaner.Headless; unprefixed names resolve to the same session namespace.
 AppMutex=PCCleaner.UI,PCCleaner.Headless
 ArchitecturesAllowed=x64compatible
@@ -34,8 +34,8 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [Messages]
 ; AppMutex hits: the window may be closed while a scheduled scan still runs in the background, so name both.
-SetupAppRunningError=PC Cleaner açık ya da arka planda tarama yapıyor.%n%nDevam etmek için PC Cleaner'ı kapat (arka plandaki taramanın bitmesini bekle) ve Tamam'a bas. Vazgeçmek için İptal'e bas.
-UninstallAppRunningError=PC Cleaner açık ya da arka planda tarama yapıyor.%n%nDevam etmek için PC Cleaner'ı kapat (arka plandaki taramanın bitmesini bekle) ve Tamam'a bas. Vazgeçmek için İptal'e bas.
+SetupAppRunningError=Spruce açık ya da arka planda tarama yapıyor.%n%nDevam etmek için Spruce'u kapat (arka plandaki taramanın bitmesini bekle) ve Tamam'a bas. Vazgeçmek için İptal'e bas.
+UninstallAppRunningError=Spruce açık ya da arka planda tarama yapıyor.%n%nDevam etmek için Spruce'u kapat (arka plandaki taramanın bitmesini bekle) ve Tamam'a bas. Vazgeçmek için İptal'e bas.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -44,17 +44,22 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 ; Hashed UI bundles and the old runtimes\ folder from earlier builds would otherwise pile up across updates.
 Type: filesandordirs; Name: "{app}\wwwroot"
 Type: filesandordirs; Name: "{app}\runtimes"
+; Renamed from "PC Cleaner": the earlier machine-wide install folder and its shortcuts. All are admin-only places
+; ({autopf}, common Start menu, common desktop), so deleting them here is safe (R29 is about user-writable places).
+Type: filesandordirs; Name: "{autopf}\PC Cleaner"
+Type: files; Name: "{autoprograms}\PC Cleaner.lnk"
+Type: files; Name: "{autodesktop}\PC Cleaner.lnk"
 
 [Files]
 Source: "..\artifacts\publish\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\PC Cleaner"; Filename: "{app}\PcCleaner.App.exe"; AppUserModelID: "PcCleaner.App"
-Name: "{autodesktop}\PC Cleaner"; Filename: "{app}\PcCleaner.App.exe"; AppUserModelID: "PcCleaner.App"; Tasks: desktopicon
+Name: "{autoprograms}\Spruce"; Filename: "{app}\PcCleaner.App.exe"; AppUserModelID: "PcCleaner.App"
+Name: "{autodesktop}\Spruce"; Filename: "{app}\PcCleaner.App.exe"; AppUserModelID: "PcCleaner.App"; Tasks: desktopicon
 
 [Run]
 ; Never elevated: the app opens with the user's own rights, as from the Start menu.
-Filename: "{app}\PcCleaner.App.exe"; Description: "PC Cleaner'ı başlat"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\PcCleaner.App.exe"; Description: "Spruce'u başlat"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 ; No [UninstallRun], no [UninstallDelete] and no HKCU [Registry] entries (R29, R30): the uninstaller runs as administrator,
 ; so it never deletes or writes anything in a user-writable place itself. The app's --uninstall-cleanup does that
@@ -187,7 +192,7 @@ begin
     { The app is never started then: no data question either, and the data stays (README). }
     Dangerous := FirstDangerousVariable();
     if Dangerous <> '' then
-      Log('PC Cleaner cleanup skipped for safety: ' + Dangerous + ' is set in the environment')
+      Log('Spruce cleanup skipped for safety: ' + Dangerous + ' is set in the environment')
     else
     begin
       { Asked before the files go: the app removes the data, so it must still be there. }
@@ -201,9 +206,9 @@ begin
         account that confirmed UAC. Non-zero exit codes: 5 = refused (unsafe environment), 6 = the data folder was not
         fully deleted. A failure or a non-zero exit never blocks the uninstall. }
       if not Exec(ExpandConstant('{app}\PcCleaner.App.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-        Log('PC Cleaner cleanup could not start: ' + SysErrorMessage(ResultCode))
+        Log('Spruce cleanup could not start: ' + SysErrorMessage(ResultCode))
       else if ResultCode <> 0 then
-        Log('PC Cleaner cleanup exit code ' + IntToStr(ResultCode));
+        Log('Spruce cleanup exit code ' + IntToStr(ResultCode));
     end;
     { Runs either way, also when the exe cannot run the cleanup. The task may already be gone, so the result is ignored. }
     Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "PC Cleaner zamanlanmış tarama" /F', '',

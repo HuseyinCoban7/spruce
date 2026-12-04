@@ -318,11 +318,11 @@ describe('Apps screen', () => {
   })
 
   test('self shows text and cannot be uninstalled', async () => {
-    const { user } = setup([app('x', 'PC Cleaner', { canUninstall: false, blockedReason: 'Self' })])
-    await select(user, 'PC Cleaner')
+    const { user } = setup([app('x', 'Spruce', { canUninstall: false, blockedReason: 'Self' })])
+    await select(user, 'Spruce')
     const p = within(panel())
     expect(p.getByText(tr.apps.blocked.Self)).toBeInTheDocument()
-    expect(tr.apps.blocked.Self).toBe("PC Cleaner kendini kaldıramaz; Windows Ayarlar > Uygulamalar'dan kaldır.")
+    expect(tr.apps.blocked.Self).toBe("Spruce kendini kaldıramaz; Windows Ayarlar > Uygulamalar'dan kaldır.")
     expect(p.queryByRole('button', { name: tr.apps.uninstall })).not.toBeInTheDocument()
     expect(p.queryByRole('button', { name: tr.apps.elevate })).not.toBeInTheDocument()
   })
