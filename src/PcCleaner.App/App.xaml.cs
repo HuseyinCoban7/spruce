@@ -39,7 +39,7 @@ public partial class App : Application
     /// </summary>
     private DataFolderPins? _dataPins;
 
-    /// <summary>The elevated copy's fresh, admin-only WebView2 profile (R20); removed at exit. Null in the normal copy.</summary>
+    /// <summary>The elevated copy's fresh WebView2 profile (R20, R36); removed at exit. Null in the normal copy.</summary>
     private string? _adminProfile;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -383,7 +383,8 @@ public partial class App : Application
                 Shutdown();
                 return;
             }
-            // R20: never the user-writable profile; a fresh folder only Administrators and SYSTEM can use, pinned for the session.
+            // R20, R36: never the normal copy's profile; a fresh folder made exclusively for this session and pinned. WebView2
+            // runs its browser de-elevated as this account, so the account gets full control too.
             try { _adminProfile = WebViewDataFolder.CreateAdminProfile(dataDir); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _adminProfile = null; }
             if (_adminProfile is null || _dataPins!.IsReparse(_adminProfile))

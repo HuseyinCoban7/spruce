@@ -6,9 +6,10 @@ using PcCleaner.Core.Tests.Fakes;
 namespace PcCleaner.Core.Tests.Hosting;
 
 /// <summary>
-/// R20: the elevated copy's WebView2 profile is a fresh folder only Administrators and SYSTEM can use, owned by
-/// Administrators. R21: it is emptied without following links while the data-folder pins are held, and only the empty
-/// folder is removed after they are released.
+/// R20/R36: the elevated copy's WebView2 profile is a fresh folder owned by Administrators, with Administrators, SYSTEM and
+/// the account itself (WebView2 runs its browser process de-elevated, as that account) and nothing inherited. R21: it is
+/// emptied without following links while the data-folder pins are held, and only the empty folder is removed after they
+/// are released.
 /// </summary>
 public class WebViewDataFolderTests : IDisposable
 {
@@ -27,7 +28,7 @@ public class WebViewDataFolderTests : IDisposable
         return data;
     }
 
-    /// <summary>A profile-named plain folder (the test runs unelevated, so not the admin-only one).</summary>
+    /// <summary>A profile-named plain folder (the test runs unelevated, so not one owned by Administrators).</summary>
     private string Profile()
     {
         var dir = Path.Combine(Data(), "WebView2-admin-" + Guid.NewGuid().ToString("N"));
@@ -38,12 +39,12 @@ public class WebViewDataFolderTests : IDisposable
     private static List<FileSystemAccessRule> Rules(DirectorySecurity sec) =>
         sec.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToList();
 
-    private static void AssertAdminOnlyRules(DirectorySecurity sec)
+    private static void AssertProfileRules(DirectorySecurity sec, SecurityIdentifier user)
     {
         Assert.True(sec.AreAccessRulesProtected); // nothing inherited from the user-writable data folder
         var rules = Rules(sec);
-        Assert.Equal(2, rules.Count);
-        Assert.Equal(new[] { Admins.Value, LocalSystem.Value }.Order(), rules.Select(r => r.IdentityReference.Value).Order());
+        Assert.Equal(3, rules.Count);
+        Assert.Equal(new[] { Admins.Value, LocalSystem.Value, user.Value }.Order(), rules.Select(r => r.IdentityReference.Value).Order());
         Assert.All(rules, r =>
         {
             Assert.Equal(AccessControlType.Allow, r.AccessControlType);
@@ -53,11 +54,15 @@ public class WebViewDataFolderTests : IDisposable
         });
     }
 
+    // R36: WebView2 starts its browser process de-elevated (Medium IL, Administrators deny-only) even from an elevated host.
+    // Without an entry for the account itself that browser cannot use the folder ("Veri dizini oluşturulamadı", then
+    // E_UNEXPECTED), so the elevated window never opened.
     [Fact]
-    public void AdminOnlySecurity_ProtectedAdministratorsAndSystemOnly_OwnedByAdministrators()
+    public void ProfileSecurity_ProtectedAdministratorsSystemAndTheBrowsersAccount_OwnedByAdministrators()
     {
-        var sec = WebViewDataFolder.AdminOnlySecurity();
-        AssertAdminOnlyRules(sec);
+        var user = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+        var sec = WebViewDataFolder.ProfileSecurity(user);
+        AssertProfileRules(sec, user);
         Assert.Equal(Admins, sec.GetOwner(typeof(SecurityIdentifier)));
     }
 
@@ -75,8 +80,8 @@ public class WebViewDataFolderTests : IDisposable
     public void CreateAdminProfile_FreshFolderEachTime_WithTheGivenDacl()
     {
         var data = Data();
-        // The admin-only rules with the test's own account as owner (it runs unelevated), so it can clean up.
-        var sec = WebViewDataFolder.AdminOnlySecurity();
+        // The profile rules with the test's own account as owner (it runs unelevated and could not set Administrators).
+        var sec = WebViewDataFolder.ProfileSecurity(Me);
         sec.SetOwner(Me);
 
         var a = WebViewDataFolder.CreateAdminProfile(data, sec, () => "WebView2-admin-" + Guid.NewGuid().ToString("N"));
@@ -86,9 +91,12 @@ public class WebViewDataFolderTests : IDisposable
         Assert.Equal(data, Path.GetDirectoryName(a));
         Assert.Matches(@"^WebView2-admin-[0-9a-f]{32}$", WebViewDataFolder.NewAdminProfileName());
         Assert.NotEqual(WebViewDataFolder.NewAdminProfileName(), WebViewDataFolder.NewAdminProfileName());
-        AssertAdminOnlyRules(new DirectoryInfo(a).GetAccessControl());
-        GrantMe(a);
-        GrantMe(b);
+        AssertProfileRules(new DirectoryInfo(a).GetAccessControl(), Me);
+        // The account can use what it gets: a browser running as it creates and writes files there.
+        var nested = Path.Combine(a, "EBWebView", "Default", "Local State");
+        Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+        File.WriteAllText(nested, "{}");
+        Assert.Equal("{}", File.ReadAllText(nested));
     }
 
     // Exclusive create: a folder already there under the new name (planted, or a link) is never taken over.
@@ -100,21 +108,12 @@ public class WebViewDataFolderTests : IDisposable
         var planted = Path.Combine(data, name);
         Directory.CreateDirectory(planted);
         File.WriteAllText(Path.Combine(planted, "Local State"), "{}");
-        var sec = WebViewDataFolder.AdminOnlySecurity();
+        var sec = WebViewDataFolder.ProfileSecurity(Me);
         sec.SetOwner(Me);
 
         Assert.ThrowsAny<IOException>(() => WebViewDataFolder.CreateAdminProfile(data, sec, () => name));
         Assert.Single(Directory.GetFiles(planted));
         Assert.DoesNotContain(Rules(new DirectoryInfo(planted).GetAccessControl()), r => !r.IsInherited);
-    }
-
-    private static void GrantMe(string dir)
-    {
-        var info = new DirectoryInfo(dir);
-        var sec = info.GetAccessControl();
-        sec.AddAccessRule(new FileSystemAccessRule(Me, FileSystemRights.FullControl,
-            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-        info.SetAccessControl(sec);
     }
 
     [Fact]

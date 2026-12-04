@@ -16,17 +16,21 @@ public static partial class WebViewDataFolder
     public static string Get(string dataDir) => Path.Combine(dataDir, "WebView2");
 
     /// <summary>
-    /// Administrators and SYSTEM full control (this folder, its subfolders and files), nothing inherited from the
-    /// user-writable data folder, no entry for the user, and BUILTIN\Administrators as the owner (R20, R21).
+    /// Administrators, SYSTEM and <paramref name="browserUser"/> full control (this folder, its subfolders and files),
+    /// nothing inherited from the data folder, and BUILTIN\Administrators as the owner (R20, R21, R36).
+    /// <paramref name="browserUser"/> is the elevated copy's own account: WebView2 starts its browser process de-elevated
+    /// (Medium IL, Administrators deny-only) even from an elevated host, as that account, and without its own entry that
+    /// browser cannot use the folder (R36). The folder is still fresh and exclusive, so nothing can be planted in it before
+    /// the start; during the session it is as open to the account as the browser using it.
     /// </summary>
-    public static DirectorySecurity AdminOnlySecurity()
+    public static DirectorySecurity ProfileSecurity(SecurityIdentifier browserUser)
     {
         var sec = new DirectorySecurity();
         var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
         sec.SetOwner(admins);
         sec.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         const InheritanceFlags all = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-        foreach (var sid in new[] { admins, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
+        foreach (var sid in new[] { admins, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), browserUser })
             sec.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, all, PropagationFlags.None, AccessControlType.Allow));
         return sec;
     }
@@ -36,11 +40,16 @@ public static partial class WebViewDataFolder
 
     /// <summary>
     /// The elevated copy's WebView2 user-data folder (spec §2.5 F1/F3, R20): a fresh <c>WebView2-admin-&lt;guid&gt;</c> in
-    /// <paramref name="dataDir"/>, created in one step with <see cref="AdminOnlySecurity"/> (the security descriptor is given
-    /// to <c>CreateDirectory</c>, which fails if the name is already taken), so the user can neither plant a profile in it
-    /// nor change it. Remove it with <see cref="RemoveAdminProfile"/> at exit. <see cref="IOException"/> when it cannot be made.
+    /// <paramref name="dataDir"/>, created in one step with <see cref="ProfileSecurity"/> for this process's own account (the
+    /// security descriptor is given to <c>CreateDirectory</c>, which fails if the name is already taken), so no profile can be
+    /// planted in it beforehand. Remove it with <see cref="RemoveAdminProfile"/> at exit. <see cref="IOException"/> when it
+    /// cannot be made.
     /// </summary>
-    public static string CreateAdminProfile(string dataDir) => CreateAdminProfile(dataDir, AdminOnlySecurity(), NewAdminProfileName);
+    public static string CreateAdminProfile(string dataDir)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return CreateAdminProfile(dataDir, ProfileSecurity(identity.User!), NewAdminProfileName);
+    }
 
     internal static string CreateAdminProfile(string dataDir, DirectorySecurity security, Func<string> newName)
     {
@@ -56,7 +65,7 @@ public static partial class WebViewDataFolder
     /// exactly once, after the contents are gone or the last of <paramref name="attempts"/> failed (with
     /// <paramref name="wait"/> in between: WebView2's processes may still be closing). The contents are deleted only while
     /// those pins are held, without following links (a link inside is deleted itself, never entered). After the release
-    /// only the then empty folder is removed, never recursively. Any failure leaves the folder (admin-only: harmless).
+    /// only the then empty folder is removed, never recursively. Any failure leaves the folder (a stale profile: harmless).
     /// Any other folder name: nothing is deleted. True when the folder is gone.
     /// </summary>
     public static bool RemoveAdminProfile(string dir, Action releasePins, int attempts = 10, Action? wait = null)
