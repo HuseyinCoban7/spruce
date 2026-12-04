@@ -303,14 +303,25 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    /// <param name="settingsLinked">The elevated copy found settings.json to be a link (R35): defaults, the file is not read.</param>
+    /// <param name="settingsLinked">
+    /// The elevated copy found settings.json to be a link (R35): it is read once into memory (protection list kept), never
+    /// written; when it cannot be read, defaults apply and the log says the protection list is not applied.
+    /// </param>
     private static HeadlessScan ComposeHeadless(string dataDir, RollingLog log, bool settingsLinked)
     {
         const string root = @"C:\";
         Directory.CreateDirectory(dataDir);
 
         var env = new WindowsEnvironmentInfo();
-        var settingsStore = settingsLinked ? SettingsStore.InMemory() : new SettingsStore(Path.Combine(dataDir, DataDirectory.SettingsFile));
+        var settingsPath = Path.Combine(dataDir, DataDirectory.SettingsFile);
+        var settingsStore = new SettingsStore(settingsPath);
+        if (settingsLinked)
+        {
+            settingsStore = SettingsStore.InMemoryFrom(settingsPath, out var seeded);
+            log.Append(seeded
+                ? "settings.json is a link; settings read once, kept in memory"
+                : "settings.json is a link and could not be read; defaults used, protection list not applied this session");
+        }
         // Load() would move a corrupt settings.json aside; only the window may change the user's settings.
         var protection = new ProtectionService(env, settingsStore, readOnlySettings: true);
         var appHost = new AppHost(null);
@@ -358,6 +369,8 @@ public partial class App : Application
         var appHost = new AppHost(originalSid);
         var dataTrust = DataFolderTrust.All;
         var links = DataFileLinks.None;
+        SettingsStore? linkedSettings = null;
+        var settingsSeeded = true;
         if (appHost.IsElevated)
         {
             dataTrust = CheckDataFolder(dataDir, [DataDirectory.Icons, DataDirectory.Backups, DataDirectory.Sessions]);
@@ -381,14 +394,17 @@ public partial class App : Application
             }
             // R35: the files opened by name must not be links either; each one that is turns its feature off.
             links = DataDirectory.CheckFiles(dataDir, null, DataDirectory.IsLinkedFile);
-            if (DisabledFeatures(dataTrust, links) is { Count: > 0 } off)
+            // A linked settings.json is read once (reading is harmless) so the protection list still applies; changes stay
+            // in memory.
+            if (links.Settings) linkedSettings = SettingsStore.InMemoryFrom(Path.Combine(dataDir, DataDirectory.SettingsFile), out settingsSeeded);
+            if (DisabledFeatures(dataTrust, links, settingsSeeded) is { Count: > 0 } off)
                 MessageBox.Show("Güvenlik nedeniyle yönetici modunda bu oturumda kapalı: " + string.Join("; ", off)
                     + ". Veri klasöründeki ilgili klasör ya da dosya bir bağlantı ya da başka bir hesaba ait.",
                     "PC Cleaner", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         var env = new WindowsEnvironmentInfo();
-        var settingsStore = links.Settings ? SettingsStore.InMemory() : new SettingsStore(Path.Combine(dataDir, DataDirectory.SettingsFile));
+        var settingsStore = linkedSettings ?? new SettingsStore(Path.Combine(dataDir, DataDirectory.SettingsFile));
         var protection = new ProtectionService(env, settingsStore);
         if (settingsStore.LoadedFromCorruptFile)
             MessageBox.Show("Ayar dosyası bozuktu; koruma listen sıfırlandı. Eski dosya settings.json.bad olarak saklandı.",
@@ -498,14 +514,18 @@ public partial class App : Application
     /// What the elevated copy turns off for this session: one entry per untrusted subfolder it uses and per linked file
     /// (R35). Shown in one warning.
     /// </summary>
-    private static List<string> DisabledFeatures(DataFolderTrust trust, DataFileLinks links)
+    /// <param name="settingsSeeded">False: a linked settings.json could not be read, so the protection list is empty.</param>
+    private static List<string> DisabledFeatures(DataFolderTrust trust, DataFileLinks links, bool settingsSeeded)
     {
         var off = new List<string>();
         if (!trust.Trusts(DataDirectory.Icons)) off.Add("program ikonlarının önbelleği");
         if (!trust.Trusts(DataDirectory.Backups)) off.Add("kalıntı temizliğinde registry, görev ve servis silme (yedek alınamıyor)");
         if (!trust.Trusts(DataDirectory.Sessions)) off.Add("kaldırma oturumlarının kaydı");
         if (links.History) off.Add("tarama geçmişi");
-        if (links.Settings) off.Add("ayarların kaydı (değişiklikler yalnızca bu oturumda geçerli)");
+        if (links.Settings)
+            off.Add(settingsSeeded
+                ? "ayarların kaydı (değişiklikler yalnızca bu oturumda geçerli)"
+                : "ayarların kaydı (ayarlar okunamadı, varsayılanlar kullanılıyor; koruma listen bu oturumda uygulanmıyor)");
         if (links.PackageSizes) off.Add("Store paket boyutlarının önbelleği");
         return off;
     }

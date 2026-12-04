@@ -103,7 +103,9 @@ Bilinen kalan riskler (yönetici modunda):
   yüklenen kod çoktan çalışmış olur. Bu boşluğu kapatmanın yolu yoktur; UAC'yi yalnız kendiniz başlattığınızda onaylayın.
 - **Sabit adlı dosyalar:** yönetici kopyası veri klasöründeki `gecmis.db`, `gecmis.db-wal`, `gecmis.db-shm`, `settings.json`,
   `paket-boyutlari.json` ve `Kayitlar` günlüklerini açmadan önce bağlantı olup olmadıklarına bakar; biri bağlantıysa o özellik
-  o oturumda kapanır (geçmiş yok, ayarlar yalnız bellekte, boyut önbelleği yok, günlük yok) ve tek bir uyarı gösterilir.
+  o oturumda kapanır (geçmiş yok, boyut önbelleği yok, günlük yok) ve tek bir uyarı gösterilir. `settings.json` bağlantıysa
+ayarlar (koruma listesi dahil) bir kez okunur, değişiklikler yalnız bellekte kalır; okunamazsa varsayılanlar kullanılır ve
+uyarı koruma listesinin bu oturumda uygulanmadığını söyler.
   Geliştirici Modu açıksa kullanıcı dosya sembolik bağlantısı oluşturabilir; denetimden hemen sonra, doğru anda yapılan bir
   değiştirme bu denetimi atlatabilir.
 - **Sahip denetimi:** veri klasörünün size ya da Yöneticiler'e ait olması yalnız başka hesaplara karşı korur; sizin hesabınızda

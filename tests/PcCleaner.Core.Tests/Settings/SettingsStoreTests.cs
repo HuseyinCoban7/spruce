@@ -23,6 +23,55 @@ public class SettingsStoreTests : IDisposable
         Assert.False(Directory.Exists(_dir));
     }
 
+    // R35 follow-up: a linked settings.json is read once, so the user's protection list still applies; nothing is written.
+    [Fact]
+    public void InMemoryFrom_SeedsFromTheFile_ChangesStayInMemory()
+    {
+        Directory.CreateDirectory(_dir);
+        var f = Path.Combine(_dir, "settings.json");
+        const string json = """{"userProtectedPaths":["D:\\Projeler"],"staleThresholdMonths":9}""";
+        File.WriteAllText(f, json);
+
+        var store = SettingsStore.InMemoryFrom(f, out var seeded);
+
+        Assert.True(seeded);
+        Assert.Equal([@"D:\Projeler"], store.Load().UserProtectedPaths);
+        Assert.Equal(9, store.LoadReadOnly().StaleThresholdMonths);
+        store.Update(s => s with { StaleThresholdMonths = 3 });
+        Assert.Equal(3, store.Load().StaleThresholdMonths);
+        Assert.Equal([@"D:\Projeler"], store.Load().UserProtectedPaths);
+        Assert.Equal(json, File.ReadAllText(f));
+        Assert.Equal(["settings.json"], Directory.EnumerateFileSystemEntries(_dir).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("missing")]
+    [InlineData("corrupt")]
+    [InlineData("folder")]
+    [InlineData("huge")]
+    public void InMemoryFrom_Unreadable_DefaultsNotSeeded_FileUntouched(string kind)
+    {
+        Directory.CreateDirectory(_dir);
+        var f = Path.Combine(_dir, "settings.json");
+        if (kind == "corrupt") File.WriteAllText(f, "{ not json");
+        if (kind == "folder") Directory.CreateDirectory(f);
+        if (kind == "huge")
+        {
+            using var fs = new FileStream(f, FileMode.CreateNew);
+            fs.SetLength(4 * 1024 * 1024 + 1);
+        }
+        var before = Directory.EnumerateFileSystemEntries(_dir).ToList();
+
+        var store = SettingsStore.InMemoryFrom(f, out var seeded);
+
+        Assert.False(seeded);
+        Assert.Empty(store.Load().UserProtectedPaths);
+        Assert.Equal(new AppSettings().StaleThresholdMonths, store.Load().StaleThresholdMonths);
+        Assert.False(store.LoadedFromCorruptFile);
+        store.Update(s => s with { StaleThresholdMonths = 2 });
+        Assert.Equal(before, Directory.EnumerateFileSystemEntries(_dir).ToList());
+    }
+
     [Fact]
     public void Load_OldFile_NewFieldsDefault()
     {

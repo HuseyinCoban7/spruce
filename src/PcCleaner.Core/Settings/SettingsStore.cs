@@ -11,13 +11,44 @@ public sealed class SettingsStore
 
     public SettingsStore(string filePath) => _filePath = filePath;
 
-    private SettingsStore() => _filePath = null;
+    private SettingsStore(AppSettings? seed)
+    {
+        _filePath = null;
+        _memory = seed;
+    }
 
     /// <summary>
-    /// Settings that start from the defaults and live only as long as this object (R35): the elevated copy's choice when
-    /// settings.json is a link, which it must neither read nor write through.
+    /// Settings that start from <paramref name="seed"/> (default: the defaults) and live only as long as this object (R35):
+    /// nothing is ever written to disk.
     /// </summary>
-    public static SettingsStore InMemory() => new();
+    public static SettingsStore InMemory(AppSettings? seed = null) => new(seed);
+
+    /// <summary>Larger than any real settings file: such a file is not read (a link could point at anything).</summary>
+    private const long MaxSeedBytes = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// The elevated copy's store when settings.json is a link (R35): the user's current settings are read once from
+    /// <paramref name="filePath"/> (reading through the link is harmless; only writing through it is not), so the protection
+    /// list still applies, and every change stays in memory. <paramref name="seeded"/> is false when nothing usable could be
+    /// read (missing, unreadable, over 4 MB or not valid settings JSON): the store then starts from the defaults, with an
+    /// empty protection list, and the caller must say so. The file is never moved, written or flagged.
+    /// </summary>
+    public static SettingsStore InMemoryFrom(string filePath, out bool seeded)
+    {
+        AppSettings? read = null;
+        try
+        {
+            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length <= MaxSeedBytes)
+            {
+                using var reader = new StreamReader(stream);
+                read = Parse(reader.ReadToEnd());
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { }
+        seeded = read is not null;
+        return new SettingsStore(read);
+    }
 
     public static string DefaultPath { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PCCleaner", "settings.json");
