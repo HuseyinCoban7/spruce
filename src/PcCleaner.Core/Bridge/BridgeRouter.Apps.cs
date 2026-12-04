@@ -56,7 +56,26 @@ public sealed partial class BridgeRouter
         var id = Str(p, "id");
         var acknowledged = Bool(p, "acknowledgedProtected");
         var apps = Apps();
-        return new { sessionId = Mapped(() => apps.Start(id, acknowledged)) };
+        // Elevated, the uninstaller runs as administrator without a UAC prompt: the host's own window asks first.
+        Func<AppRecord, bool>? confirm = _host.IsElevated ? app => Confirm(UninstallRequest(app)).ProtectedAcknowledged : null;
+        return new { sessionId = Mapped(() => apps.Start(id, acknowledged, confirm)) };
+    }
+
+    private static AdminConsentRequest UninstallRequest(AppRecord app)
+    {
+        var detail = string.Join(" · ", new[] { app.Publisher, app.Version }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        var row = new AdminConsentItem(app.Name, app.InstallFolder ?? "", app.SizeBytes, app.Kind.ToString(), IsPersonal: false,
+            RequiresAdmin: true);
+        return new AdminConsentRequest(AdminActionKind.Uninstall, app.Name, detail.Length == 0 ? null : detail, [row], app.SizeBytes, 1,
+            AsksPersonal: false, ProtectedReason: app.Protection?.Reason.ToString(), Command: app.Entry?.UninstallString);
+    }
+
+    private static AdminConsentRequest LeftoverRequest(UninstallSnapshot snapshot, IReadOnlyList<LeftoverItem> selected, bool personalConfirmed)
+    {
+        var items = selected.Select(i => new AdminConsentItem(i.Name, i.Location, i.SizeBytes, i.Kind.ToString(),
+            i.IsPersonalFolder || i.Label == LeftoverLabel.Personal, i.RequiresAdmin)).ToList();
+        return new AdminConsentRequest(AdminActionKind.CleanLeftovers, snapshot.DisplayName, null, items, Total(items), items.Count,
+            AsksPersonal: personalConfirmed && items.Any(i => i.IsPersonal), ProtectedReason: null);
     }
 
     private object AppsStopWaiting(JsonElement p)
@@ -101,7 +120,11 @@ public sealed partial class BridgeRouter
         {
             var progress = new DirectProgress<(int Done, int Total, string Name)>(
                 pr => Emit("leftovers.progress", new { done = pr.Done, total = pr.Total, name = pr.Name }));
-            var r = await Task.Run(() => Mapped(() => apps.Clean(sessionId, ids, personalConfirmed, progress)));
+            // Elevated: registry keys, services and tasks go too; the host's own window asks first.
+            Func<UninstallSnapshot, IReadOnlyList<LeftoverItem>, bool>? confirm = _host.IsElevated
+                ? (snapshot, selected) => Confirm(LeftoverRequest(snapshot, selected, personalConfirmed)).PersonalConfirmed
+                : null;
+            var r = await Task.Run(() => Mapped(() => apps.Clean(sessionId, ids, personalConfirmed, progress, confirm)));
             Emit("leftovers.done", new
             {
                 recycledBytes = r.RecycledBytes, cleaned = r.Cleaned, backedUp = r.BackedUp,

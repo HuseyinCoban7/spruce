@@ -23,7 +23,7 @@ public sealed partial class BridgeRouter
         {
             var (free, total) = _host.GetVolumeSpace(_scanRoot);
             _history.Record(SnapshotFactory.Create(r, free, total, SnapshotKind.Manual, _host.IsElevated,
-                _apps?.CurrentApps?.Apps, DateTime.UtcNow));
+                _apps?.CurrentApps?.Apps, DateTime.UtcNow, Hidden));
             return true;
         }
         catch (Exception e)

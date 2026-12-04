@@ -291,6 +291,19 @@ test('recycle bin empties only after its own confirm; focus starts on Vazgeç', 
   expect(within(bin).getByRole('button', { name: tr.recycleBin.action })).toBeDisabled()
 })
 
+test('a clean refused in the elevated copy\'s own window leaves the list as it was', async () => {
+  const { user, fake } = await ready({
+    'suggestions.clean': () => new BridgeError('not_confirmed', 'Not confirmed'),
+  })
+  await user.click(categoryBox(LEFT))
+  await user.click(cleanButton())
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.clean.confirm }))
+
+  expect(await screen.findByText(tr.error.not_confirmed)).toBeInTheDocument()
+  expect(fake.callsTo('suggestions.get')).toBe(1)
+  expect(cleanButton()).toBeEnabled()
+})
+
 test('stale-file items are never pre-selected', async () => {
   const eager = item({
     id: 's',

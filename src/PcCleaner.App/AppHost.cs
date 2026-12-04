@@ -80,6 +80,22 @@ public sealed class AppHost(string? originalSid) : IAppHost
         return true;
     }
 
+    /// <summary>
+    /// Shows <see cref="AdminConsentWindow"/> on the UI thread, owned by the main window, and waits for the answer (design
+    /// note 2026-12-04). Throws when there is no UI thread any more: the router then refuses.
+    /// </summary>
+    public AdminConsentAnswer? ConfirmAdminAction(AdminConsentRequest request)
+    {
+        var app = Application.Current ?? throw new InvalidOperationException("No application");
+        return app.Dispatcher.Invoke(() =>
+        {
+            var window = new AdminConsentWindow(request);
+            if (app.MainWindow is { IsLoaded: true } owner) window.Owner = owner;
+            else window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            return window.ShowDialog() == true ? window.Answer : null;
+        });
+    }
+
     public (long Free, long Total) GetVolumeSpace(string root)
     {
         var drive = new DriveInfo(root);

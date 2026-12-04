@@ -23,4 +23,11 @@ public interface IAppHost
     /// </summary>
     bool RestartElevated();
     (long Free, long Total) GetVolumeSpace(string root);
+    /// <summary>
+    /// Asks the user, in a window of this (elevated) process, to confirm <paramref name="request"/>. The WebView2 browser
+    /// runs de-elevated, so any program of the same user could drive the page: only this window, which such programs
+    /// cannot click or type into (UIPI), may say yes. Null: refused (or the window could not be shown). Called only
+    /// while elevated, from a worker thread; blocks until the user answers.
+    /// </summary>
+    AdminConsentAnswer? ConfirmAdminAction(AdminConsentRequest request);
 }

@@ -30,6 +30,24 @@ public class SnapshotFactoryTests
     }
 
     [Fact]
+    public void Create_WithOtherProfiles_KeepsOnlyTheirRoots()
+    {
+        var t = new TreeBuilder();
+        t.Dir(@"C:\Users", 300 * Mb);
+        t.Dir(@"C:\Users\u", 100 * Mb);
+        t.Dir(@"C:\Users\u\Videos", 60 * Mb);
+        t.Dir(@"C:\Users\other", 200 * Mb);
+        t.Dir(@"C:\Users\other\SecretProject", 150 * Mb);
+        t.Root.SizeBytes = 300 * Mb;
+
+        var snap = SnapshotFactory.Create(t.Scan(@"C:\Users\other\Locked", @"C:\Windows\x"), 0, 1000, SnapshotKind.Manual, true, null, Now,
+            new PcCleaner.Core.Safety.OtherProfiles(@"C:\Users\u", @"C:\Users\Public"));
+
+        Assert.Equal([@"C:\Users", @"C:\Users\u", @"C:\Users\u\Videos", @"C:\Users\other"], snap.Folders.Select(f => f.Path));
+        Assert.Equal([@"C:\Windows\x"], snap.SkippedPaths);
+    }
+
+    [Fact]
     public void Create_ComputesUsedFromVolume_NotTree()
     {
         var t = new TreeBuilder();

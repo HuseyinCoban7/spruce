@@ -148,6 +148,9 @@ export function Suggestions({ bridge, scan, clean, onRescan, elevateBlocked }: P
       if (e instanceof BridgeError && e.code === 'stale') {
         setNotice({ kind: 'info', text: tr.suggestions.stale })
         void load()
+      } else if (e instanceof BridgeError && e.code === 'not_confirmed') {
+        // Refused in the elevated copy's own window: nothing happened.
+        setNotice({ kind: 'info', text: tr.error.not_confirmed })
       } else {
         setNotice({ kind: 'error', text: errorText(e) })
       }
@@ -163,7 +166,8 @@ export function Suggestions({ bridge, scan, clean, onRescan, elevateBlocked }: P
       setNotice(emptied ? { kind: 'info', text: tr.recycleBin.emptied } : { kind: 'error', text: tr.recycleBin.failed })
       if (refresh) void load() // refresh the bin's size
     } catch (e) {
-      setNotice({ kind: 'error', text: errorText(e) })
+      const refused = e instanceof BridgeError && e.code === 'not_confirmed'
+      setNotice({ kind: refused ? 'info' : 'error', text: errorText(e) })
     }
   }
 

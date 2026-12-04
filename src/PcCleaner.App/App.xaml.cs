@@ -333,7 +333,9 @@ public partial class App : Application
 
         return new HeadlessScan(() => ScannerSelector.Select(elevated, root), root, () => appHost.GetVolumeSpace(root),
             () => catalog.Refresh().Apps, history, settingsStore.LoadReadOnly,
-            new WindowsToastNotifier(NotificationRegistration.Aumid), elevated, log, () => DateTime.UtcNow);
+            new WindowsToastNotifier(NotificationRegistration.Aumid), elevated, log, () => DateTime.UtcNow,
+            // Elevated by hand: other accounts' profiles are recorded as their root alone (design note 2026-12-04, E).
+            elevated ? new OtherProfiles(env.UserProfile, env.PublicDir) : null);
     }
 
     private void Compose(string[] args, string dataDir)
@@ -450,7 +452,8 @@ public partial class App : Application
         var router = new BridgeRouter(map, actions, protection, personal,
             appHost, () => ScannerSelector.Select(appHost.IsElevated, @"C:\"), settings: settingsStore,
             suggestions: CreateSuggestions, apps: apps, history: history, historyBadPath: history is null ? null : historyPath + ".bad",
-            schedule: schedule, startScreen: startScreen, icons: CreateIconService(dataTrust.Trusts(DataDirectory.Icons) ? Path.Combine(dataDir, DataDirectory.Icons) : null, appHost));
+            schedule: schedule, startScreen: startScreen, icons: CreateIconService(dataTrust.Trusts(DataDirectory.Icons) ? Path.Combine(dataDir, DataDirectory.Icons) : null, appHost),
+            environment: env);
         // Brings the notification keys in line with the task: removed when it is gone, re-pointed when the app moved.
         _ = Task.Run(schedule.Reconcile);
 

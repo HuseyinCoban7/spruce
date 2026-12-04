@@ -28,6 +28,10 @@ public sealed partial class BridgeRouter
     private readonly string? _startScreen;
     private readonly SettingsStore? _settings;
     private readonly Lazy<SuggestionEngine>? _suggestions;
+    private readonly OtherProfiles? _otherProfiles;
+
+    /// <summary>The other-account filter, in the elevated copy only (design note 2026-12-04, E).</summary>
+    private OtherProfiles? Hidden => _host.IsElevated ? _otherProfiles : null;
 
     // Busy state; every transition happens under _stateGate so scan/clean exclusion has no check-then-set race.
     private readonly object _stateGate = new();
@@ -48,12 +52,18 @@ public sealed partial class BridgeRouter
     /// <param name="historyBadPath">The <c>.bad</c> file a corrupt database was moved to; used to announce a reset once.</param>
     /// <param name="startScreen">The screen this launch asked for (<c>pccleaner:&lt;screen&gt;</c>); reported by app.info.</param>
     /// <param name="icons">Program icon service; null: apps.icons fails with <c>internal</c>.</param>
+    /// <param name="environment">
+    /// This account's folders. Elevated, other accounts' profiles next to its own are shown only as their root and total
+    /// (design note 2026-12-04, E). Null: nothing hidden.
+    /// </param>
     public BridgeRouter(DiskMapService map, DiskActions actions, ProtectionService protection,
                         PersonalDataClassifier personal, IAppHost host, Func<IDiskScanner> scannerFactory,
                         string scanRoot = @"C:\", SettingsStore? settings = null, Func<SuggestionEngine>? suggestions = null,
                         UninstallService? apps = null, HistoryService? history = null, string? historyBadPath = null,
-                        ScheduleService? schedule = null, string? startScreen = null, AppIconService? icons = null)
+                        ScheduleService? schedule = null, string? startScreen = null, AppIconService? icons = null,
+                        IEnvironmentInfo? environment = null)
     {
+        _otherProfiles = environment is null ? null : new OtherProfiles(environment.UserProfile, environment.PublicDir);
         _icons = icons;
         _startScreen = startScreen;
         _schedule = schedule;
@@ -168,7 +178,7 @@ public sealed partial class BridgeRouter
     {
         try
         {
-            var progress = new ThrottledProgress(pr => Emit("scan.progress", new { filesSeen = pr.FilesSeen, bytesSeen = pr.BytesSeen, currentPath = pr.CurrentPath }));
+            var progress = new ThrottledProgress(pr => Emit("scan.progress", new { filesSeen = pr.FilesSeen, bytesSeen = pr.BytesSeen, currentPath = Hidden?.Redact(pr.CurrentPath) ?? pr.CurrentPath }));
             var scanner = _scannerFactory();
             if (scanner is FallbackScanner fs) fs.FallbackStarted += reason => Emit("scan.fallback", new { reason });
             var r = await scanner.ScanAsync(_scanRoot, progress, CancellationToken.None);
@@ -253,19 +263,76 @@ public sealed partial class BridgeRouter
     {
         var (ids, personalConfirmed) = CleanParams(p);
         var engine = Engine();
+        int? confirmedGeneration = null;
+        if (_host.IsElevated)
+        {
+            // Refusals that need no question come first.
+            lock (_stateGate) RefuseCleanWhileBusy();
+            (int Generation, IReadOnlyList<(SuggestionItem Item, bool NeedsAdmin)> Items) d;
+            try { d = engine.Describe(ids); }
+            catch (StaleSuggestionsException e) { throw new BridgeException("stale", e.Message); }
+            var items = d.Items.Select(i => new AdminConsentItem(i.Item.Name, i.Item.FullPath, i.Item.SizeUnknown ? null : i.Item.SizeBytes,
+                i.Item.Category.ToString(), i.Item.IsPersonal, i.NeedsAdmin)).ToList();
+            var answer = Confirm(new AdminConsentRequest(AdminActionKind.CleanSuggestions, null, null, items, Total(items), items.Count,
+                AsksPersonal: personalConfirmed && items.Any(i => i.IsPersonal), ProtectedReason: null));
+            personalConfirmed &= answer.PersonalConfirmed;
+            confirmedGeneration = d.Generation;
+        }
         lock (_stateGate)
         {
-            if (_scanning) throw new BridgeException("scan_busy", "A scan is running");
-            if (_cleaning) throw new BridgeException("clean_busy", "A clean is already running");
-            if (_emptying) throw new BridgeException("clean_busy", "The Recycle Bin is being emptied");
-            if (_leftoverCleaning) throw new BridgeException("clean_busy", "Leftovers are being cleaned");
+            RefuseCleanWhileBusy();
             try { engine.Validate(ids); }
             catch (StaleSuggestionsException e) { throw new BridgeException("stale", e.Message); }
+            // While _cleaning is set no new set is built: the confirmed items are the ones cleaned.
+            if (confirmedGeneration is { } g && engine.Current?.Generation != g)
+                throw new BridgeException("stale", "The suggestions changed while waiting for the confirmation");
             _cleaning = true;
         }
         _ = Task.Run(() => RunClean(engine, ids, personalConfirmed));
         return new { started = true };
     }
+
+    /// <summary>suggestions.clean's busy refusals. Caller holds <see cref="_stateGate"/>.</summary>
+    private void RefuseCleanWhileBusy()
+    {
+        if (_scanning) throw new BridgeException("scan_busy", "A scan is running");
+        if (_cleaning) throw new BridgeException("clean_busy", "A clean is already running");
+        if (_emptying) throw new BridgeException("clean_busy", "The Recycle Bin is being emptied");
+        if (_leftoverCleaning) throw new BridgeException("clean_busy", "Leftovers are being cleaned");
+    }
+
+    // ---- the elevated copy's own confirmation (design note 2026-12-04, option A) ----
+
+    private bool _confirming; // a confirmation window is open: one question at a time
+
+    /// <summary>
+    /// Asks the user in the host's own window. Only the elevated copy asks: its browser runs de-elevated, so a page
+    /// request (and the page's own confirmation) may come from any program of the same user. Refused, already asking,
+    /// or the window failed: <c>not_confirmed</c>, and nothing has changed.
+    /// </summary>
+    private AdminConsentAnswer Confirm(AdminConsentRequest request)
+    {
+        lock (_stateGate)
+        {
+            if (_confirming) throw new BridgeException("not_confirmed", "Another confirmation is open");
+            _confirming = true;
+        }
+        try
+        {
+            AdminConsentAnswer? answer;
+            try { answer = _host.ConfirmAdminAction(request); }
+            catch (Exception e) { throw new BridgeException("not_confirmed", $"The confirmation could not be shown: {e.Message}"); }
+            return answer ?? throw new BridgeException("not_confirmed", "Not confirmed");
+        }
+        finally
+        {
+            lock (_stateGate) _confirming = false;
+        }
+    }
+
+    /// <summary>The rows' total; null when any size is unknown.</summary>
+    private static long? Total(IReadOnlyList<AdminConsentItem> items) =>
+        items.Any(i => i.SizeBytes is null) ? null : items.Sum(i => i.SizeBytes!.Value);
 
     private void RunClean(SuggestionEngine engine, IReadOnlyList<string> ids, bool personalConfirmed)
     {
@@ -292,11 +359,15 @@ public sealed partial class BridgeRouter
     private object EmptyRecycleBin()
     {
         var engine = Engine();
+        if (_host.IsElevated)
+        {
+            lock (_stateGate) RefuseEmptyWhileBusy();
+            var (bytes, count) = engine.RecycleBinNow();
+            Confirm(new AdminConsentRequest(AdminActionKind.EmptyRecycleBin, null, null, [], bytes, count, AsksPersonal: false, ProtectedReason: null));
+        }
         lock (_stateGate)
         {
-            if (_cleaning) throw new BridgeException("clean_busy", "A clean is running");
-            if (_emptying) throw new BridgeException("clean_busy", "The Recycle Bin is already being emptied");
-            if (_leftoverCleaning) throw new BridgeException("clean_busy", "Leftovers are being cleaned");
+            RefuseEmptyWhileBusy();
             _emptying = true;
         }
         try
@@ -307,6 +378,14 @@ public sealed partial class BridgeRouter
         {
             lock (_stateGate) _emptying = false;
         }
+    }
+
+    /// <summary>suggestions.emptyRecycleBin's busy refusals. Caller holds <see cref="_stateGate"/>.</summary>
+    private void RefuseEmptyWhileBusy()
+    {
+        if (_cleaning) throw new BridgeException("clean_busy", "A clean is running");
+        if (_emptying) throw new BridgeException("clean_busy", "The Recycle Bin is already being emptied");
+        if (_leftoverCleaning) throw new BridgeException("clean_busy", "Leftovers are being cleaned");
     }
 
     /// <summary>Reports synchronously on the calling thread (no SynchronizationContext hop, unlike Progress&lt;T&gt;).</summary>
@@ -323,6 +402,8 @@ public sealed partial class BridgeRouter
     private object Children(string path)
     {
         if (_map.Last is null) throw new BridgeException("no_scan", "No scan result yet");
+        if (Hidden?.RootOf(path) is not null)
+            throw new BridgeException("hidden", "Another account's files are not listed in the elevated copy");
         var l = _map.ListChildren(path) ?? throw new BridgeException("not_found", "Folder not in scan result");
         var shown = l.Items.Take(MaxChildItems);
         var items = shown.Select(i =>

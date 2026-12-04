@@ -27,7 +27,8 @@ public static class HeadlessExit
 /// </summary>
 public sealed class HeadlessScan(Func<IDiskScanner> scanner, string root, Func<(long Free, long Total)> space,
                                  Func<IReadOnlyList<AppRecord>?> apps, HistoryService history, Func<AppSettings> settings,
-                                 INotifier notifier, bool elevated, RollingLog log, Func<DateTime> clock)
+                                 INotifier notifier, bool elevated, RollingLog log, Func<DateTime> clock,
+                                 PcCleaner.Core.Safety.OtherProfiles? otherProfiles = null)
 {
     private const string LowSpaceKey = "lowSpaceNotified";
     private const double Gib = 1024d * 1024 * 1024;
@@ -61,7 +62,7 @@ public sealed class HeadlessScan(Func<IDiskScanner> scanner, string root, Func<(
         long id;
         try
         {
-            current = SnapshotFactory.Create(scan, free, total, SnapshotKind.Scheduled, elevated, appList, clock());
+            current = SnapshotFactory.Create(scan, free, total, SnapshotKind.Scheduled, elevated, appList, clock(), otherProfiles);
             id = history.Record(current);
         }
         catch (Exception e)

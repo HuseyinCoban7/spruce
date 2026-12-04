@@ -479,6 +479,8 @@ export const tr = {
     schedule_failed: 'Zamanlanmış görev kaydedilemedi.',
     elevate_unavailable: elevateUnavailable,
     elevate_unsafe_environment: 'Güvenlik nedeniyle yönetici modu açılamaz: ortamda tehlikeli bir değişken tanımlı.',
+    not_confirmed: 'Yönetici onayı verilmedi; hiçbir şey değişmedi.',
+    hidden: 'Yönetici modunda başka hesapların dosyaları listelenmez; yalnızca toplam boyut görünür.',
     internal: 'Beklenmeyen bir hata oluştu.',
   } as Record<string, string>,
 } as const

@@ -116,6 +116,26 @@ public sealed class SuggestionEngine
         lock (_gate) Resolve(ids);
     }
 
+    /// <summary>
+    /// The current set's items for <paramref name="ids"/> (set order) with whether each needs administrator rights, and the
+    /// set's generation: what the elevated copy shows in its own confirmation. Throws like <see cref="Validate"/>.
+    /// </summary>
+    public (int Generation, IReadOnlyList<(SuggestionItem Item, bool NeedsAdmin)> Items) Describe(IReadOnlyList<string> ids)
+    {
+        lock (_gate)
+        {
+            var work = Resolve(ids);
+            return (_current!.Generation, work.Select(e => (e.Item, e.NeedsAdmin)).ToList());
+        }
+    }
+
+    /// <summary>The Recycle Bin's size and item count as they are now.</summary>
+    public (long Bytes, long Count) RecycleBinNow()
+    {
+        var (bytes, count, _) = QueryBin();
+        return (bytes, count);
+    }
+
     public CleanResult Clean(IReadOnlyList<string> ids, bool personalConfirmed, IProgress<(int Done, int Total, string Name)>? progress,
         CancellationToken ct)
     {

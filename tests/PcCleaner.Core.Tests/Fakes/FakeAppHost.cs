@@ -14,6 +14,15 @@ public sealed class FakeAppHost : IAppHost
     public string? EnvironmentBlock { get; set; } = "Path=C:\\Windows\0\0";
     public int EnvironmentBlockReads { get; private set; }
     public string? ElevatedEnvironmentBlock() { EnvironmentBlockReads++; return EnvironmentBlock; }
+    /// <summary>What <see cref="ConfirmAdminAction"/> answers; by default a yes to everything (the page's flags then decide).</summary>
+    public Func<AdminConsentRequest, AdminConsentAnswer?> Consent { get; set; } = _ => new AdminConsentAnswer(true, true);
+    private readonly List<AdminConsentRequest> _consentRequests = [];
+    public IReadOnlyList<AdminConsentRequest> ConsentRequests { get { lock (_consentRequests) return _consentRequests.ToList(); } }
+    public AdminConsentAnswer? ConfirmAdminAction(AdminConsentRequest request)
+    {
+        lock (_consentRequests) _consentRequests.Add(request);
+        return Consent(request);
+    }
     public bool ThrowOnVolume { get; init; }
     /// <summary>When set, <see cref="GetVolumeSpace"/> blocks until it is signalled.</summary>
     public ManualResetEventSlim? VolumeGate { get; init; }

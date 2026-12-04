@@ -126,11 +126,22 @@ public sealed class UninstallService
     }
 
     /// <summary>Validates, snapshots and saves the session, then runs the uninstaller in the background.</summary>
-    public string Start(string appId, bool acknowledgedProtected)
+    /// <param name="confirm">
+    /// The elevated copy's own confirmation (design note 2026-12-04): called with the resolved program before anything
+    /// starts; throws to refuse, else answers whether a protected program was acknowledged there too. Null: not asked.
+    /// </param>
+    public string Start(string appId, bool acknowledgedProtected, Func<AppRecord, bool>? confirm = null)
     {
         var app = _catalog.Resolve(appId);
         if (app.Blocked is { } reason) throw new AppBlockedException(reason);
         if (app.Protection is not null && !acknowledgedProtected) throw new NotAcknowledgedException();
+        if (confirm is not null)
+        {
+            // A busy service would refuse anyway: no question for nothing.
+            lock (_gate)
+                if (_runningId is not null || _cleaning) throw new UninstallBusyException();
+            if (!confirm(app) && app.Protection is not null) throw new NotAcknowledgedException();
+        }
 
         var id = UninstallSessionStore.NewId();
         var stop = new CancellationTokenSource();
@@ -249,8 +260,13 @@ public sealed class UninstallService
     /// Cleans the selected rows of the session's latest scan, then scans again: the session stays pending while
     /// leftovers that only an administrator may select remain.
     /// </summary>
+    /// <param name="confirm">
+    /// The elevated copy's own confirmation (design note 2026-12-04): called with the session's program and the selected
+    /// rows before anything is cleaned; throws to refuse, else answers whether personal rows were confirmed there too.
+    /// Null: not asked.
+    /// </param>
     public LeftoverCleanResult Clean(string sessionId, IReadOnlyList<string> ids, bool personalConfirmed,
-        IProgress<(int Done, int Total, string Name)>? progress)
+        IProgress<(int Done, int Total, string Name)>? progress, Func<UninstallSnapshot, IReadOnlyList<LeftoverItem>, bool>? confirm = null)
     {
         RefuseOtherAccount();
         lock (_gate)
@@ -270,6 +286,7 @@ public sealed class UninstallService
             var elevated = Safe(_isElevated, false);
             var selected = current.Where(i => wanted.Contains(i.Id)).ToList();
             var notSelected = current.Where(i => !wanted.Contains(i.Id)).ToList();
+            if (confirm is not null) personalConfirmed &= confirm(session.Snapshot, selected);
             var result = _cleaner.Clean(session.Snapshot, selected, notSelected, personalConfirmed, elevated, progress, CancellationToken.None);
 
             // Installed again while cleaning: nothing more is listed (the next Leftovers call refuses too).

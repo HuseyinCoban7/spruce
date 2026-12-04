@@ -102,7 +102,20 @@ başlat" düğmeleri devre dışıdır ve yanında "Güvenlik nedeniyle yönetic
 `DOTNET_DiagnosticPorts`, `COMPlus_DiagnosticPorts`. Değişkeni Sistem > Gelişmiş sistem ayarları > Ortam Değişkenleri'nden
 kaldırıp Spruce'u yeniden açın. Kaldırıcı aynı listeyi aynı sırayla kullanır.
 
+**Yönetici onayı penceresi.** Yönetici kopyasında bile arayüzü gösteren WebView2 tarayıcısı yönetici olmadan çalışır
+(Windows'un ve WebView2'nin bilinçli davranışı). Bu yüzden hesabınızda çalışan başka bir program arayüzü yönlendirebilir.
+Bu nedenle yönetici kopyası yazan dört işlemden önce kendi penceresini açar: program kaldırma, kalıntı temizliği, öneri
+temizliği ve Geri Dönüşüm Kutusu'nu boşaltma. Pencere yalnızca Spruce'un kendi bulduğu öğeleri gösterir. Başka programlar
+bu pencereye tıklayamaz ve yazamaz. "Vazgeç" varsayılan düğmedir; onay düğmesi kısa bir süre sonra etkinleşir. Kişisel veri
+ve korunan programlar için bu pencerede ayrıca bir onay kutusu çıkar. Vazgeçerseniz hiçbir şey değişmez. Yönetici modunda
+başka hesapların profil klasörleri (`C:\Users\<başka hesap>`) disk haritasında tek bir düğüm ve toplam boyut olarak görünür,
+içleri listelenmez. Geçmişe de yalnız bu kök kaydedilir. Ayrıntı: `docs/superpowers/specs/2026-12-04-pc-cleaner-yonetici-kopyasi-tarayici-design.md`.
+
 Bilinen kalan riskler (yönetici modunda):
+
+- **Yönlendirilebilen arayüz:** yönetici penceresi açıkken hesabınızdaki bir program arayüzü okuyabilir ve onay penceresini
+  açtırabilir. Bu pencereyi siz başlatmadıysanız "Vazgeç"e basın. Bu sürümden önceki yönetici taramaları geçmişe başka
+  hesapların alt klasör yollarını yazmış olabilir.
 
 - **UAC sorusu sırasındaki boşluk:** ortam, UAC sorusu açılmadan hemen önce denetlenir. Soru ekrandayken aynı hesapta
   çalışan bir program `HKCU\Environment`'a değişken ekleyebilir; yönetici kopyası bunu açılışta görüp kapanır, ama o anda
@@ -316,3 +329,8 @@ yönetici olarak açılmış bir terminalde `dotnet test` çalıştırın.
 4. Taranan toplam boyut, `C:` sürücüsünün kullanılan alanının ±%5'i içinde olmalı.
 5. Korunmayan bir klasörde küçük bir test dosyası oluşturun, yeniden tarayın ve yönetici olarak çalışırken
    Geri Dönüşüm Kutusu'na gönderin; dosyanın Geri Dönüşüm Kutusu'nda göründüğünü doğrulayın.
+6. Temizle'ye bastıktan sonra "Spruce — yönetici onayı" penceresi açılmalı. Pencere seçilen öğeleri göstermeli, "Vazgeç"
+   seçili gelmeli ve onay düğmesi yaklaşık 1,5 saniye kapalı kalmalı. Vazgeç'e basınca "Yönetici onayı verilmedi; hiçbir
+   şey değişmedi." yazmalı ve dosya yerinde kalmalı.
+7. Başka bir Windows hesabı varsa disk haritasında `C:\Users\<o hesap>` görünmeli. Açmaya çalışınca "Yönetici modunda başka
+   hesapların dosyaları listelenmez…" uyarısı çıkmalı.
