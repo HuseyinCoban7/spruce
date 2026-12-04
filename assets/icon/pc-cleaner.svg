@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <!-- Spruce icon, concept "A · Halka": the approved 128-unit mockup scaled 2x (sparkle moved clear of the ring, hidden dot dropped). -->
+  <!-- Spruce icon, concept "C · Süpürge ladin": a spruce whose tiers have curved, bristle-like bottoms, a sweep stroke
+       under it and a sparkle. Same tile and gradient as before so the app keeps its colours. -->
   <defs>
     <linearGradient id="pcc-bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#3dd6c6"/>
@@ -12,11 +13,15 @@
   </defs>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#pcc-bg)"/>
   <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#pcc-shine)"/>
-  <!-- Ring track, then the progress arc: from 12 o'clock clockwise to 252 deg (lower left), round caps. -->
-  <circle cx="120" cy="136" r="64" fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="28"/>
-  <path d="M120 72 A64 64 0 1 1 59.13 155.78" fill="none" stroke="#fff" stroke-width="28" stroke-linecap="round"/>
-  <circle cx="120" cy="136" r="18" fill="#fff"/>
-  <!-- Four-point sparkle: centre (202,58), tips 27 from it (13% smaller than the mockup's 31).
-       Moved up-right from the mockup so it clears the ring's outer edge (r 78) by >= 17 units and never fuses with it at 32-48 px. -->
-  <path d="M202 31 l7.84 19.16 l19.16 7.84 l-19.16 7.84 l-7.84 19.16 l-7.84 -19.16 l-19.16 -7.84 l19.16 -7.84z" fill="#fff"/>
+  <!-- Three tiers, top to bottom; each bottom edge curves up in the middle. Round joins soften the tips. -->
+  <g fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round">
+    <path d="M128 44 L94 96 Q128 84 162 96Z"/>
+    <path d="M128 76 L78 140 Q128 124 178 140Z"/>
+    <path d="M128 112 L62 182 Q128 162 194 182Z"/>
+    <rect x="119" y="172" width="18" height="30" rx="2"/>
+  </g>
+  <!-- Sweep stroke under the tree. -->
+  <path d="M64 214 Q128 198 192 214" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="9" stroke-linecap="round"/>
+  <!-- Four-point sparkle, centre (208,52), tips 18 from it, well clear of the top tier. -->
+  <path d="M208 34 Q210.25 49.75 226 52 Q210.25 54.25 208 70 Q205.75 54.25 190 52 Q205.75 49.75 208 34Z" fill="#fff"/>
 </svg>
