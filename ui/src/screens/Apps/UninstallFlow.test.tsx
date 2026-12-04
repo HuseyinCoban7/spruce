@@ -9,7 +9,7 @@ import { fakeBridge } from '../../testing/fakeBridge'
 import { Apps } from './Apps'
 import { DISCORD, JAVA, leftover, LEFTOVERS, listResult, MB } from './fixtures'
 
-function setup(extra: Record<string, (p: any) => unknown> = {}, opts: { elevated?: boolean; pending?: boolean; canElevate?: boolean } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function setup(extra: Record<string, (p: any) => unknown> = {}, opts: { elevated?: boolean; pending?: boolean; elevateBlocked?: string | null } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const fake = fakeBridge({
     'apps.list': () =>
       listResult([DISCORD, JAVA], {
@@ -33,7 +33,7 @@ function setup(extra: Record<string, (p: any) => unknown> = {}, opts: { elevated
     return (
       <>
         <button onClick={() => setShown((s) => !s)}>toggle</button>
-        {shown && <Apps bridge={fake.bridge} uninstall={uninstall} canElevate={opts.canElevate ?? true} onElevate={() => elevates++} scanDoneCount={0} />}
+        {shown && <Apps bridge={fake.bridge} uninstall={uninstall} elevateBlocked={opts.elevateBlocked ?? null} onElevate={() => elevates++} scanDoneCount={0} />}
       </>
     )
   }
@@ -149,7 +149,7 @@ describe('leftover review', () => {
   })
 
   test('admin rows: elevate button disabled with explanation when canElevate false', async () => {
-    const h = setup({}, { canElevate: false })
+    const h = setup({}, { elevateBlocked: tr.shell.elevateUnavailable })
     await toLeftovers(h)
     const btn = screen.getByRole('button', { name: tr.review.restartElevated })
     expect(btn).toBeDisabled()

@@ -44,6 +44,9 @@ export const tr = {
     elevateHint:
       'Uygulamayı yönetici olarak yeniden başlatır. Hızlı tarama (MFT) yalnızca yönetici izniyle çalışır ve çok daha hızlıdır.',
     elevateUnavailable,
+    // R34: the environment the elevated copy would get loads foreign code (a profiler, a startup hook…).
+    elevateUnsafe: (name: string) => `Güvenlik nedeniyle yönetici modu açılamaz: ortamda ${name} tanımlı.`,
+    elevateUnsafeUnknown: 'Güvenlik nedeniyle yönetici modu açılamaz: ortam denetlenemedi.',
   },
   suggestions: {
     heading: 'Öneriler',
@@ -475,6 +478,7 @@ export const tr = {
     other_account: 'Başka bir yönetici hesabıyla açıldın; görev kendi hesabından açılmalı.',
     schedule_failed: 'Zamanlanmış görev kaydedilemedi.',
     elevate_unavailable: elevateUnavailable,
+    elevate_unsafe_environment: 'Güvenlik nedeniyle yönetici modu açılamaz: ortamda tehlikeli bir değişken tanımlı.',
     internal: 'Beklenmeyen bir hata oluştu.',
   } as Record<string, string>,
 } as const

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from './bridge'
+import { elevateBlockedText } from './components/elevateBlocked'
 import { Apps } from './screens/Apps/Apps'
 import { History } from './screens/History/History'
 import DiskMap from './screens/DiskMap/DiskMap'
@@ -78,11 +79,17 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
     setScreen('diskmap')
   }
 
-  // Unknown until app.info answers: the elevate buttons stay disabled until then (F1).
-  const canElevate = info?.canElevate ?? false
+  // R34: the reason shown next to every elevate button. While app.info is unknown (or failed) the buttons work and the
+  // host refuses if it must.
+  const elevateBlocked = elevateBlockedText(info)
 
   function elevate() {
-    bridge.call('app.restartElevated').catch((e) => setError(errorText(e)))
+    bridge.call('app.restartElevated').catch((e) => {
+      setError(errorText(e))
+      // Refused for a reason the buttons can show (set since app.info answered, or app.info never answered): show it.
+      if (e instanceof BridgeError && (e.code === 'elevate_unsafe_environment' || e.code === 'elevate_unavailable'))
+        bridge.call<AppInfo>('app.info').then(setInfo, () => {})
+    })
   }
 
   return (
@@ -106,7 +113,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
           </div>
         )}
         <div key={screen} className={prefersReducedMotion() ? undefined : 'screen-enter'}>
-        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} canElevate={canElevate} onRescan={scan.start} />}
+        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} elevateBlocked={elevateBlocked} onRescan={scan.start} />}
         {screen === 'diskmap' && (
           <DiskMap
             bridge={bridge}
@@ -115,7 +122,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
             onInitialPathUsed={() => setDiskMapPath(null)}
           />
         )}
-        {screen === 'apps' && <Apps key={appsKey} bridge={bridge} uninstall={uninstall} canElevate={canElevate} onElevate={elevate} scanDoneCount={scanDoneCount} initialFilter={appsFilter} />}
+        {screen === 'apps' && <Apps key={appsKey} bridge={bridge} uninstall={uninstall} elevateBlocked={elevateBlocked} onElevate={elevate} scanDoneCount={scanDoneCount} initialFilter={appsFilter} />}
         {screen === 'history' && <History bridge={bridge} onOpenFolder={openFolderInDiskMap} />}
         {screen === 'settings' && <Settings bridge={bridge} />}
         </div>

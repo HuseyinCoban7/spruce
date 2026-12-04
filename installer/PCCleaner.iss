@@ -119,28 +119,61 @@ begin
   Result := Copy(S, First, Last - First + 1);
 end;
 
+{ R34: the variables ElevatedEnvironment.Switches / ElevatedEnvironment.CodePaths list, same names, same order (keep them
+  in step; InstallerScriptTests compares them). A switch is off only when blank or exactly 0. }
+procedure DangerousSwitches(var Names: TArrayOfString);
+begin
+  SetArrayLength(Names, 8);
+  Names[0] := 'CORECLR_ENABLE_PROFILING';
+  Names[1] := 'CORECLR_ENABLE_NOTIFICATION_PROFILERS';
+  Names[2] := 'COREHOST_TRACE';
+  Names[3] := 'DOTNET_HOST_TRACE';
+  Names[4] := 'DOTNET_EnableEventPipe';
+  Names[5] := 'COMPlus_EnableEventPipe';
+  Names[6] := 'DOTNET_DbgEnableMiniDump';
+  Names[7] := 'COMPlus_DbgEnableMiniDump';
+end;
+
+{ Any non-blank value counts. }
+procedure DangerousCodePaths(var Names: TArrayOfString);
+begin
+  SetArrayLength(Names, 6);
+  Names[0] := 'DOTNET_STARTUP_HOOKS';
+  Names[1] := 'DOTNET_ADDITIONAL_DEPS';
+  Names[2] := 'DOTNET_GCPath';
+  Names[3] := 'COMPlus_GCPath';
+  Names[4] := 'DOTNET_DiagnosticPorts';
+  Names[5] := 'COMPlus_DiagnosticPorts';
+end;
+
 { R32: the elevated uninstaller's environment comes partly from HKCU\Environment, which the user can write. A profiler is
   a native DLL that would load into the app as administrator before the app's own refusal could run, so the uninstaller
-  checks first. Same variables, order and rules as ElevatedEnvironment.FirstDangerous (keep them in step): a profiler
-  switch is off only when blank or exactly 0; any non-blank startup hook or extra dependencies count. '' when none. }
+  checks first, with the same rules as ElevatedEnvironment.FirstDangerous: the first switch that is set, else the first
+  code path that is set. '' when none. }
 function FirstDangerousVariable(): String;
 var
+  Switches, CodePaths: TArrayOfString;
   Value: String;
+  I: Integer;
 begin
   Result := '';
-  Value := TrimBlanks(GetEnv('CORECLR_ENABLE_PROFILING'));
-  if (Value <> '') and (Value <> '0') then
-    Result := 'CORECLR_ENABLE_PROFILING'
-  else
+  DangerousSwitches(Switches);
+  for I := 0 to GetArrayLength(Switches) - 1 do
   begin
-    Value := TrimBlanks(GetEnv('COR_ENABLE_PROFILING'));
+    Value := TrimBlanks(GetEnv(Switches[I]));
     if (Value <> '') and (Value <> '0') then
-      Result := 'COR_ENABLE_PROFILING'
-    else if TrimBlanks(GetEnv('DOTNET_STARTUP_HOOKS')) <> '' then
-      Result := 'DOTNET_STARTUP_HOOKS'
-    else if TrimBlanks(GetEnv('DOTNET_ADDITIONAL_DEPS')) <> '' then
-      Result := 'DOTNET_ADDITIONAL_DEPS';
+    begin
+      Result := Switches[I];
+      Exit;
+    end;
   end;
+  DangerousCodePaths(CodePaths);
+  for I := 0 to GetArrayLength(CodePaths) - 1 do
+    if TrimBlanks(GetEnv(CodePaths[I])) <> '' then
+    begin
+      Result := CodePaths[I];
+      Exit;
+    end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

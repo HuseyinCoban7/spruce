@@ -108,10 +108,13 @@ public class InstallerScriptTests
         var script = ReadScript();
         var check = Regex.Match(script, @"function FirstDangerousVariable\(\): String;.*?^end;", RegexOptions.Multiline | RegexOptions.Singleline).Value;
         Assert.NotEmpty(check);
-        foreach (var profiler in new[] { "CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING" })
-            Assert.Matches($@"Value := TrimBlanks\(GetEnv\('{profiler}'\)\);\s*if \(Value <> ''\) and \(Value <> '0'\) then", check);
-        foreach (var codePath in new[] { "DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS" })
-            Assert.Matches($@"if TrimBlanks\(GetEnv\('{codePath}'\)\) <> '' then", check);
+        // Switches: off only when blank or exactly 0; code paths: any non-blank value. The first one set is named.
+        Assert.Matches(new Regex(@"DangerousSwitches\(Switches\);\s*for I := 0 to GetArrayLength\(Switches\) - 1 do\s*begin\s*" +
+            @"Value := TrimBlanks\(GetEnv\(Switches\[I\]\)\);\s*if \(Value <> ''\) and \(Value <> '0'\) then\s*begin\s*" +
+            @"Result := Switches\[I\];\s*Exit;", RegexOptions.Singleline), check);
+        Assert.Matches(new Regex(@"DangerousCodePaths\(CodePaths\);\s*for I := 0 to GetArrayLength\(CodePaths\) - 1 do\s*" +
+            @"if TrimBlanks\(GetEnv\(CodePaths\[I\]\)\) <> '' then\s*begin\s*Result := CodePaths\[I\];\s*Exit;", RegexOptions.Singleline), check);
+        Assert.True(check.IndexOf("DangerousSwitches(", StringComparison.Ordinal) < check.IndexOf("DangerousCodePaths(", StringComparison.Ordinal));
 
         var body = Regex.Match(script, @"procedure CurUninstallStepChanged\(.*?^end;", RegexOptions.Multiline | RegexOptions.Singleline).Value;
         Assert.Matches(new Regex(
@@ -122,15 +125,24 @@ public class InstallerScriptTests
         Assert.Single(Regex.Matches(script, @"\{app\}\\PcCleaner\.App\.exe'\), Params"));
     }
 
-    // R32: the installer and the app judge the same variables the same way (ElevatedEnvironment.FirstDangerous).
-    [Fact]
-    public void Uninstall_DangerousVariables_MatchTheApp()
+    // R32, R34: the installer and the app judge the same variables, in the same order, the same way.
+    [Theory]
+    [InlineData("DangerousSwitches")]
+    [InlineData("DangerousCodePaths")]
+    public void Uninstall_DangerousVariables_MatchTheApp(string procedure)
     {
-        var check = Regex.Match(ReadScript(), @"function FirstDangerousVariable\(\): String;.*?^end;", RegexOptions.Multiline | RegexOptions.Singleline).Value;
-        var named = Regex.Matches(check, @"GetEnv\('([A-Z_]+)'\)").Select(m => m.Groups[1].Value).ToList();
-        Assert.Equal(["CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING", "DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS"], named);
-        foreach (var name in named)
-            Assert.Equal(name, ElevatedEnvironment.FirstDangerous(n => n == name ? "1" : null));
+        var expected = procedure == "DangerousSwitches" ? ElevatedEnvironment.Switches : ElevatedEnvironment.CodePaths;
+        var body = Regex.Match(ReadScript(), $@"^procedure {procedure}\(var Names: TArrayOfString\);.*?^end;",
+            RegexOptions.Multiline | RegexOptions.Singleline).Value;
+        Assert.NotEmpty(body);
+        Assert.Matches($@"SetArrayLength\(Names, {expected.Count}\);", body);
+        var names = Regex.Matches(body, @"Names\[(\d+)\] := '([A-Za-z0-9_]+)';").ToList();
+        Assert.Equal(Enumerable.Range(0, expected.Count).Select(i => i.ToString()), names.Select(m => m.Groups[1].Value));
+        Assert.Equal(expected, names.Select(m => m.Groups[2].Value));
+        // Every assignment in the procedure is one of those plain names.
+        Assert.Equal(names.Count, Regex.Matches(body, ":=").Count);
+        foreach (var name in expected)
+            Assert.Equal(name, ElevatedEnvironment.FirstDangerous(n => n.Equals(name, StringComparison.OrdinalIgnoreCase) ? "1" : null));
     }
 
     // Spec §6.6: the old per-user install (same AppId, under HKCU) is removed silently, as the user it belongs to.

@@ -1,6 +1,7 @@
 import type { JSX } from 'react'
 import type { AppInfo } from '../types'
 import { ElevateButton } from '../components/ElevateButton'
+import { elevateBlockedText } from '../components/elevateBlocked'
 import { tr } from '../strings/tr'
 import { AppsIcon, BoltIcon, ClockIcon, DonutIcon, GearIcon, SparkleIcon } from './icons'
 
@@ -73,7 +74,7 @@ export function Sidebar(props: {
           <span className="drive-text">{tr.shell.infoLoading}</span>
         )}
         {info && !info.isElevated && (
-          <ElevateButton canElevate={info.canElevate} onElevate={onElevate} className="elevate" title={tr.shell.elevateHint}>
+          <ElevateButton blocked={elevateBlockedText(info)} onElevate={onElevate} className="elevate" title={tr.shell.elevateHint}>
             <BoltIcon />
             <span className="nav-label">{tr.shell.elevate}</span>
           </ElevateButton>

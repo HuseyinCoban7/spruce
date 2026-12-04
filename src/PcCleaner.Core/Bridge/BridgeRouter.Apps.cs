@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using PcCleaner.Core.Apps;
+using PcCleaner.Core.Hosting;
 using PcCleaner.Core.Safety;
 
 namespace PcCleaner.Core.Bridge;
@@ -12,6 +13,10 @@ public sealed partial class BridgeRouter
 
     private UninstallService Apps() => _apps ?? throw new BridgeException("internal", "Uninstall service not configured");
 
+    /// <summary>Why this copy must not be relaunched elevated (app.info <c>elevateBlocked</c>), or <c>(null, null)</c>.</summary>
+    private (string? Reason, string? Variable) ElevateBlocked() =>
+        ElevatedEnvironment.CheckElevation(_host.CanElevate, _host.ElevatedEnvironmentBlock);
+
     private object RestartElevated()
     {
         // F1: a copy the user can change (development build, per-user install) is never elevated; the UI says so up front.
@@ -20,6 +25,12 @@ public sealed partial class BridgeRouter
         if (_apps?.IsWaiting == true) throw new BridgeException("uninstall_busy", "An uninstall is in progress");
         lock (_stateGate)
             if (_cleaning || _emptying || _leftoverCleaning) throw new BridgeException("clean_busy", "A clean is running");
+        // R34: judged again right before the start, on the environment the elevated copy would get now (the user may have
+        // set a variable since app.info): a profiler or startup hook there would run as administrator before any check of
+        // the elevated copy's own.
+        if (ElevateBlocked() is (ElevatedEnvironment.UnsafeEnvironment, var variable))
+            throw new BridgeException("elevate_unsafe_environment",
+                variable is null ? "The elevated environment could not be checked" : $"{variable} is set in the elevated environment");
         return new { accepted = _host.RestartElevated() };
     }
 

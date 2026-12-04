@@ -100,6 +100,32 @@ test('elevate button in the sidebar asks the host to restart as administrator', 
   await waitFor(() => expect(fake.callsTo('app.restartElevated')).toBe(1))
 })
 
+test('R34: unsafe environment disables the elevate button with the variable named', async () => {
+  setup({ 'app.info': () => ({ ...INFO, isElevated: false, elevateBlocked: 'unsafeEnvironment', elevateBlockedVariable: 'CORECLR_ENABLE_PROFILING' }) })
+  const btn = await screen.findByRole('button', { name: tr.shell.elevate })
+  const text = 'Güvenlik nedeniyle yönetici modu açılamaz: ortamda CORECLR_ENABLE_PROFILING tanımlı.'
+  expect(btn).toBeDisabled()
+  expect(btn).toHaveAccessibleDescription(text)
+  expect(tr.shell.elevateUnsafe('CORECLR_ENABLE_PROFILING')).toBe(text)
+})
+
+test('R34: a relaunch the host refuses shows the error and the reason from a fresh app.info', async () => {
+  const user = userEvent.setup()
+  let infos = 0
+  const fake = setup({
+    'app.info': () =>
+      ++infos === 1 || infos === 2 // StrictMode runs the first effect twice
+        ? { ...INFO, isElevated: false, elevateBlocked: null, elevateBlockedVariable: null }
+        : { ...INFO, isElevated: false, elevateBlocked: 'unsafeEnvironment', elevateBlockedVariable: 'DOTNET_STARTUP_HOOKS' },
+    'app.restartElevated': () => new BridgeError('elevate_unsafe_environment', 'set'),
+  })
+  await user.click(await screen.findByRole('button', { name: tr.shell.elevate }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(tr.error.elevate_unsafe_environment)
+  await waitFor(() => expect(screen.getByRole('button', { name: tr.shell.elevate })).toBeDisabled())
+  expect(screen.getByRole('button', { name: tr.shell.elevate })).toHaveAccessibleDescription(tr.shell.elevateUnsafe('DOTNET_STARTUP_HOOKS'))
+  expect(fake.callsTo('app.restartElevated')).toBe(1)
+})
+
 const SET = {
   computing: false,
   generation: 1,

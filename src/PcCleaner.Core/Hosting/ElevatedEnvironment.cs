@@ -16,28 +16,107 @@ public static class ElevatedEnvironment
         "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE", "WEBVIEW2_PIPE_FOR_SCRIPT_DEBUGGER",
     ];
 
-    /// <summary>Profiler switches: the runtime reads them as numbers, so <c>01</c> or <c>0x1</c> turn a profiler on too.</summary>
-    private static readonly string[] ProfilerSwitches = ["CORECLR_ENABLE_PROFILING", "COR_ENABLE_PROFILING"];
-
     /// <summary>
-    /// Any non-blank value loads foreign code: a startup hook or extra dependencies. <c>DOTNET_ROOT*</c> is not listed
-    /// (R28): the installed app is self-contained and carries its own runtime, so those variables do not reach it.
+    /// Switches the runtime or its host reads as numbers (so <c>01</c> or <c>0x1</c> turn them on too): a profiler, notification
+    /// profilers, host tracing (written to a file the user names), EventPipe output files, crash dumps written as the process.
+    /// One is off only when blank or exactly <c>0</c> after trimming. <c>COR_ENABLE_PROFILING</c> is not listed (R34): .NET
+    /// (Core) never reads it, and .NET Framework monitoring agents set it machine-wide. The uninstaller (installer\PCCleaner.iss,
+    /// <c>DangerousSwitches</c>) holds the same names in the same order: keep them in step.
     /// </summary>
-    private static readonly string[] CodePathVars = ["DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS"];
+    public static IReadOnlyList<string> Switches { get; } =
+    [
+        "CORECLR_ENABLE_PROFILING", "CORECLR_ENABLE_NOTIFICATION_PROFILERS", "COREHOST_TRACE", "DOTNET_HOST_TRACE",
+        "DOTNET_EnableEventPipe", "COMPlus_EnableEventPipe", "DOTNET_DbgEnableMiniDump", "COMPlus_DbgEnableMiniDump",
+    ];
 
     /// <summary>
-    /// The first variable that loads foreign code into a .NET process (a profiler, a startup hook, extra dependencies),
-    /// or null. They act before managed code runs, so the elevated copy can only refuse to go on. A profiler switch is off
-    /// only when it is blank or exactly <c>0</c> after trimming. The uninstaller (<c>FirstDangerousVariable</c> in
-    /// installer\PCCleaner.iss, R32) applies the same rules to the same variables in the same order: keep them in step.
+    /// Any non-blank value loads foreign code or opens a way in: a startup hook, extra dependencies, another garbage collector
+    /// DLL, a diagnostic port. <c>DOTNET_ROOT*</c> is not listed (R28): the installed app is self-contained and carries its own
+    /// runtime, so those variables do not reach it. The uninstaller (<c>DangerousCodePaths</c>) holds the same names in the
+    /// same order: keep them in step.
+    /// </summary>
+    public static IReadOnlyList<string> CodePaths { get; } =
+    [
+        "DOTNET_STARTUP_HOOKS", "DOTNET_ADDITIONAL_DEPS", "DOTNET_GCPath", "COMPlus_GCPath", "DOTNET_DiagnosticPorts",
+        "COMPlus_DiagnosticPorts",
+    ];
+
+    /// <summary>
+    /// The first variable (<see cref="Switches"/>, then <see cref="CodePaths"/>) that would load foreign code into a .NET
+    /// process or make it write where the user says, or null. These act while the runtime starts, before any of the app's
+    /// own code runs: when the elevated copy sees one and refuses, a profiler or hook has already run as administrator. The
+    /// refusal is only a last line; the protection is the check before the relaunch (<see cref="CheckElevation"/>, done by the
+    /// normal copy on the environment the elevated copy will get) and, for the uninstaller's cleanup, the same check in
+    /// installer\PCCleaner.iss (<c>FirstDangerousVariable</c>, R32) before it starts the app.
     /// </summary>
     public static string? FirstDangerous(Func<string, string?> getEnv)
     {
-        foreach (var name in ProfilerSwitches)
-            if (TrimBlanks(getEnv(name)) is { Length: > 0 } v && v != "0") return name;
-        foreach (var name in CodePathVars)
-            if (TrimBlanks(getEnv(name)).Length > 0) return name;
+        foreach (var name in Switches)
+            if (IsDangerous(name, getEnv(name))) return name;
+        foreach (var name in CodePaths)
+            if (IsDangerous(name, getEnv(name))) return name;
         return null;
+    }
+
+    /// <summary>Whether <paramref name="value"/> of the listed variable <paramref name="name"/> counts as set (case ignored).</summary>
+    private static bool IsDangerous(string name, string? value)
+    {
+        var v = TrimBlanks(value);
+        if (v.Length == 0) return false;
+        return !Switches.Contains(name, StringComparer.OrdinalIgnoreCase) || v != "0";
+    }
+
+    /// <summary>
+    /// Like <see cref="FirstDangerous"/>, over the entries of an environment block (<see cref="ParseBlock"/>). A name listed
+    /// twice counts as set when any of its values does.
+    /// </summary>
+    public static string? FirstDangerousIn(IReadOnlyList<KeyValuePair<string, string>> entries)
+    {
+        foreach (var name in Switches.Concat(CodePaths))
+            if (entries.Any(e => e.Key.Equals(name, StringComparison.OrdinalIgnoreCase) && IsDangerous(name, e.Value))) return name;
+        return null;
+    }
+
+    /// <summary>
+    /// The entries of a Windows environment block (<c>name=value\0name=value\0\0</c>, as <c>CreateEnvironmentBlock</c> gives
+    /// it), in order. Parsing stops at the first empty entry. The name ends at the first <c>=</c> after its first character
+    /// (so the hidden <c>=C:=C:\x</c> entries keep their name); an entry without one is skipped.
+    /// </summary>
+    public static IReadOnlyList<KeyValuePair<string, string>> ParseBlock(string block)
+    {
+        var entries = new List<KeyValuePair<string, string>>();
+        var start = 0;
+        while (start < block.Length)
+        {
+            var end = block.IndexOf('\0', start);
+            if (end < 0) end = block.Length;
+            if (end == start) break;
+            var entry = block[start..end];
+            var eq = entry.IndexOf('=', 1);
+            if (eq > 0) entries.Add(new(entry[..eq], entry[(eq + 1)..]));
+            start = end + 1;
+        }
+        return entries;
+    }
+
+    public const string NotInstalled = "notInstalled";
+    public const string UnsafeEnvironment = "unsafeEnvironment";
+
+    /// <summary>
+    /// Why this copy must not be relaunched elevated, or <c>(null, null)</c> when it may (spec §2.5 F1, R34):
+    /// <see cref="NotInstalled"/> when it is not the Program Files install; <see cref="UnsafeEnvironment"/> when the
+    /// environment the elevated copy would get (<paramref name="elevatedBlock"/>: built from the registry, user-writable
+    /// <c>HKCU\Environment</c> included) sets one of the variables <see cref="FirstDangerous"/> knows, named in
+    /// <c>Variable</c>. A block that cannot be read (null, or the reader throws) is unsafe too, with no name.
+    /// </summary>
+    public static (string? Reason, string? Variable) CheckElevation(bool installed, Func<string?> elevatedBlock)
+    {
+        if (!installed) return (NotInstalled, null);
+        string? block;
+        try { block = elevatedBlock(); }
+        catch (Exception) { block = null; }
+        if (block is null) return (UnsafeEnvironment, null);
+        return FirstDangerousIn(ParseBlock(block)) is { } name ? (UnsafeEnvironment, name) : (null, null);
     }
 
     /// <summary>The characters trimmed as blank: space, tab, LF, VT, FF, CR (what the installer's Pascal check can match).</summary>

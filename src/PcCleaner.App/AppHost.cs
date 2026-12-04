@@ -45,9 +45,17 @@ public sealed class AppHost(string? originalSid) : IAppHost
     public bool CanElevate =>
         InstallLocation.IsProtected(Environment.ProcessPath, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
 
+    /// <summary>
+    /// Built fresh for this account (<see cref="NativeMethods.FreshEnvironmentBlock"/>): the elevated copy does not inherit
+    /// this process's environment, UAC gives it one rebuilt from the registry, user-writable <c>HKCU\Environment</c> included.
+    /// </summary>
+    public string? ElevatedEnvironmentBlock() => NativeMethods.FreshEnvironmentBlock();
+
     public bool RestartElevated()
     {
-        if (!CanElevate) return false;
+        // R34: the last check before the start. A profiler or startup hook in the elevated copy's environment would run as
+        // administrator before that copy's own refusal (App.ScrubElevatedEnvironment) could act.
+        if (ElevatedEnvironment.CheckElevation(CanElevate, ElevatedEnvironmentBlock).Reason is not null) return false;
         try
         {
             // The elevated instance compares its own account with this one (IsOtherAccount).

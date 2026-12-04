@@ -30,12 +30,12 @@ export function Apps(props: {
   bridge?: Bridge
   uninstall: UninstallApi
   /** False outside Program Files: restart-as-administrator buttons are disabled with the reason (F1). */
-  canElevate: boolean
+  elevateBlocked: string | null
   onElevate(): void
   scanDoneCount: number
   initialFilter?: Filter
 }) {
-  const { bridge = defaultBridge, uninstall, canElevate, onElevate, scanDoneCount, initialFilter } = props
+  const { bridge = defaultBridge, uninstall, elevateBlocked, onElevate, scanDoneCount, initialFilter } = props
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   // Icons come after the list, tagged with the list generation they belong to.
   const [icons, setIcons] = useState<{
@@ -166,7 +166,7 @@ export function Apps(props: {
   if (uninstall.state.phase !== 'idle') {
     return (
       <main className="screen apps">
-        <UninstallFlow bridge={bridge} uninstall={uninstall} elevated={loaded?.result.elevated ?? false} canElevate={canElevate} icons={iconById} onElevate={onElevate} />
+        <UninstallFlow bridge={bridge} uninstall={uninstall} elevated={loaded?.result.elevated ?? false} elevateBlocked={elevateBlocked} icons={iconById} onElevate={onElevate} />
       </main>
     )
   }
@@ -273,7 +273,7 @@ export function Apps(props: {
               now={now}
               onBack={closePanel}
               onUninstall={uninstall.begin}
-              canElevate={canElevate}
+              elevateBlocked={elevateBlocked}
               onElevate={onElevate}
               onOpen={(a) => void openInExplorer(a.id)}
             />

@@ -135,8 +135,10 @@ public sealed partial class BridgeRouter
     private object AppInfo()
     {
         var (free, total) = _host.GetVolumeSpace(_scanRoot);
-        return new { isElevated = _host.IsElevated, canElevate = _host.CanElevate, volume = _scanRoot, freeBytes = free, totalBytes = total, historyReset = HistoryReset(),
-            startScreen = _startScreen };
+        // R34: the reason is shown next to every elevate button; the variable's name only, never its value.
+        var (elevateBlocked, elevateBlockedVariable) = ElevateBlocked();
+        return new { isElevated = _host.IsElevated, canElevate = _host.CanElevate, elevateBlocked, elevateBlockedVariable,
+            volume = _scanRoot, freeBytes = free, totalBytes = total, historyReset = HistoryReset(), startScreen = _startScreen };
     }
 
     /// <summary>Asks the UI to open <paramref name="screen"/> (null: stay where it is); sent when a later launch is forwarded here.</summary>

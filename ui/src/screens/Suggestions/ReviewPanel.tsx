@@ -19,11 +19,11 @@ interface Props {
   /** Restarts the app elevated (the shell's "Hızlı tarama" flow); without it the admin hint has no button. */
   onElevate?(): void
   /** False outside Program Files (or unknown): the restart button is disabled with the reason (F1). */
-  canElevate?: boolean
+  elevateBlocked?: string | null
 }
 
 /** Right-hand sheet listing one category's items with their reasons; ticks feed the shared selection. */
-export function ReviewPanel({ category, items, selected, onToggle, onClose, onOpenInExplorer, onElevate, canElevate = false }: Props) {
+export function ReviewPanel({ category, items, selected, onToggle, onClose, onOpenInExplorer, onElevate, elevateBlocked = tr.shell.elevateUnavailable }: Props) {
   const id = useId()
   const sheetRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -124,7 +124,7 @@ export function ReviewPanel({ category, items, selected, onToggle, onClose, onOp
                     <div className="sg-note">
                       <span>{tr.review.adminHint}</span>
                       {onElevate && (
-                        <ElevateButton canElevate={canElevate} onElevate={onElevate} className="ghost small">
+                        <ElevateButton blocked={elevateBlocked} onElevate={onElevate} className="ghost small">
                           {tr.review.restartElevated}
                         </ElevateButton>
                       )}

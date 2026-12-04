@@ -10,6 +10,10 @@ public sealed class FakeAppHost : IAppHost
     public bool RestartResult { get; init; } = true;
     public int RestartCalls { get; private set; }
     public bool RestartElevated() { RestartCalls++; return RestartResult; }
+    /// <summary>What <see cref="ElevatedEnvironmentBlock"/> answers: a harmless block by default, never the real one.</summary>
+    public string? EnvironmentBlock { get; set; } = "Path=C:\\Windows\0\0";
+    public int EnvironmentBlockReads { get; private set; }
+    public string? ElevatedEnvironmentBlock() { EnvironmentBlockReads++; return EnvironmentBlock; }
     public bool ThrowOnVolume { get; init; }
     /// <summary>When set, <see cref="GetVolumeSpace"/> blocks until it is signalled.</summary>
     public ManualResetEventSlim? VolumeGate { get; init; }

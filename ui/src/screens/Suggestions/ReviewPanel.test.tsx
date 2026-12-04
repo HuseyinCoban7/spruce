@@ -49,7 +49,7 @@ test('Windows Temp without elevation: admin tag, unknown size, restart hint; nev
       onToggle={vi.fn()}
       onClose={vi.fn()}
       onOpenInExplorer={vi.fn()}
-      canElevate
+      elevateBlocked={null}
       onElevate={onElevate}
     />,
   )
@@ -79,7 +79,7 @@ test('restart hint disabled with explanation when canElevate false', async () =>
       onToggle={vi.fn()}
       onClose={vi.fn()}
       onOpenInExplorer={vi.fn()}
-      canElevate={false}
+      elevateBlocked={tr.shell.elevateUnavailable}
       onElevate={onElevate}
     />,
   )

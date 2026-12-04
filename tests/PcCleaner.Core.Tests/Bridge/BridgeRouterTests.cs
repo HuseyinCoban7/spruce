@@ -342,6 +342,62 @@ public class BridgeRouterTests : IDisposable
         Assert.Equal(0, m.Host.RestartCalls);
     }
 
+    private const string ProfilerBlock = "Path=C:\\Windows\0CORECLR_ENABLE_PROFILING=1\0CORECLR_PROFILER_PATH=C:\\secret\\p.dll\0\0";
+
+    // R34 (a): the environment the elevated copy would get is judged before the relaunch is offered.
+    [Fact]
+    public async Task AppInfo_ReportsWhyElevationIsBlocked()
+    {
+        var ok = Result(await R().HandleAsync(Req("app.info", null)));
+        Assert.Equal(JsonValueKind.Null, ok.GetProperty("elevateBlocked").ValueKind);
+        Assert.Equal(JsonValueKind.Null, ok.GetProperty("elevateBlockedVariable").ValueKind);
+
+        var dev = Result(await Make(host: new FakeAppHost { IsElevated = false, CanElevate = false }).Router.HandleAsync(Req("app.info", null)));
+        Assert.Equal("notInstalled", dev.GetProperty("elevateBlocked").GetString());
+        Assert.Equal(JsonValueKind.Null, dev.GetProperty("elevateBlockedVariable").ValueKind);
+
+        var unsafeJson = await Make(host: new FakeAppHost { IsElevated = false, EnvironmentBlock = ProfilerBlock }).Router.HandleAsync(Req("app.info", null));
+        var unsafeInfo = Result(unsafeJson);
+        Assert.Equal("unsafeEnvironment", unsafeInfo.GetProperty("elevateBlocked").GetString());
+        Assert.Equal("CORECLR_ENABLE_PROFILING", unsafeInfo.GetProperty("elevateBlockedVariable").GetString());
+        // Only the name: never a value from the user's environment.
+        Assert.DoesNotContain("secret", unsafeJson);
+        Assert.True(unsafeInfo.GetProperty("canElevate").GetBoolean());
+
+        var unreadable = Result(await Make(host: new FakeAppHost { IsElevated = false, EnvironmentBlock = null }).Router.HandleAsync(Req("app.info", null)));
+        Assert.Equal("unsafeEnvironment", unreadable.GetProperty("elevateBlocked").GetString());
+        Assert.Equal(JsonValueKind.Null, unreadable.GetProperty("elevateBlockedVariable").ValueKind);
+    }
+
+    [Fact]
+    public async Task RestartElevated_UnsafeEnvironment_RefusedWithoutStarting()
+    {
+        var m = Make(host: new FakeAppHost { IsElevated = false, EnvironmentBlock = ProfilerBlock });
+        var reply = await m.Router.HandleAsync(Req("app.restartElevated", null));
+        Assert.Equal("elevate_unsafe_environment", ErrCode(reply));
+        Assert.DoesNotContain("secret", reply);
+        Assert.Equal(0, m.Host.RestartCalls);
+
+        m.Host.EnvironmentBlock = null; // cannot be built: refused too
+        Assert.Equal("elevate_unsafe_environment", ErrCode(await m.Router.HandleAsync(Req("app.restartElevated", null))));
+        Assert.Equal(0, m.Host.RestartCalls);
+    }
+
+    [Fact]
+    public async Task RestartElevated_ChecksTheEnvironmentAgainAtTheStart()
+    {
+        // app.info said yes; the user set a profiler afterwards (HKCU\Environment): the relaunch itself is refused.
+        var m = Make(host: new FakeAppHost { IsElevated = false });
+        Assert.Equal(JsonValueKind.Null, Result(await m.Router.HandleAsync(Req("app.info", null))).GetProperty("elevateBlocked").ValueKind);
+        m.Host.EnvironmentBlock = ProfilerBlock;
+        Assert.Equal("elevate_unsafe_environment", ErrCode(await m.Router.HandleAsync(Req("app.restartElevated", null))));
+        Assert.Equal(0, m.Host.RestartCalls);
+
+        m.Host.EnvironmentBlock = "Path=C:\\Windows\0\0";
+        Assert.True(Result(await m.Router.HandleAsync(Req("app.restartElevated", null))).GetProperty("accepted").GetBoolean());
+        Assert.Equal(1, m.Host.RestartCalls);
+    }
+
     [Fact]
     public async Task ProtectionAddAndList_RoundTrip()
     {

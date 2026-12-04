@@ -51,7 +51,7 @@ export function UninstallFlow({
   bridge,
   uninstall,
   elevated,
-  canElevate,
+  elevateBlocked,
   icons = {},
   onElevate,
 }: {
@@ -59,7 +59,7 @@ export function UninstallFlow({
   uninstall: UninstallApi
   elevated: boolean
   /** False outside Program Files: elevate buttons are disabled with the reason (F1). */
-  canElevate: boolean
+  elevateBlocked: string | null
   icons?: Record<string, string>
   onElevate(): void
 }) {
@@ -192,7 +192,7 @@ export function UninstallFlow({
           <p>{(tr.uninstall.ended[state.outcome] ?? tr.uninstall.ended.Failed)(state.app.name)}</p>
           <div className="ap-actions">
             {state.outcome === 'NeedsAdmin' && !elevated && (
-              <ElevateButton canElevate={canElevate} onElevate={onElevate} className="primary">
+              <ElevateButton blocked={elevateBlocked} onElevate={onElevate} className="primary">
                 {tr.apps.elevate}
               </ElevateButton>
             )}
@@ -271,7 +271,7 @@ export function UninstallFlow({
           {adminLocked && (
             <div className="sg-note">
               <span>{tr.review.adminHint}</span>
-              <ElevateButton canElevate={canElevate} onElevate={onElevate} className="ghost small">
+              <ElevateButton blocked={elevateBlocked} onElevate={onElevate} className="ghost small">
                 {tr.review.restartElevated}
               </ElevateButton>
             </div>

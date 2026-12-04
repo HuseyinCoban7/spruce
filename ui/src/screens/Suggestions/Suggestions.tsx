@@ -38,11 +38,11 @@ interface Props {
   /** Starts a new disk scan (the shell's useScan). */
   onRescan(): void
   /** False outside Program Files: restart-as-administrator buttons are disabled with the reason (F1). */
-  canElevate: boolean
+  elevateBlocked: string | null
 }
 
 /** Home screen: what can be cleaned safely, why, and the confirm → progress → result clean flow. */
-export function Suggestions({ bridge, scan, clean, onRescan, canElevate }: Props): JSX.Element {
+export function Suggestions({ bridge, scan, clean, onRescan, elevateBlocked }: Props): JSX.Element {
   const [status, setStatus] = useState<Status>('loading')
   const [set, setSet] = useState<SuggestionSet | null>(null)
   const [selection, setSelection] = useState<Selection>({ generation: -1, ids: new Set() })
@@ -437,7 +437,7 @@ export function Suggestions({ bridge, scan, clean, onRescan, canElevate }: Props
           onClose={closeReview}
           onOpenInExplorer={openInExplorer}
           onElevate={elevate}
-          canElevate={canElevate}
+          elevateBlocked={elevateBlocked}
         />
       )}
 

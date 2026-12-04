@@ -19,7 +19,7 @@ afterEach(() => vi.useRealTimers())
 function setup(
   apps = APPS,
   extra: Record<string, (p: any) => unknown> = {}, // eslint-disable-line @typescript-eslint/no-explicit-any
-  opts: { elevated?: boolean; scanDoneCount?: number; canElevate?: boolean } = {},
+  opts: { elevated?: boolean; scanDoneCount?: number; elevateBlocked?: string | null } = {},
 ) {
   const fake = fakeBridge({
     'apps.list': () => listResult(apps, { elevated: opts.elevated ?? false }),
@@ -30,7 +30,7 @@ function setup(
   const uninstall: UninstallApi = idleUninstall()
   const onElevate = vi.fn()
   const ui = (count: number) => (
-    <Apps bridge={fake.bridge} uninstall={uninstall} canElevate={opts.canElevate ?? true} onElevate={onElevate} scanDoneCount={count} />
+    <Apps bridge={fake.bridge} uninstall={uninstall} elevateBlocked={opts.elevateBlocked ?? null} onElevate={onElevate} scanDoneCount={count} />
   )
   const view = render(ui(opts.scanDoneCount ?? 0))
   return {
@@ -151,7 +151,7 @@ describe('Apps screen', () => {
       ...idleUninstall(),
       state: { phase: 'confirm', app: DISCORD },
     }
-    const { container } = render(<Apps bridge={fake.bridge} uninstall={flow} canElevate onElevate={vi.fn()} scanDoneCount={0} />)
+    const { container } = render(<Apps bridge={fake.bridge} uninstall={flow} elevateBlocked={null} onElevate={vi.fn()} scanDoneCount={0} />)
     await waitFor(() => expect(container.querySelector('img.ap-ico.large')).toHaveAttribute('src', PNG('AAA')))
   })
 
@@ -280,7 +280,7 @@ describe('Apps screen', () => {
 
   test('elevate button disabled with explanation when canElevate false', async () => {
     // F1 (R27): every restart-as-administrator entry point, not only the sidebar's.
-    const { user, onElevate } = setup(APPS, {}, { canElevate: false })
+    const { user, onElevate } = setup(APPS, {}, { elevateBlocked: tr.shell.elevateUnavailable })
     await select(user, '7-Zip')
     const btn = within(panel()).getByRole('button', { name: tr.apps.elevate })
     expect(btn).toBeDisabled()
@@ -366,7 +366,7 @@ describe('Apps screen', () => {
         step: 'Uninstaller',
       },
     }
-    const ui = (u: UninstallApi, n: number) => <Apps bridge={fake.bridge} uninstall={u} canElevate onElevate={vi.fn()} scanDoneCount={n} />
+    const ui = (u: UninstallApi, n: number) => <Apps bridge={fake.bridge} uninstall={u} elevateBlocked={null} onElevate={vi.fn()} scanDoneCount={n} />
     const view = render(ui(idle, 0))
     await screen.findByRole('list', { name: tr.apps.listLabel })
 
