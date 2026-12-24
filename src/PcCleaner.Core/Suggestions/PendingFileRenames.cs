@@ -12,6 +12,7 @@ namespace PcCleaner.Core.Suggestions;
 public static class PendingFileRenames
 {
     private const string SessionManager = @"SYSTEM\CurrentControlSet\Control\Session Manager";
+    private const int MaxLinks = 32;
     private static readonly string[] ValueNames = ["PendingFileRenameOperations", "PendingFileRenameOperations2"];
 
     /// <summary>
@@ -39,10 +40,12 @@ public static class PendingFileRenames
     /// <summary>
     /// Every non-empty source / target as a normalized drive-letter path, resolved (links followed and 8.3 segments
     /// expanded in the existing part). The NT prefix <c>\??\</c> (or <c>\\?\</c>) and the replace-flag <c>!</c> are stripped. Null when any
-    /// entry cannot be placed on a drive letter (volume GUID, device or UNC path, relative): it could name a Windows
+    /// entry cannot be placed on a local drive letter (volume GUID, device or UNC path, relative, or a link to one): it could name a Windows
     /// Temp entry the caller cannot compare against, so the caller offers nothing.
     /// </summary>
-    public static IReadOnlyList<string>? ToPaths(IEnumerable<string?> raw)
+    public static IReadOnlyList<string>? ToPaths(IEnumerable<string?> raw) => ToPaths(raw, null);
+
+    internal static IReadOnlyList<string>? ToPaths(IEnumerable<string?> raw, Func<string, string?>? linkTarget)
     {
         var result = new List<string>();
         foreach (var s in raw)
@@ -55,7 +58,8 @@ public static class PendingFileRenames
             string normalized;
             try { normalized = PathUtil.Normalize(p); }
             catch (Exception) { return null; }
-            result.Add(LongForm(normalized));
+            if (LongForm(normalized, linkTarget ?? ReadLinkTarget) is not { } real) return null;
+            result.Add(real);
         }
         return result;
     }
@@ -64,28 +68,68 @@ public static class PendingFileRenames
         p.Length >= 3 && char.IsAsciiLetter(p[0]) && p[1] == ':' && p[2] == '\\';
 
     /// <summary>
-    /// The path with its deepest existing ancestor replaced by where it really lands (junctions / symlinks followed and
-    /// 8.3 segments expanded, via the handle's final path; the long-name expansion alone when it cannot be opened); the
-    /// rest (not on disk, so it can be neither a link nor a short name) is kept as written.
+    /// Where the path really lands: links in its existing part are followed one at a time and 8.3 segments expanded; the
+    /// rest (not on disk, so it can be neither a link nor a short name) is kept as written. Each target is looked at
+    /// before anything behind it is opened: this runs as administrator, and opening a link to another computer would sign
+    /// in there. Null when a target is not on a local drive letter, cannot be read, or the links form a loop.
     /// </summary>
-    private static string LongForm(string path)
+    private static string? LongForm(string path, Func<string, string?> linkTarget)
     {
-        var rest = new Stack<string>();
-        for (var current = path; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+        for (var hops = 0; hops <= MaxLinks; hops++)
         {
-            string? resolved = null;
-            try { resolved = NoFollowFs.ResolvedPath(current) ?? NoFollowFs.LongPath(current); }
-            catch (Exception) { /* not resolvable */ }
-            if (resolved is not null && Path.IsPathFullyQualified(resolved))
+            if (IsNetworkDrive(path)) return null;
+            var current = Path.GetPathRoot(path)!;
+            var segments = path[current.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            string? redirected = null;
+            var i = 0;
+            for (; i < segments.Length; i++)
             {
-                var full = PathUtil.Normalize(resolved);
-                while (rest.Count > 0) full = Path.Combine(full, rest.Pop());
-                return full;
+                var next = Path.Combine(current, segments[i]);
+                string? target;
+                bool reparse;
+                try
+                {
+                    target = linkTarget(next);
+                    reparse = target is null && (File.GetAttributes(next) & FileAttributes.ReparsePoint) != 0;
+                }
+                catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { break; }
+                catch (Exception) { return null; }
+
+                if (target is not null)
+                {
+                    if (LocalTarget(target, current) is not { } local) return null;
+                    redirected = Path.Combine([local, .. segments[(i + 1)..]]);
+                    break;
+                }
+                // Neither a symlink nor a junction (a mounted volume, a cloud file): always on this computer.
+                current = reparse ? NoFollowFs.ResolvedPath(next) ?? next : next;
             }
-            var name = Path.GetFileName(current);
-            if (string.IsNullOrEmpty(name)) break; // reached the drive root
-            rest.Push(name);
+            if (redirected is not null)
+            {
+                path = PathUtil.Normalize(redirected);
+                continue;
+            }
+            return Path.Combine([NoFollowFs.LongPath(current) ?? current, .. segments[i..]]);
         }
-        return path;
+        return null;
+    }
+
+    /// <summary>The immediate target of a symlink or junction, read without opening it; null for anything else.</summary>
+    private static string? ReadLinkTarget(string path) =>
+        (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0 ? null : new DirectoryInfo(path).LinkTarget;
+
+    /// <summary>The target as a drive-letter path, or null when it is (or may be) on another computer or a raw device.</summary>
+    private static string? LocalTarget(string target, string linkFolder)
+    {
+        if (target.StartsWith(@"\??\", StringComparison.Ordinal) || target.StartsWith(@"\\?\", StringComparison.Ordinal)) target = target[4..];
+        if (IsDriveLetterPath(target)) return target;
+        if (target.StartsWith('\\') || target.Contains(':') || target.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase)) return null;
+        return Path.GetFullPath(target, linkFolder);
+    }
+
+    private static bool IsNetworkDrive(string path)
+    {
+        try { return new DriveInfo(path[..1]).DriveType == DriveType.Network; }
+        catch (Exception) { return true; }
     }
 }

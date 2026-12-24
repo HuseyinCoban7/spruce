@@ -73,4 +73,16 @@ public class ProgramMatcherTests
     [Fact]
     public void Tokens_SymbolsSeparate_NoDuplicates() =>
         Assert.Equal(["adobe", "acrobat"], ProgramMatcher.Tokens("Adobe® Acrobat Adobe"));
+
+    [Theory]
+    [InlineData("Link2EA")]
+    [InlineData("EA Desktop")]
+    [InlineData("Origin")]
+    public void IsInstalled_FolderNamedUnlikeItsProgram_IsKnownByItsPublisher(string folder)
+    {
+        var ea = new InstalledProgram("EA app", "Electronic Arts", @"C:\Program Files\Electronic Arts\EA Desktop");
+        var other = new InstalledProgram("Zoom", "Zoom Video Communications", null);
+        Assert.True(ProgramMatcher.IsInstalled(folder, @"C:\ProgramData\" + folder, [other, ea]));
+        Assert.False(ProgramMatcher.IsInstalled(folder, @"C:\ProgramData\" + folder, [other]));
+    }
 }

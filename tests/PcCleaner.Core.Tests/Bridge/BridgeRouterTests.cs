@@ -554,4 +554,59 @@ public class BridgeRouterTests : IDisposable
             Assert.Equal(@"C:\x0", d.GetProperty("currentPath").GetString());
         }
     }
+
+    /// <summary>Scans until it is cancelled.</summary>
+    private sealed class EndlessScanner : IDiskScanner
+    {
+        public string Name => "endless";
+        public async Task<ScanResult> ScanAsync(string rootPath, IProgress<ScanProgress>? progress, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    [Fact]
+    public async Task ScanCancel_StopsTheScan_KeepsTheLastResult_AndAllowsANewScan()
+    {
+        var scanners = new Queue<IDiskScanner>([new FakeScanner(), new EndlessScanner(), new FakeScanner()]);
+        var m = Make(() => scanners.Dequeue());
+        var events = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        m.Router.EventEmitted += e => events.Writer.TryWrite(JsonDocument.Parse(e).RootElement.GetProperty("event").GetString()!);
+        async Task<string> Next() => await events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+
+        await m.Router.HandleAsync(Req("scan.start", null));
+        Assert.Equal("scan.done", await Next());
+        var before = m.Map.Last;
+
+        await m.Router.HandleAsync(Req("scan.start", null));
+        Assert.True(Result(await m.Router.HandleAsync(Req("scan.cancel", null))).GetProperty("cancelled").GetBoolean());
+        Assert.Equal("scan.cancelled", await Next());
+        Assert.Same(before, m.Map.Last);
+
+        await m.Router.HandleAsync(Req("scan.start", null));
+        Assert.Equal("scan.done", await Next());
+    }
+
+    [Fact]
+    public async Task ScanCancel_WithoutAScan_DoesNothing()
+    {
+        var m = Make();
+        Assert.False(Result(await m.Router.HandleAsync(Req("scan.cancel", null))).GetProperty("cancelled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ScanCancel_AScannerThatFinishesAnyway_StillCountsAsCancelled()
+    {
+        // FakeScanner ignores the token: its late result must not appear after the user stopped the scan.
+        var gate = new TaskCompletionSource();
+        var m = Make(() => new FakeScanner(gate.Task));
+        var end = new TaskCompletionSource<string>();
+        m.Router.EventEmitted += e => end.TrySetResult(e);
+        await m.Router.HandleAsync(Req("scan.start", null));
+        await m.Router.HandleAsync(Req("scan.cancel", null));
+        gate.SetResult();
+        Assert.Contains("\"scan.cancelled\"", await end.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Null(m.Map.Last);
+    }
 }

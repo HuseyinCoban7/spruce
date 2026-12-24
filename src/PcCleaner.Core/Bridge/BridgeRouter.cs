@@ -35,7 +35,8 @@ public sealed partial class BridgeRouter
 
     // Busy state; every transition happens under _stateGate so scan/clean exclusion has no check-then-set race.
     private readonly object _stateGate = new();
-    private bool _scanning;   // scan.start accepted until scan.done / scan.failed
+    private bool _scanning;   // scan.start accepted until scan.done / scan.failed / scan.cancelled
+    private CancellationTokenSource? _scanCancel; // set while the disk is read; null once the result is taken
     private bool _computing;  // scan running or suggestions being built: suggestions.get answers { computing: true }
     private bool _cleaning;   // suggestions.clean accepted until clean.done / clean.failed
     private bool _emptying;   // suggestions.emptyRecycleBin running: recycling now could land in a bin being emptied
@@ -120,6 +121,7 @@ public sealed partial class BridgeRouter
         "app.info" => Task.Run(AppInfo),
         "app.restartElevated" => Task.FromResult(RestartElevated()),
         "scan.start" => Task.FromResult(StartScan()),
+        "scan.cancel" => Task.FromResult(CancelScan()),
         "disk.children" => Task.Run(() => Children(Path(p))),
         "disk.openInExplorer" => Task.Run<object>(() => new { opened = _actions.OpenInExplorer(Path(p)) }),
         "protection.add" => Task.Run<object>(() => { _protection.AddUserPath(Path(p)); return new { }; }),
@@ -164,6 +166,7 @@ public sealed partial class BridgeRouter
 
     private object StartScan()
     {
+        var cancel = new CancellationTokenSource();
         lock (_stateGate)
         {
             if (_scanning) throw new BridgeException("scan_busy", "A scan is already running");
@@ -171,24 +174,40 @@ public sealed partial class BridgeRouter
             if (_cleaning || _emptying || _leftoverCleaning) throw new BridgeException("clean_busy", "A clean is running");
             _scanning = true;
             _computing = true;
+            _scanCancel = cancel;
         }
-        _ = Task.Run(RunScanAsync);
+        _ = Task.Run(() => RunScanAsync(cancel));
         return new { started = true };
+    }
+
+    /// <summary>
+    /// Stops the running scan; scan.cancelled follows and the last result stays. False when none is reading the disk
+    /// (none started, or the result is already in and only the suggestions are being built).
+    /// </summary>
+    private object CancelScan()
+    {
+        CancellationTokenSource? cancel;
+        lock (_stateGate) cancel = _scanCancel;
+        cancel?.Cancel();
+        return new { cancelled = cancel is not null };
     }
 
     private void EndScan()
     {
-        lock (_stateGate) { _scanning = false; _computing = false; }
+        lock (_stateGate) { _scanning = false; _computing = false; _scanCancel = null; }
     }
 
-    private async Task RunScanAsync()
+    private async Task RunScanAsync(CancellationTokenSource cancel)
     {
         try
         {
             var progress = new ThrottledProgress(pr => Emit("scan.progress", new { filesSeen = pr.FilesSeen, bytesSeen = pr.BytesSeen, currentPath = Hidden?.Redact(pr.CurrentPath) ?? pr.CurrentPath }));
             var scanner = _scannerFactory();
             if (scanner is FallbackScanner fs) fs.FallbackStarted += reason => Emit("scan.fallback", new { reason });
-            var r = await scanner.ScanAsync(_scanRoot, progress, CancellationToken.None);
+            var r = await scanner.ScanAsync(_scanRoot, progress, cancel.Token);
+            // From here on a cancel comes too late; one that came before wins even if the scanner finished anyway.
+            lock (_stateGate) _scanCancel = null;
+            cancel.Token.ThrowIfCancellationRequested();
             _map.SetResult(r);
             var recorded = RecordHistory(r);
             // Suggestions are ready before scan.done; a failed build never costs the scan its scan.done.
@@ -201,6 +220,11 @@ public sealed partial class BridgeRouter
                 rootPath = r.Root.FullPath, totalBytes = r.Root.SizeBytes, elapsedMs = (long)r.Elapsed.TotalMilliseconds,
                 scannerName = r.ScannerName, skippedCount = r.SkippedPaths.Count, fallbackReason = r.FallbackReason,
             });
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            EndScan();
+            Emit("scan.cancelled", new { });
         }
         catch (Exception e)
         {

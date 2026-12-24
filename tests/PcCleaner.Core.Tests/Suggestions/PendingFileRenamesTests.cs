@@ -72,4 +72,33 @@ public class PendingFileRenamesTests
         Assert.Equal(file, paths[0], ignoreCase: true);
         Assert.Equal(Path.Combine(Path.GetDirectoryName(file)!, "not-yet.tmp"), paths[1], ignoreCase: true);
     }
+
+    [Theory]
+    [InlineData(@"\\server\share")]
+    [InlineData(@"\??\UNC\server\share")]
+    [InlineData(@"\\?\UNC\server\share")]
+    [InlineData(@"\Device\Mup\server\share")]
+    public void ToPaths_LinkToAnotherComputer_IsNotFollowed_FailsClosed(string target)
+    {
+        // Opening it as administrator would sign in to a server of the link author's choosing.
+        using var t = new TempTree();
+        var link = Path.Combine(t.Root, "link");
+        Directory.CreateDirectory(link);
+        Assert.Null(PendingFileRenames.ToPaths([Path.Combine(link, "a.tmp")], p => PathEquals(p, link) ? target : null));
+    }
+
+    [Fact]
+    public void ToPaths_RelativeAndChainedLinks_AreFollowed_ALoopFailsClosed()
+    {
+        using var t = new TempTree();
+        string Dir(string name) { var d = Path.Combine(t.Root, name); Directory.CreateDirectory(d); return d; }
+        string a = Dir("a"), b = Dir("b"), real = Dir("real"), x = Dir("x"), y = Dir("y");
+        string? Target(string p) =>
+            PathEquals(p, a) ? @"..\" + Path.GetFileName(t.Root) + @"\b" : PathEquals(p, b) ? real : PathEquals(p, x) ? y : PathEquals(p, y) ? x : null;
+
+        Assert.Equal([Path.Combine(real, "f.tmp")], PendingFileRenames.ToPaths([Path.Combine(a, "f.tmp")], Target)!, StringComparer.OrdinalIgnoreCase);
+        Assert.Null(PendingFileRenames.ToPaths([Path.Combine(x, "f.tmp")], Target));
+    }
+
+    private static bool PathEquals(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
 }

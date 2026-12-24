@@ -21,6 +21,17 @@ public static class ProgramMatcher
         "Data", "Logs", "Cache", "Config", "Local", "Roaming", "Settings", "Backup", "Temp2",
     };
 
+    /// <summary>
+    /// Data folders whose name says nothing about the program they belong to, with their publisher (both compact):
+    /// the "EA app" keeps its data in Link2EA, EA Desktop and Origin.
+    /// </summary>
+    private static readonly Dictionary<string, string> PublisherOfFolder = new(StringComparer.Ordinal)
+    {
+        ["link2ea"] = "electronicarts",
+        ["eadesktop"] = "electronicarts",
+        ["origin"] = "electronicarts",
+    };
+
     /// <summary>Names too generic to say anything about which program a folder belongs to.</summary>
     internal static bool IsGenericName(string name) => GenericNames.Contains(name);
 
@@ -46,6 +57,7 @@ public static class ProgramMatcher
     {
         var compact = Compact(folderName);
         var tokens = Tokens(folderName);
+        var publisher = PublisherOfFolder.GetValueOrDefault(compact);
         foreach (var p in programs)
         {
             if (SharesLocation(folderPath, p.InstallLocation)) return true;
@@ -53,6 +65,7 @@ public static class ProgramMatcher
             {
                 if (string.IsNullOrWhiteSpace(field)) continue;
                 if (SubstringMatch(compact, Compact(field))) return true;
+                if (publisher is not null && Compact(field).Contains(publisher, StringComparison.Ordinal)) return true;
                 var fieldTokens = Tokens(field);
                 foreach (var t in tokens) if (fieldTokens.Contains(t)) return true;
             }
