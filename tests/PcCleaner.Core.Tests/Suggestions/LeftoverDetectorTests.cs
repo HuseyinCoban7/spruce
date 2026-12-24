@@ -67,6 +67,50 @@ public class LeftoverDetectorTests
     }
 
     [Theory]
+    [InlineData(Local, "pypa")]
+    [InlineData(Local, "pip")]
+    [InlineData(Local, "ms-playwright")]
+    [InlineData(Local, "pnpm")]
+    [InlineData(Local, "Yarn")]
+    [InlineData(Local, "node-gyp")]
+    [InlineData(Local, "Cypress")]
+    [InlineData(Local, "electron-builder")]
+    [InlineData(Local, "go-build")]
+    [InlineData(Local, "uv")]
+    [InlineData(Local, "Pub")]
+    [InlineData(Roaming, "npm")]
+    [InlineData(Roaming, "NUGET")]
+    [InlineData(Roaming, "Composer")]
+    public void Leftover_DeveloperToolData_IsNotSuggested(string root, string name)
+    {
+        // Command-line tools have no uninstall entry: "not installed" says nothing about them.
+        var t = new TreeBuilder();
+        t.Dir(root + "\\" + name, 50 * MB, Old);
+
+        Assert.Empty(Detector().Find(t.Scan(), Now));
+    }
+
+    [Fact]
+    public void Leftover_FolderAToolVariablePointsAt_IsNotSuggested()
+    {
+        var env = new FakeEnvironmentInfo
+        {
+            EnvironmentVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["PLAYWRIGHT_BROWSERS_PATH"] = Local + @"\qa-browsers",
+                ["HF_HOME"] = @"C:\Users\u", // the whole profile: too broad, must not silence everything
+            },
+        };
+        var store = new SettingsStore(Path.Combine(Path.GetTempPath(), "pcc-test-" + Guid.NewGuid().ToString("N") + ".json"));
+        var detector = new LeftoverDetector(env, new ProtectionService(env, store), new FakeInstalledPrograms([Unrelated]));
+        var t = new TreeBuilder();
+        t.Dir(Local + @"\qa-browsers", 50 * MB, Old);
+        t.Dir(Roaming + @"\Postman", 50 * MB, Old);
+
+        Assert.Equal("Postman", Assert.Single(detector.Find(t.Scan(), Now)).Name);
+    }
+
+    [Theory]
     [InlineData(@"\Saved")]
     [InlineData(@"\WWE2K24\SaveGames")]
     [InlineData(@"\a\b\saves")]                 // third level, any case
@@ -382,9 +426,9 @@ public class LeftoverDetectorTests
     public void Leftover_ExcludedRootIsOrContainedInFolder_IsNotSuggested()
     {
         var t = new TreeBuilder();
-        t.Dir(Local + @"\npm-cache", 50 * MB, Old);
-        t.Dir(Local + @"\pip", 50 * MB, Old);
-        var excluded = new[] { Local + @"\npm-cache", Local + @"\pip\cache" };
+        t.Dir(Local + @"\OldToolA", 50 * MB, Old);
+        t.Dir(Local + @"\OldToolB", 50 * MB, Old);
+        var excluded = new[] { Local + @"\OldToolA", Local + @"\OldToolB\cache" };
 
         Assert.Empty(Detector(excluded).Find(t.Scan(), Now));
         // Control: without the excluded roots both would be suggested.

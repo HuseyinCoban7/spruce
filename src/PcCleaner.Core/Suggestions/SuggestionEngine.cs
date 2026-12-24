@@ -193,8 +193,11 @@ public sealed class SuggestionEngine
                             {
                                 var result = _actions.SendToRecycleBin(item.FullPath, item.SizeBytes, personalConfirmed, budget);
                                 reason = SkipReasons.From(result.Outcome);
+                                var paid = Math.Max(result.MeasuredBytes, item.SizeBytes);
                                 if (result.Outcome == DeleteOutcome.Recycled && budget is { } left)
-                                    budget = Math.Max(0, left - Math.Max(result.MeasuredBytes, item.SizeBytes));
+                                    budget = Math.Max(0, left - paid);
+                                else if (result.Outcome == DeleteOutcome.Failed && budget is { } before)
+                                    budget = RecycleBudget.AfterFailure(_bin, _binInfo, DriveRoot, before, paid);
                             }
                             if (reason is null) { cleaned++; freed += item.SizeBytes; }
                             else skipped.Add(new CleanSkip(item.Name, reason));

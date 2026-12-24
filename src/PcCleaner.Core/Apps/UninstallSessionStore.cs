@@ -91,7 +91,9 @@ public sealed partial class UninstallSessionStore(string? directory, Func<DateTi
             var id = Path.GetFileNameWithoutExtension(file);
             if (!IdPattern().IsMatch(id)) continue;
             var session = Read(file, id);
-            if (session is null || session.CreatedUtc < oldest) { TryDelete(file); continue; }
+            // Null: Read already deleted a bad file; one it could not open right now is kept for the next time.
+            if (session is null) continue;
+            if (session.CreatedUtc < oldest) { TryDelete(file); continue; }
             result.Add(session);
         }
         return result;

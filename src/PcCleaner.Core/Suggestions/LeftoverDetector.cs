@@ -45,7 +45,7 @@ public sealed class LeftoverDetector
         _programs = programs;
         var localLow = string.IsNullOrWhiteSpace(env.UserProfile) ? null : Path.Combine(env.UserProfile, "AppData", "LocalLow");
         _roots = NormalizeAll([env.RoamingAppData, env.LocalAppData, localLow, env.ProgramData]);
-        _excludedRoots = NormalizeAll(excludedRoots ?? []);
+        _excludedRoots = NormalizeAll([.. excludedRoots ?? [], .. DevDataFolders.FromEnvironment(env)]);
         _programData = NormalizeAll([env.ProgramData]).FirstOrDefault();
         _localLow = NormalizeAll([localLow]).FirstOrDefault();
         MarkerRoots = new BroadMarkerRoots(env);
@@ -70,7 +70,7 @@ public sealed class LeftoverDetector
                 if (dir.SizeBytes < MinSizeBytes) continue;
                 if (!AgeBuckets.IsValid(dir.NewestWriteUtc) || dir.NewestWriteUtc >= recentSince) continue;
                 if (dir.AgeBytes[0] > 0) continue; // some bytes used (write or access) within 30 days
-                if (IsWindowsName(dir.Name)) continue;
+                if (IsWindowsName(dir.Name) || DevDataFolders.IsDevDataName(dir.Name)) continue;
                 if (TouchesExcludedRoot(dir.FullPath)) continue;
                 if (TreeQueries.HasSkippedUnder(dir.FullPath, scan.SkippedPaths)) continue;
                 if (TreeQueries.AnyMarkerInAncestorsOrSubtree(dir, MarkerRoots)) continue;

@@ -403,6 +403,28 @@ public class SuggestionEngineTests : IDisposable
         Assert.Equal(new[] { alpha, beta, delta }.Order(), _rig.Bin.Sent.Order());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the bin cannot be read after the failure: the whole item counts as recycled
+    public void Clean_BinBudget_CountsWhatAFailedRecycleMovedAnyway(bool queryFails)
+    {
+        // The shell can fail halfway through a folder; the part already moved is in the bin and uses its room.
+        _rig.Bin.Capacity = 200 * MB;
+        _rig.BinInfo.Bytes = 60 * MB;                                    // 140 MB left
+        _rig.Leftover(_rig.Roaming, "AlphaTool", 60 * MB);               // fails after moving everything: 80 left
+        var beta = _rig.Leftover(_rig.Roaming, "BetaTool", 50 * MB);     // 80 → 30
+        _rig.Leftover(_rig.Roaming, "GammaTool", 40 * MB);               // 40 > 30: bin_full
+        _rig.Bin.FailFor = "AlphaTool";
+        _rig.Bin.OnFail = () => { _rig.BinInfo.Bytes = 120 * MB; _rig.BinInfo.QueryFails = queryFails; };
+        var engine = _rig.Engine();
+        var set = engine.Build(_rig.Scan());
+
+        var r = engine.Clean(set.Items.Select(i => i.Id).ToList(), false, null, CancellationToken.None);
+
+        Assert.Equal([new CleanSkip("AlphaTool", "failed"), new CleanSkip("GammaTool", "bin_full")], r.Skipped);
+        Assert.Equal([beta], _rig.Bin.Sent);
+    }
+
     [Fact]
     public void Clean_BinBudget_CountsMeasuredSizeWhenLargerThanScanned()
     {

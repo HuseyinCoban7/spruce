@@ -73,6 +73,30 @@ public class StaleFileDetectorTests
     }
 
     [Fact]
+    public void Stale_FoldersToolVariablesPointAt_AreNotSuggested()
+    {
+        var env = new FakeEnvironmentInfo
+        {
+            EnvironmentVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["GRADLE_USER_HOME"] = @"C:\dev\gradle-home",
+                ["GOPATH"] = @"C:\go-one;""C:\go-two""",
+                ["CARGO_HOME"] = @"C:\",          // drive root, profile and Users: too broad, ignored
+                ["HF_HOME"] = @"C:\Users\u",
+                ["OLLAMA_MODELS"] = @"C:\Users",
+                ["PUB_CACHE"] = @"relative\path",
+            },
+        };
+        var t = new TreeBuilder();
+        t.File(@"C:\dev\gradle-home\wrapper\dists\gradle.zip", 2 * GB, Old);
+        t.File(@"C:\go-one\pkg\mod\big.zip", 2 * GB, Old);
+        t.File(@"C:\go-two\pkg\mod\big.zip", 2 * GB, Old);
+        t.File(@"C:\Users\u\Downloads\old.iso", 2 * GB, Old);
+
+        Assert.Equal(@"C:\Users\u\Downloads\old.iso", Assert.Single(Detector(env).Find(t.Scan(), 3, Now)).FullPath);
+    }
+
+    [Fact]
     public void Stale_OtherUsersProfiles_AreNotSuggested_PublicAndOwnAre()
     {
         var t = new TreeBuilder();

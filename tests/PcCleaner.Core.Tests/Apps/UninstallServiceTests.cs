@@ -161,6 +161,26 @@ public class UninstallServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Pending_StoppedWaiting_OfferedOnceTheProgramIsGone()
+    {
+        var entry = _rig.AddApp();
+        _rig.Launcher.AutoComplete = false;
+        var s = _rig.Service();
+        var id = s.Start(IdOf(s.List(), "Discord"), false);
+        await _rig.WaitEvent("uninstall.step");
+        s.StopWaiting(id);
+        await _rig.WaitEvent("uninstall.done");
+        Assert.Empty(s.Pending()); // still installed: nothing to review
+
+        _rig.Inventory.Remove(entry.Key); // the uninstaller finished after the user stopped waiting
+        var reloads = _rig.ReloadCalls;
+
+        Assert.Equal(id, Assert.Single(s.Pending()).Id);
+        Assert.NotEmpty(s.Leftovers(id).Items);
+        Assert.Equal(reloads + 1, _rig.ReloadCalls); // the removed program's own folder may have been protected
+    }
+
+    [Fact]
     public async Task Start_LauncherFails_DoneFailed()
     {
         _rig.AddApp();

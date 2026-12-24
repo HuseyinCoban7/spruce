@@ -52,6 +52,7 @@ public sealed class StaleFileDetector
                 env.LocalAppData, appData, env.OneDriveDir, EnvVar(env, "OneDriveCommercial"), EnvVar(env, "OneDriveConsumer"),
             }
             .Concat(excludedRoots ?? [])
+            .Concat(DevDataFolders.FromEnvironment(env))
             .Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p))
             .Select(p => PathUtil.Normalize(p!))
             .ToArray();

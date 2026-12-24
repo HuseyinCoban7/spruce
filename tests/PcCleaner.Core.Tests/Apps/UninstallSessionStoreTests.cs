@@ -195,6 +195,21 @@ public class UninstallSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void SessionStore_LoadAll_KeepsAFileItCannotReadRightNow()
+    {
+        var store = Store();
+        var id = UninstallSessionStore.NewId();
+        store.Save(Session(id, Now));
+        var file = Path.Combine(_dir, id + ".json");
+
+        // Another program (a virus scanner, a backup) holds the file: reading fails, deleting would succeed.
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Delete))
+            Assert.Empty(store.LoadAll());
+
+        Assert.Equal([id], store.LoadAll().Select(s => s.Id));
+    }
+
+    [Fact]
     public void SessionStore_IdWithTrailingNewline_Rejected()
     {
         var id = UninstallSessionStore.NewId();

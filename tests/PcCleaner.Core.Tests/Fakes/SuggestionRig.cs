@@ -11,6 +11,8 @@ public sealed class ScriptedBin : IRecycleBin
 {
     public long? Capacity { get; set; } = long.MaxValue;
     public string? FailFor { get; set; }
+    /// <summary>Runs before a scripted failure, e.g. to make the bin grow as after a partly recycled folder.</summary>
+    public Action? OnFail { get; set; }
     /// <summary>When set, <see cref="TrySend"/> signals <see cref="Entered"/> and blocks until the gate is set.</summary>
     public ManualResetEventSlim? Gate { get; set; }
     public ManualResetEventSlim Entered { get; } = new();
@@ -22,7 +24,12 @@ public sealed class ScriptedBin : IRecycleBin
     {
         Entered.Set();
         Gate?.Wait(TimeSpan.FromSeconds(30));
-        if (FailFor is not null && path.Contains(FailFor, StringComparison.OrdinalIgnoreCase)) { error = "access denied"; return false; }
+        if (FailFor is not null && path.Contains(FailFor, StringComparison.OrdinalIgnoreCase))
+        {
+            OnFail?.Invoke();
+            error = "access denied";
+            return false;
+        }
         lock (Sent) Sent.Add(path);
         error = null;
         return true;

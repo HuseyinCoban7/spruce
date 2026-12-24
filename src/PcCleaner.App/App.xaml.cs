@@ -460,7 +460,7 @@ public partial class App : Application
         // Elevated and non-elevated instances never share a WebView2 profile: the old instance's
         // browser processes may still hold the non-elevated folder right after an elevated relaunch.
         var host = new WebViewHost(router, _adminProfile ?? WebViewDataFolder.Get(dataDir));
-        var window = new MainWindow(host);
+        var window = new MainWindow(host, () => router.IsDeleting);
         window.Show();
 
         if (_uiMutex is not null)

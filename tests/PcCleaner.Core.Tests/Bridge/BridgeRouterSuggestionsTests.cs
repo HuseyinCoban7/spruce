@@ -167,22 +167,26 @@ public class BridgeRouterSuggestionsTests : IDisposable
     }
 
     [Fact]
-    public async Task Bridge_CleanWhileCleaning_IsCleanBusy_AndScanStartIsScanBusy()
+    public async Task Bridge_CleanWhileCleaning_IsCleanBusy_AndSoIsScanStart()
     {
         _rig.Leftover(_rig.Roaming, "Postman");
         _rig.Bin.Gate = new ManualResetEventSlim(false);
         var r = await Scanned();
         var ids = await Ids(r);
+        Assert.False(r.IsDeleting);
 
         Assert.True(Result(await r.HandleAsync(Req("suggestions.clean", new { ids, personalConfirmed = false }))).GetProperty("started").GetBoolean());
         Assert.True(_rig.Bin.Entered.Wait(TimeSpan.FromSeconds(10))); // the clean is inside the bin call now
 
         Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("suggestions.clean", new { ids, personalConfirmed = false }))));
-        Assert.Equal("scan_busy", ErrCode(await r.HandleAsync(Req("scan.start", null))));
+        // Not scan_busy: the page reads that as "a scan is running" and would wait for a scan.done that never comes.
+        Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("scan.start", null))));
         Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("suggestions.emptyRecycleBin", null))));
+        Assert.True(r.IsDeleting);
 
         _rig.Bin.Gate.Set();
         await WaitEvent("clean.done");
+        Assert.False(r.IsDeleting);
         lock (_events) _events.Clear();
         Assert.True(Result(await r.HandleAsync(Req("scan.start", null))).GetProperty("started").GetBoolean());
         Assert.Equal(2, (await WaitEvent("suggestions.ready")).GetProperty("generation").GetInt32());
@@ -255,7 +259,7 @@ public class BridgeRouterSuggestionsTests : IDisposable
     }
 
     [Fact]
-    public async Task Bridge_WhileEmptyingBin_CleanIsCleanBusy_AndScanIsScanBusy()
+    public async Task Bridge_WhileEmptyingBin_CleanAndScanAreCleanBusy()
     {
         _rig.Leftover(_rig.Roaming, "Postman");
         var r = await Scanned();
@@ -267,7 +271,8 @@ public class BridgeRouterSuggestionsTests : IDisposable
 
         Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("suggestions.clean", new { ids, personalConfirmed = false }))));
         Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("suggestions.emptyRecycleBin", null))));
-        Assert.Equal("scan_busy", ErrCode(await r.HandleAsync(Req("scan.start", null))));
+        Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("scan.start", null))));
+        Assert.True(r.IsDeleting);
         Assert.False(_rig.Bin.Entered.IsSet);
 
         _rig.BinInfo.EmptyGate.Set();

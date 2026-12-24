@@ -41,6 +41,12 @@ public sealed partial class BridgeRouter
     private bool _emptying;   // suggestions.emptyRecycleBin running: recycling now could land in a bin being emptied
     private bool _leftoverCleaning; // apps.cleanLeftovers running: it uses the same Recycle Bin budget as suggestions.clean
 
+    /// <summary>A clean, a leftover clean or emptying the Recycle Bin is running: closing now would stop it halfway.</summary>
+    public bool IsDeleting
+    {
+        get { lock (_stateGate) return _cleaning || _emptying || _leftoverCleaning; }
+    }
+
     /// <param name="suggestions">
     /// Creates the suggestion engine on first use (off the UI thread; building it may run npm / pip). A failed creation
     /// is not cached: the next use tries again. Null: the
@@ -161,7 +167,8 @@ public sealed partial class BridgeRouter
         lock (_stateGate)
         {
             if (_scanning) throw new BridgeException("scan_busy", "A scan is already running");
-            if (_cleaning || _emptying || _leftoverCleaning) throw new BridgeException("scan_busy", "A clean is running");
+            // Not scan_busy: the page takes that as "a scan is running" and waits for its scan.done.
+            if (_cleaning || _emptying || _leftoverCleaning) throw new BridgeException("clean_busy", "A clean is running");
             _scanning = true;
             _computing = true;
         }

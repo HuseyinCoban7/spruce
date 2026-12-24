@@ -209,6 +209,15 @@ public class SnapshotBuilderTests : IDisposable
     }
 
     [Fact]
+    public void Startup_CurrentUserKeysAreReadOnce()
+    {
+        // HKCU\Software is one key for both registry views (only HKLM's is split): reading both listed every value twice.
+        var user = RegistryStartupEntries.DefaultSources.Where(s => s.Hive == RegistryHive.CurrentUser).ToList();
+        Assert.Equal(user.Select(s => s.KeyPath).Distinct().Count(), user.Count);
+        Assert.Equal(4, RegistryStartupEntries.DefaultSources.Count(s => s.Hive == RegistryHive.LocalMachine));
+    }
+
+    [Fact]
     public void Startup_MissingKey_IsEmpty()
     {
         var entries = new RegistryStartupEntries(new WindowsRegistryAccess(),

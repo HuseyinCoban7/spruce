@@ -8,6 +8,7 @@ public static class ProjectMarkers
     {
         "package.json", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts",
         "pom.xml", "pyproject.toml", "requirements.txt", "Cargo.toml", "go.mod",
+        "pubspec.yaml", "composer.json", "CMakeLists.txt",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static bool IsMarker(string name, bool isDirectory)
@@ -19,7 +20,8 @@ public static class ProjectMarkers
         if (isDirectory) return false;
         if (name.Equals("pyvenv.cfg", StringComparison.OrdinalIgnoreCase)) return true;
         return Names.Contains(name)
-            || name.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)
-            || name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase);
+            || Extensions.Any(e => name.EndsWith(e, StringComparison.OrdinalIgnoreCase));
     }
+
+    private static readonly string[] Extensions = [".sln", ".slnx", ".csproj", ".fsproj", ".vbproj", ".vcxproj"];
 }

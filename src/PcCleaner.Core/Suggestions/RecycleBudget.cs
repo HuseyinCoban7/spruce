@@ -22,6 +22,13 @@ public static class RecycleBudget
         return (ok ? bytes : 0, ok ? count : 0, budget);
     }
 
+    /// <summary>
+    /// The room left after an item could not be recycled. The shell may have moved part of a folder before it failed, so
+    /// the bin is read again; when that fails, the whole item counts as moved. Never more than <paramref name="left"/>.
+    /// </summary>
+    public static long AfterFailure(IRecycleBin bin, IRecycleBinInfo info, string driveRoot, long left, long itemBytes) =>
+        Math.Min(left, Query(bin, info, driveRoot).Budget ?? Math.Max(0, left - itemBytes));
+
     private static T Safe<T>(Func<T> f, T fallback, string what)
     {
         try { return f(); }

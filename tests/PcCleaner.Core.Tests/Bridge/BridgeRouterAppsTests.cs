@@ -340,7 +340,8 @@ public class BridgeRouterAppsTests : IDisposable
         Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("suggestions.clean", new { ids, personalConfirmed = false }))));
         Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("suggestions.emptyRecycleBin", null))));
         Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("apps.cleanLeftovers", new { sessionId, ids = new[] { own }, personalConfirmed = false }))));
-        Assert.Equal("scan_busy", ErrCode(await r.HandleAsync(Req("scan.start", null))));
+        Assert.Equal("clean_busy", ErrCode(await r.HandleAsync(Req("scan.start", null))));
+        Assert.True(r.IsDeleting);
         Assert.Equal(0, _s.BinInfo.EmptyCalls);
         Assert.Empty(_s.Bin.Sent);
 

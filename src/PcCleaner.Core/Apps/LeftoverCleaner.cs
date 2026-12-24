@@ -221,12 +221,14 @@ public sealed class LeftoverCleaner
 
             var size = Math.Max(0, item.SizeBytes ?? 0);
             var result = c._actions.SendToRecycleBin(path, size, personalConfirmed, Budget, item.Waiver);
+            var paid = Math.Max(result.MeasuredBytes, size);
             if (result.Outcome == DeleteOutcome.Recycled)
             {
-                var paid = Math.Max(result.MeasuredBytes, size);
                 RecycledBytes += paid;
                 if (Budget is { } left) Budget = Math.Max(0, left - paid);
             }
+            else if (result.Outcome == DeleteOutcome.Failed && Budget is { } before)
+                Budget = RecycleBudget.AfterFailure(c._bin, c._binInfo, c._driveRoot, before, paid);
             return SkipReasons.From(result.Outcome);
         }
 

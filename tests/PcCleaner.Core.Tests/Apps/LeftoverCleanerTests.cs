@@ -636,6 +636,26 @@ public class LeftoverCleanerTests : IDisposable
     }
 
     [Fact]
+    public void Clean_FailedRecycle_WhatItMovedUsesTheBudget()
+    {
+        _bin.Capacity = 10 * MB;
+        var a = FolderItem(LeftoverDir(P(@"Users\u\AppData\Local\A"), 8 * MB), 8 * MB);
+        var b = FolderItem(LeftoverDir(P(@"Users\u\AppData\Local\B"), 8 * MB), 8 * MB);
+        _bin.OnSend = path =>
+        {
+            if (!path.EndsWith(@"\A", StringComparison.Ordinal)) return true;
+            _binInfo.Bytes = 7 * MB; // the shell failed after moving most of the folder
+            return false;
+        };
+
+        var r = Clean([a, b]);
+
+        Assert.Equal("failed", Reason(r, a));
+        Assert.Equal("bin_full", Reason(r, b));
+        Assert.Equal(0, r.RecycledBytes);
+    }
+
+    [Fact]
     public void Clean_WaiverPassedToDiskActions()
     {
         var jetBrains = FolderItem(LeftoverDir(Path.Combine(Roaming, @"JetBrains\IntelliJIdea2024.1")), waiver: ProtectionWaiver.IdeConfig);
@@ -759,9 +779,13 @@ public class LeftoverCleanerTests : IDisposable
         public bool TrySend(string path, out string? error)
         {
             log.Add("bin:" + path);
-            error = null;
-            return true;
+            var ok = OnSend?.Invoke(path) ?? true;
+            error = ok ? null : "failed";
+            return ok;
         }
+
+        /// <summary>Decides whether a send succeeds; null: every send does.</summary>
+        public Func<string, bool>? OnSend { get; set; }
     }
 
     private sealed class FakeRegistry(List<string> log) : IRegistryAccess

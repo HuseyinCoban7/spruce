@@ -22,6 +22,7 @@ public sealed class WebViewHost
     private readonly bool _usesDevServer;
     private WebView2? _webView;
     private volatile bool _closed;
+    private readonly RestartLimit _reloads = new(3, TimeSpan.FromMinutes(1), () => DateTime.UtcNow);
 
     public WebViewHost(BridgeRouter router, string userDataFolder)
     {
@@ -88,6 +89,7 @@ public sealed class WebViewHost
         core.DownloadStarting += OnDownloadStarting;
         core.NewWindowRequested += OnNewWindowRequested;
         core.WebMessageReceived += OnWebMessageReceived;
+        core.ProcessFailed += OnProcessFailed;
         _router.EventEmitted += OnRouterEvent;
 
         core.Navigate(_startUrl);
@@ -100,6 +102,7 @@ public sealed class WebViewHost
         if (_webView?.CoreWebView2 is { } core)
         {
             core.WebMessageReceived -= OnWebMessageReceived;
+            core.ProcessFailed -= OnProcessFailed;
             core.NavigationStarting -= OnNavigationStarting;
             core.FrameNavigationStarting -= OnNavigationStarting;
             core.DownloadStarting -= OnDownloadStarting;
@@ -120,6 +123,37 @@ public sealed class WebViewHost
 
     private static void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
         => e.Handled = true;
+
+    /// <summary>
+    /// A crashed page would leave an empty window: it is loaded again (a few times at most; the router's state lives in
+    /// this process, so nothing is lost). When the browser itself is gone, or the page keeps crashing, the user is told
+    /// and the app ends, after any deletion that is still running.
+    /// </summary>
+    private async void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+    {
+        try
+        {
+            if (_closed) return;
+            var pageGone = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited;
+            var browserGone = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
+            if (!pageGone && !browserGone) return; // WebView2 restarts its helper processes itself
+            System.Diagnostics.Debug.WriteLine($"WebView2 process failed: {e.ProcessFailedKind} ({e.Reason})");
+            if (pageGone && _reloads.TryUse())
+            {
+                _webView?.CoreWebView2?.Reload();
+                return;
+            }
+            _closed = true;
+            MessageBox.Show("Arayüz beklenmedik şekilde kapandı. Uygulama kapatılıyor; yeniden açabilirsin.",
+                Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
+            while (_router.IsDeleting) await Task.Delay(200);
+            Application.Current?.Shutdown();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Handling a WebView2 failure failed: {ex}");
+        }
+    }
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
     {

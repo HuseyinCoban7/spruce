@@ -110,15 +110,17 @@ public sealed class UninstallService
 
     /// <summary>
     /// A session left at <see cref="SessionStep.UninstallerRunning"/> by an earlier process (closed or crashed while it
-    /// waited) whose program is verified gone now is <see cref="SessionStep.Removed"/>; the step is saved best effort.
+    /// waited), or one the user stopped waiting for, whose program is verified gone now is
+    /// <see cref="SessionStep.Removed"/>; the step is saved best effort.
     /// The session this process is running, or one whose program is still installed or unreadable, stays as it is.
     /// </summary>
     private UninstallSession Recover(UninstallSession s)
     {
-        if (s.Step != SessionStep.UninstallerRunning) return s;
+        if (s.Step is not (SessionStep.UninstallerRunning or SessionStep.StoppedWaiting)) return s;
         lock (_gate)
             if (_runningId == s.Id) return s;
         if (_cleaner.IsStillInstalled(s.Snapshot)) return s;
+        ReloadProtection();
         var removed = s with { Step = SessionStep.Removed, UpdatedUtc = DateTime.UtcNow };
         try { _sessions.Save(removed); }
         catch (Exception e) { Debug.WriteLine($"Session save failed: {e.Message}"); }
@@ -185,9 +187,7 @@ public sealed class UninstallService
             if (outcome == UninstallOutcome.Removed)
             {
                 Raise("uninstall.step", new UninstallStepEvent(session.Id, UninstallStep.Verifying));
-                // The removed program's folder may have been an auto-protected one (dev tool, env variable): rebuild the rules.
-                try { _reloadProtection(); }
-                catch (Exception e) { Debug.WriteLine($"Protection reload failed: {e.Message}"); }
+                ReloadProtection();
                 Raise("uninstall.step", new UninstallStepEvent(session.Id, UninstallStep.Scanning));
                 // A failed scan costs nothing but time: Leftovers scans again.
                 try { lock (_scanLock) ScanAndCache(session.Id, session.Snapshot); }
@@ -207,6 +207,13 @@ public sealed class UninstallService
             EndRun();
         }
         Raise("uninstall.done", new UninstallDoneEvent(session.Id, outcome, reboot));
+    }
+
+    /// <summary>The removed program's folder may have been an auto-protected one (dev tool, env variable): rebuild the rules.</summary>
+    private void ReloadProtection()
+    {
+        try { _reloadProtection(); }
+        catch (Exception e) { Debug.WriteLine($"Protection reload failed: {e.Message}"); }
     }
 
     private void EndRun()

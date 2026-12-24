@@ -100,12 +100,18 @@ public sealed class RegistryStartupEntries : IStartupEntries
     private readonly IRegistryAccess _registry;
     private readonly IReadOnlyList<(RegistryHive Hive, RegistryView View, string KeyPath)> _sources;
 
-    public RegistryStartupEntries(IRegistryAccess registry) : this(registry,
-        [.. from hive in new[] { RegistryHive.CurrentUser, RegistryHive.LocalMachine }
-            from view in new[] { RegistryView.Registry64, RegistryView.Registry32 }
+    /// <summary>The keys read by default. HKCU's are the same key in both registry views; only HKLM's are split.</summary>
+    internal static IReadOnlyList<(RegistryHive Hive, RegistryView View, string KeyPath)> DefaultSources { get; } =
+        [.. from source in new[]
+            {
+                (Hive: RegistryHive.CurrentUser, View: RegistryView.Registry64),
+                (Hive: RegistryHive.LocalMachine, View: RegistryView.Registry64),
+                (Hive: RegistryHive.LocalMachine, View: RegistryView.Registry32),
+            }
             from path in Bases
-            select (hive, view, path)])
-    { }
+            select (source.Hive, source.View, path)];
+
+    public RegistryStartupEntries(IRegistryAccess registry) : this(registry, DefaultSources) { }
 
     /// <param name="sources">The keys to read. Test seam: tests point it at scratch keys under HKCU.</param>
     internal RegistryStartupEntries(IRegistryAccess registry, IReadOnlyList<(RegistryHive Hive, RegistryView View, string KeyPath)> sources)

@@ -6,7 +6,11 @@ public static class DevToolMatcher
     private static readonly string[] Phrases =
     [
         "JDK", "Java(TM)", "OpenJDK", "Temurin", "Node.js", "Python", "Git", "Docker Desktop",
-        "IntelliJ", "JetBrains", "Visual Studio Code", "Android Studio", "Microsoft Visual Studio",
+        "IntelliJ", "JetBrains", "Visual Studio Code", "Android Studio", "Microsoft Visual Studio", "Eclipse IDE", "Cursor (User)",
+        "PostgreSQL", "pgAdmin", "MySQL", "MariaDB", "MongoDB", "MongoDBCompass", "Redis", "Microsoft SQL Server",
+        "SQL Server Management Studio", "DBeaver", "Postman", "XAMPP", ".NET SDK", "Apache Maven", "Gradle", "CMake",
+        // With the version digit: "Rust" alone is a game.
+        "Rust 1", "Rustup", "Go Programming Language", "Flutter", "Windows Subsystem for Linux", "PowerShell 7", "Inno Setup",
     ];
 
     /// <summary>A phrase matches only when both neighbours are string edges or non-letter-or-digit characters.</summary>
