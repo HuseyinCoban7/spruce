@@ -74,11 +74,35 @@ test('subscribes before starting and unsubscribes on unmount', async () => {
   const { unmount } = renderHook(() => useScan(bridge), { wrapper: strict })
   await waitFor(() => expect(seen).toEqual([1]))
   unmount()
-  for (const e of ['scan.progress', 'scan.fallback', 'scan.done', 'scan.failed']) expect(fake.listenerCount(e)).toBe(0)
+  for (const e of ['scan.progress', 'scan.fallback', 'scan.done', 'scan.failed', 'scan.cancelled']) expect(fake.listenerCount(e)).toBe(0)
 })
 
 test('a scan refused because a clean is running fails with that reason, so it can be retried', async () => {
   const fake = fakeBridge({ 'scan.start': () => new BridgeError('clean_busy', 'busy') })
   const { result } = renderHook(() => useScan(fake.bridge))
   await waitFor(() => expect(result.current.state).toMatchObject({ phase: 'failed', error: tr.error.clean_busy }))
+})
+
+test('cancel asks the host to stop; without an earlier result the scan ends as cancelled', async () => {
+  const fake = fakeBridge({ 'scan.start': () => ({ started: true }), 'scan.cancel': () => ({ cancelled: true }) })
+  const { result } = renderHook(() => useScan(fake.bridge))
+  await waitFor(() => expect(fake.callsTo('scan.start')).toBe(1))
+  act(() => result.current.cancel())
+  expect(fake.callsTo('scan.cancel')).toBe(1)
+  expect(result.current.state.phase).toBe('scanning') // until the host says it stopped
+
+  act(() => fake.emit('scan.cancelled', {}))
+  expect(result.current.state.phase).toBe('cancelled')
+})
+
+test('a cancelled rescan goes back to the last finished scan', async () => {
+  const fake = fakeBridge({ 'scan.start': () => ({ started: true }) })
+  const { result } = renderHook(() => useScan(fake.bridge))
+  await waitFor(() => expect(fake.callsTo('scan.start')).toBe(1))
+  act(() => fake.emit('scan.done', DONE))
+  act(() => result.current.start())
+  expect(result.current.state.phase).toBe('scanning')
+  act(() => fake.emit('scan.cancelled', {}))
+  expect(result.current.state).toMatchObject({ phase: 'done', done: DONE })
+  await act(async () => {})
 })

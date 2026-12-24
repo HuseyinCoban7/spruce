@@ -276,3 +276,12 @@ test('disk usage in the sidebar is read again after the bin was emptied', async 
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.recycleBin.action }))
   expect(await screen.findByText('C: 700,0 GB / 952,5 GB')).toBeInTheDocument()
 })
+
+test('stopping the first scan asks the host and then offers a new one', async () => {
+  const user = userEvent.setup()
+  const fake = setup({ 'scan.cancel': () => ({ cancelled: true }) })
+  await user.click(await screen.findByRole('button', { name: 'Taramayı durdur' }))
+  expect(fake.callsTo('scan.cancel')).toBe(1)
+  act(() => fake.emit('scan.cancelled', {}))
+  expect(await screen.findByText('Sonuçları görmek için diski yeniden tara.')).toBeInTheDocument()
+})

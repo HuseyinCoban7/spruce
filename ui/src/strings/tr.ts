@@ -434,6 +434,9 @@ export const tr = {
   },
   scan: {
     scanning: 'Taranıyor…',
+    cancel: 'Taramayı durdur',
+    cancelled: 'Tarama durduruldu',
+    cancelledHint: 'Sonuçları görmek için diski yeniden tara.',
     progress: (files: number, bytes: number) => `${files.toLocaleString('tr-TR')} dosya · ${formatBytes(bytes)}`,
     failed: (message: string) => `Tarama başarısız: ${message}`,
     scanner: (name: string): string => scannerNames[name] ?? name,

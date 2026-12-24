@@ -10,10 +10,10 @@ import { HUGE, item, MB, POSTMAN, SET, WINTEMP } from './fixtures'
 import { Suggestions } from './Suggestions'
 
 // The clean state lives in the shell (useClean), as in App.
-function Harness(props: { bridge: ReturnType<typeof fakeBridge>['bridge']; scan: ScanState; onRescan(): void; onElevate(): void }) {
-  const { bridge, scan, onRescan, onElevate } = props
+function Harness(props: { bridge: ReturnType<typeof fakeBridge>['bridge']; scan: ScanState; onRescan(): void; onCancelScan(): void; onElevate(): void }) {
+  const { bridge, scan, onRescan, onCancelScan, onElevate } = props
   const clean = useClean(bridge)
-  return <Suggestions bridge={bridge} scan={scan} clean={clean} elevateBlocked={null} onElevate={onElevate} onRescan={onRescan} />
+  return <Suggestions bridge={bridge} scan={scan} clean={clean} elevateBlocked={null} onElevate={onElevate} onRescan={onRescan} onCancelScan={onCancelScan} />
 }
 
 const DONE: ScanState = {
@@ -29,6 +29,7 @@ const STALE = tr.suggestions.categories.StaleFiles.title
 function setup(responses: Record<string, (p: any) => unknown> = {}, scan: ScanState = DONE) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const onRescan = vi.fn()
   const onElevate = vi.fn()
+  const onCancelScan = vi.fn()
   const fake = fakeBridge({
     'suggestions.get': () => SET,
     'suggestions.clean': () => ({ started: true }),
@@ -36,9 +37,9 @@ function setup(responses: Record<string, (p: any) => unknown> = {}, scan: ScanSt
     'disk.openInExplorer': () => ({ opened: true }),
     ...responses,
   })
-  const view = render(<Harness bridge={fake.bridge} scan={scan} onRescan={onRescan} onElevate={onElevate} />)
-  const setScan = (next: ScanState) => view.rerender(<Harness bridge={fake.bridge} scan={next} onRescan={onRescan} onElevate={onElevate} />)
-  return { fake, onRescan, onElevate, setScan, user: userEvent.setup(), ...view }
+  const view = render(<Harness bridge={fake.bridge} scan={scan} onRescan={onRescan} onCancelScan={onCancelScan} onElevate={onElevate} />)
+  const setScan = (next: ScanState) => view.rerender(<Harness bridge={fake.bridge} scan={next} onRescan={onRescan} onCancelScan={onCancelScan} onElevate={onElevate} />)
+  return { fake, onRescan, onCancelScan, onElevate, setScan, user: userEvent.setup(), ...view }
 }
 
 const hero = () => screen.getByRole('region', { name: tr.suggestions.heroLabel })
@@ -468,4 +469,15 @@ test('the confirm speaks only of what is selected: caches are deleted, leftovers
   dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
   expect(within(dialog).getByText(/Geri Dönüşüm Kutusu'na gider/)).toBeInTheDocument()
   expect(within(dialog).queryByText(/kalıcı silinir/)).not.toBeInTheDocument()
+})
+
+test('a running scan can be stopped; a stopped one offers a new scan', async () => {
+  const { user, onCancelScan, onRescan, setScan } = setup({}, SCANNING)
+  await user.click(within(hero()).getByRole('button', { name: tr.scan.cancel }))
+  expect(onCancelScan).toHaveBeenCalledOnce()
+
+  setScan({ phase: 'cancelled', filesSeen: 0, bytesSeen: 0 })
+  expect(within(hero()).getByText(tr.scan.cancelled)).toBeInTheDocument()
+  await user.click(within(hero()).getByRole('button', { name: tr.suggestions.rescan }))
+  expect(onRescan).toHaveBeenCalledOnce()
 })

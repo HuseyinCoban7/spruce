@@ -44,13 +44,16 @@ export default function DiskMap({
   bridge = defaultBridge,
   scan,
   onRescan,
+  onCancelScan,
   initialPath = null,
   onInitialPathUsed,
 }: {
   bridge?: Bridge
   scan: ScanState
-  /** Starts a new scan (the shell's), offered when the last one failed. */
+  /** Starts a new scan (the shell's), offered when the last one failed or was stopped. */
   onRescan?(): void
+  /** Stops the running scan. */
+  onCancelScan?(): void
   /** Folder to open instead of the root once the scan result is ready (e.g. from the history screen). */
   initialPath?: string | null
   onInitialPathUsed?(): void
@@ -183,6 +186,13 @@ export default function DiskMap({
             </p>
           )}
           {scan.fallback && <p className="note warn">{tr.scan.fallbackStarted}</p>}
+          {onCancelScan && (
+            <div>
+              <button type="button" className="ghost" onClick={onCancelScan}>
+                {tr.scan.cancel}
+              </button>
+            </div>
+          )}
         </Card>
       ) : view ? (
         <Dashboard
@@ -201,6 +211,18 @@ export default function DiskMap({
             onRescan && (
               <button type="button" className="primary" onClick={onRescan}>
                 {tr.diskMap.retry}
+              </button>
+            )
+          }
+        />
+      ) : scan.phase === 'cancelled' ? (
+        <EmptyState
+          title={tr.scan.cancelled}
+          text={tr.scan.cancelledHint}
+          action={
+            onRescan && (
+              <button type="button" className="primary" onClick={onRescan}>
+                {tr.suggestions.rescan}
               </button>
             )
           }

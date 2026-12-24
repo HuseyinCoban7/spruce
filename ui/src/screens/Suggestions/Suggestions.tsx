@@ -37,6 +37,8 @@ interface Props {
   clean: CleanApi
   /** Starts a new disk scan (the shell's useScan). */
   onRescan(): void
+  /** Stops the running scan. */
+  onCancelScan(): void
   /** Restarts the app elevated (the shell's), so admin rows become cleanable. */
   onElevate(): void
   /** False outside Program Files: restart-as-administrator buttons are disabled with the reason (F1). */
@@ -44,7 +46,7 @@ interface Props {
 }
 
 /** Home screen: what can be cleaned safely, why, and the confirm → progress → result clean flow. */
-export function Suggestions({ bridge, scan, clean, onRescan, onElevate, elevateBlocked }: Props): JSX.Element {
+export function Suggestions({ bridge, scan, clean, onRescan, onCancelScan, onElevate, elevateBlocked }: Props): JSX.Element {
   const [status, setStatus] = useState<Status>('loading')
   const [set, setSet] = useState<SuggestionSet | null>(null)
   const [selection, setSelection] = useState<Selection>({ generation: -1, ids: new Set() })
@@ -201,15 +203,17 @@ export function Suggestions({ bridge, scan, clean, onRescan, onElevate, elevateB
       ? 'clean'
       : phase === 'failed'
         ? 'scanFailed'
-        : phase !== 'done'
-          ? 'scanning'
-          : status === 'ready' && set
-            ? 'ready'
-            : status === 'none'
-              ? 'none'
-              : status === 'error'
-                ? 'loadFailed'
-                : 'computing'
+        : phase === 'cancelled'
+          ? 'scanCancelled'
+          : phase !== 'done'
+            ? 'scanning'
+            : status === 'ready' && set
+              ? 'ready'
+              : status === 'none'
+                ? 'none'
+                : status === 'error'
+                  ? 'loadFailed'
+                  : 'computing'
 
   const statusText = {
     clean:
@@ -221,6 +225,7 @@ export function Suggestions({ bridge, scan, clean, onRescan, onElevate, elevateB
     // Failures are announced by their alert below; saying them here too would read them twice.
     loadFailed: '',
     scanFailed: '',
+    scanCancelled: tr.scan.cancelled,
     scanning: tr.scan.scanning,
     ready: tr.suggestions.readyLabel,
     none: tr.suggestions.noneLabel,
@@ -285,6 +290,20 @@ export function Suggestions({ bridge, scan, clean, onRescan, onElevate, elevateB
         </section>
       )}
 
+      {view === 'scanCancelled' && (
+        <section aria-label={tr.suggestions.heroLabel}>
+          <EmptyState
+            title={tr.scan.cancelled}
+            text={tr.scan.cancelledHint}
+            action={
+              <button type="button" className="primary" disabled={busy} onClick={rescan}>
+                {tr.suggestions.rescan}
+              </button>
+            }
+          />
+        </section>
+      )}
+
       {view === 'loadFailed' && (
         <section aria-label={tr.suggestions.heroLabel}>
           <EmptyState
@@ -322,6 +341,9 @@ export function Suggestions({ bridge, scan, clean, onRescan, onElevate, elevateB
               </p>
             )}
           </div>
+          <button type="button" className="ghost" onClick={onCancelScan}>
+            {tr.scan.cancel}
+          </button>
           <div className="orb orb-spin" aria-hidden="true" />
           <div className="sweep" aria-hidden="true" />
         </section>

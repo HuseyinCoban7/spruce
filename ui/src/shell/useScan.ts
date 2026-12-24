@@ -12,7 +12,8 @@ export interface ScanDone {
 }
 
 export type ScanState = {
-  phase: 'idle' | 'scanning' | 'done' | 'failed'
+  /** cancelled: the user stopped it and there is no earlier result to go back to. */
+  phase: 'idle' | 'scanning' | 'done' | 'failed' | 'cancelled'
   filesSeen: number
   bytesSeen: number
   currentPath?: string
@@ -32,10 +33,12 @@ const IDLE: ScanState = { phase: 'idle', filesSeen: 0, bytesSeen: 0 }
 const SCANNING: ScanState = { phase: 'scanning', filesSeen: 0, bytesSeen: 0 }
 
 /** Owns the one disk scan of the app session: starts it once on mount and tracks the scan.* events. */
-export function useScan(bridge: Bridge): { state: ScanState; start(): void } {
+export function useScan(bridge: Bridge): { state: ScanState; start(): void; cancel(): void } {
   const [state, setState] = useState<ScanState>(IDLE)
   // Survives StrictMode's simulated unmount/remount, so the auto-start happens exactly once.
   const autoStarted = useRef(false)
+  // The host keeps the last finished scan when a newer one is cancelled.
+  const lastDone = useRef<ScanDone | undefined>(undefined)
 
   const start = useCallback(() => {
     // Keep live counters if a scan is already running; otherwise begin from zero.
@@ -47,6 +50,11 @@ export function useScan(bridge: Bridge): { state: ScanState; start(): void } {
     })
   }, [bridge])
 
+  // The state changes with scan.cancelled; a scan that is already finishing sends scan.done instead.
+  const cancel = useCallback(() => {
+    bridge.call('scan.cancel').catch(() => {})
+  }, [bridge])
+
   useEffect(() => {
     // Subscribe first so no event between scan.start and its reply is lost.
     const offs = [
@@ -55,8 +63,12 @@ export function useScan(bridge: Bridge): { state: ScanState; start(): void } {
       ),
       // The folder-walk fallback restarts the counters.
       bridge.onEvent('scan.fallback', (d: { reason: string }) => setState({ ...SCANNING, fallback: d.reason })),
-      bridge.onEvent('scan.done', (d: ScanDone) =>
-        setState((s) => ({ ...s, phase: 'done', done: d, error: undefined, fallback: undefined })),
+      bridge.onEvent('scan.done', (d: ScanDone) => {
+        lastDone.current = d
+        setState((s) => ({ ...s, phase: 'done', done: d, error: undefined, fallback: undefined }))
+      }),
+      bridge.onEvent('scan.cancelled', () =>
+        setState({ ...IDLE, phase: lastDone.current ? 'done' : 'cancelled', done: lastDone.current }),
       ),
       bridge.onEvent('scan.failed', (d: { message: string }) =>
         setState((s) => ({ ...s, phase: 'failed', error: d.message, fallback: undefined })),
@@ -69,5 +81,5 @@ export function useScan(bridge: Bridge): { state: ScanState; start(): void } {
     return () => offs.forEach((off) => off())
   }, [bridge, start])
 
-  return { state, start }
+  return { state, start, cancel }
 }

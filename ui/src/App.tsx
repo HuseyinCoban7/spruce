@@ -127,12 +127,13 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
           </div>
         )}
         <div key={screen} className={prefersReducedMotion() ? undefined : 'screen-enter'}>
-        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} elevateBlocked={elevateBlocked} onElevate={elevate} onRescan={scan.start} />}
+        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} elevateBlocked={elevateBlocked} onElevate={elevate} onRescan={scan.start} onCancelScan={scan.cancel} />}
         {screen === 'diskmap' && (
           <DiskMap
             bridge={bridge}
             scan={scan.state}
             onRescan={scan.start}
+            onCancelScan={scan.cancel}
             initialPath={diskMapPath}
             onInitialPathUsed={() => setDiskMapPath(null)}
           />

@@ -286,3 +286,18 @@ test('a failed scan can be started again from the map', async () => {
   await userEvent.setup().click(screen.getByRole('button', { name: tr.diskMap.retry }))
   expect(onRescan).toHaveBeenCalledOnce()
 })
+
+test('a running scan can be stopped from the map; a stopped one offers a new scan', async () => {
+  const user = userEvent.setup()
+  const onCancelScan = vi.fn()
+  const onRescan = vi.fn()
+  const { bridge } = fakeBridge()
+  const { rerender } = render(<DiskMap bridge={bridge} scan={SCANNING} onRescan={onRescan} onCancelScan={onCancelScan} />)
+  await user.click(screen.getByRole('button', { name: tr.scan.cancel }))
+  expect(onCancelScan).toHaveBeenCalledOnce()
+
+  rerender(<DiskMap bridge={bridge} scan={{ phase: 'cancelled', filesSeen: 0, bytesSeen: 0 }} onRescan={onRescan} onCancelScan={onCancelScan} />)
+  expect(screen.getByText(tr.scan.cancelled)).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: tr.suggestions.rescan }))
+  expect(onRescan).toHaveBeenCalledOnce()
+})
