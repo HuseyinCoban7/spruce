@@ -16,7 +16,7 @@ her temizlikten önce listeyi gözden geçirin ve önemli dosyalarınızın yede
 
 Setup dosyası kod imzası taşımaz; ilk kurulumda Windows SmartScreen uyarı verebilir (**Ek bilgi → Yine de çalıştır**).
 İndirdiğiniz dosyanın değiştirilmediğini, sürüm notlarındaki SHA-256 değeriyle karşılaştırarak doğrulayabilirsiniz:
-`Get-FileHash .\Spruce-Setup-1.0.0.exe`
+`Get-FileHash .\Spruce-Setup-1.0.1.exe`
 
 ## Gereksinimler
 
