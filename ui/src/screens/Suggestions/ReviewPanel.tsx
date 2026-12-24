@@ -1,13 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { trapTab } from '../../components/focusTrap'
 import { ElevateButton } from '../../components/ElevateButton'
-import { formatBytes, shortenPath } from '../../format'
+import { formatBytes, longDate, shortenPath } from '../../format'
 import { tr } from '../../strings/tr'
 import { CATEGORY_ICON, reasonLine, TONE } from './meta'
 import { isSelectable, type Category, type SuggestionItem } from './types'
-
-const longDate = (iso: string) =>
-  new Date(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric' })
 
 interface Props {
   category: Category

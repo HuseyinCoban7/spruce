@@ -128,8 +128,14 @@ export const tr = {
   },
   clean: {
     confirmTitle: 'Seçilenler temizlensin mi?',
-    summary: (n: number, bytes: number) =>
-      `${n.toLocaleString('tr-TR')} öğe, ${formatBytes(bytes)}. Kalıntılar ve eski dosyalar Geri Dönüşüm Kutusu'na gider; geçici dosyalar ve önbellekler kalıcı silinir.`,
+    // Only what applies to the selection: leftovers and old files are recycled, caches are deleted.
+    summary: (n: number, bytes: number, recycles: boolean, deletes: boolean) =>
+      `${n.toLocaleString('tr-TR')} öğe, ${formatBytes(bytes)}. ` +
+      (recycles && deletes
+        ? "Kalıntılar ve eski dosyalar Geri Dönüşüm Kutusu'na gider; geçici dosyalar ve önbellekler kalıcı silinir."
+        : recycles
+          ? "Hepsi Geri Dönüşüm Kutusu'na gider; kutuyu boşaltana kadar geri alabilirsin."
+          : 'Geçici dosyalar ve önbellekler kalıcı silinir; geri alınamaz.'),
     personalConfirm: "Kişisel klasörlerdeki dosyaları da Geri Dönüşüm Kutusu'na gönder",
     // R19: the host skips (bin_full) whatever no longer fits, so the shell never purges the user's older bin items.
     binFullWarning: (recycleBytes: number, budgetBytes: number) =>

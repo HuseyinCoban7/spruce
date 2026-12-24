@@ -278,3 +278,11 @@ test('renders page header title', async () => {
   expect(h1.closest('header.page-header')).not.toBeNull()
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
 })
+
+test('a failed scan can be started again from the map', async () => {
+  const onRescan = vi.fn()
+  const fake = fakeBridge()
+  render(<DiskMap bridge={fake.bridge} scan={{ phase: 'failed', filesSeen: 0, bytesSeen: 0, error: 'disk gone' }} onRescan={onRescan} />)
+  await userEvent.setup().click(screen.getByRole('button', { name: tr.diskMap.retry }))
+  expect(onRescan).toHaveBeenCalledOnce()
+})

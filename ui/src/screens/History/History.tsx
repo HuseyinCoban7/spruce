@@ -1,19 +1,19 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { bridge as defaultBridge, type Bridge } from '../../bridge'
 import { Card } from '../../components/Card'
 import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
+import { Segmented } from '../../components/Segmented'
 import { Skeleton } from '../../components/Skeleton'
+import { errorText } from '../../errorText'
 import { formatBytes } from '../../format'
 import { tr } from '../../strings/tr'
 import { GrowthList } from './GrowthList'
 import type { HistoryView, Period } from './types'
 import { UsageChart } from './UsageChart'
 
-const PERIODS: Period[] = ['1m', '3m', '1y', 'all']
+const PERIODS = (['1m', '3m', '1y', 'all'] as const).map((value) => ({ value, label: tr.history.periods[value] }))
 const GB = 1024 ** 3
-
-const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 
 /** Disk usage over time (one point per scan), headline numbers and the folders that grew the most. */
 export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bridge; onOpenFolder(path: string): void }) {
@@ -23,7 +23,6 @@ export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bri
   const periodRef = useRef(period)
   // Load ticket: only the newest request may commit its result.
   const latest = useRef(0)
-  const radios = useRef<Array<HTMLButtonElement | null>>([])
 
   const load = useCallback(
     async (p: Period) => {
@@ -51,15 +50,6 @@ export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bri
     return bridge.onEvent('history.updated', () => void load(periodRef.current))
   }, [bridge, load])
 
-  function onKeyDown(e: KeyboardEvent, index: number) {
-    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-    if (!step) return
-    e.preventDefault()
-    const next = (index + step + PERIODS.length) % PERIODS.length
-    radios.current[next]?.focus()
-    setPeriod(PERIODS[next])
-  }
-
   const change = view?.changeBytes ?? null
   const changeClass = change === null || change === 0 ? '' : change > 0 ? 'grow' : 'shrink'
   const changeText = change === null ? '—' : (change > 0 ? '+' : change < 0 ? '−' : '') + formatBytes(Math.abs(change))
@@ -68,26 +58,7 @@ export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bri
     <main className="screen history">
       <PageHeader
         title={tr.history.heading}
-        actions={
-          <div className="segmented" role="radiogroup" aria-label={tr.history.periodLabel}>
-            {PERIODS.map((p, i) => (
-              <button
-                key={p}
-                ref={(el) => {
-                  radios.current[i] = el
-                }}
-                type="button"
-                role="radio"
-                aria-checked={period === p}
-                tabIndex={period === p ? 0 : -1}
-                onClick={() => setPeriod(p)}
-                onKeyDown={(e) => onKeyDown(e, i)}
-              >
-                {tr.history.periods[p]}
-              </button>
-            ))}
-          </div>
-        }
+        actions={<Segmented label={tr.history.periodLabel} options={PERIODS} value={period} onChange={(p) => setPeriod(p)} />}
       />
 
       {error && (

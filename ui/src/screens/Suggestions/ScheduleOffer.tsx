@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { BridgeError, type Bridge } from '../../bridge'
+import type { Bridge } from '../../bridge'
+import { errorText } from '../../errorText'
 import { tr } from '../../strings/tr'
 
 interface ScheduleReply {
   offerVisible: boolean
 }
-
-const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 
 /** One-time card offering the weekly silent scan; hides itself once accepted or dismissed. */
 export function ScheduleOffer({ bridge }: { bridge: Bridge }): JSX.Element | null {

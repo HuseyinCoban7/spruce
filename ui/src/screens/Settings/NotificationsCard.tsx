@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { BridgeError, type Bridge } from '../../bridge'
+import type { Bridge } from '../../bridge'
 import { Card } from '../../components/Card'
 import { Segmented } from '../../components/Segmented'
+import { errorText } from '../../errorText'
 import { tr } from '../../strings/tr'
 
 interface NotifySettings {
@@ -15,7 +16,6 @@ interface NotifySettings {
 
 const GROWTH_OPTIONS = [5, 10, 20, 50].map((n) => ({ value: n, label: tr.notifications.gb(n) }))
 const LOW_SPACE_OPTIONS = [25, 50, 100].map((n) => ({ value: n, label: tr.notifications.gb(n) }))
-const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 
 /** Settings card for the three scheduled-scan notifications, their thresholds and a test notification. */
 export function NotificationsCard({ bridge, scheduleOn }: { bridge: Bridge; scheduleOn: boolean }): JSX.Element {

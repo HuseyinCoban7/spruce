@@ -3,6 +3,7 @@ import { BridgeError, type Bridge } from '../../bridge'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
+import { errorText } from '../../errorText'
 import { formatBytes, shortenPath } from '../../format'
 import { AlertIcon, TrashIcon } from '../../shell/icons'
 import type { CleanApi } from '../../shell/useClean'
@@ -27,7 +28,6 @@ type Status = 'loading' | 'computing' | 'ready' | 'none' | 'error'
 type Notice = { kind: 'info' | 'error'; text: string }
 type Selection = { generation: number; ids: ReadonlySet<string> }
 
-const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 const sum = (items: SuggestionItem[]) => items.reduce((n, i) => n + i.sizeBytes, 0)
 
 interface Props {
@@ -37,12 +37,14 @@ interface Props {
   clean: CleanApi
   /** Starts a new disk scan (the shell's useScan). */
   onRescan(): void
+  /** Restarts the app elevated (the shell's), so admin rows become cleanable. */
+  onElevate(): void
   /** False outside Program Files: restart-as-administrator buttons are disabled with the reason (F1). */
   elevateBlocked: string | null
 }
 
 /** Home screen: what can be cleaned safely, why, and the confirm → progress → result clean flow. */
-export function Suggestions({ bridge, scan, clean, onRescan, elevateBlocked }: Props): JSX.Element {
+export function Suggestions({ bridge, scan, clean, onRescan, onElevate, elevateBlocked }: Props): JSX.Element {
   const [status, setStatus] = useState<Status>('loading')
   const [set, setSet] = useState<SuggestionSet | null>(null)
   const [selection, setSelection] = useState<Selection>({ generation: -1, ids: new Set() })
@@ -191,11 +193,6 @@ export function Suggestions({ bridge, scan, clean, onRescan, elevateBlocked }: P
 
   const closeReview = useCallback(() => setReviewing(null), [])
 
-  // Same host call as the sidebar's elevate button: the app restarts elevated (UAC), so admin rows become cleanable.
-  function elevate() {
-    bridge.call('app.restartElevated').catch((e) => setNotice({ kind: 'error', text: errorText(e) }))
-  }
-
   const { phase, done } = scan
   const cleaning = clean.state
   const busy = clean.emptying
@@ -234,7 +231,16 @@ export function Suggestions({ bridge, scan, clean, onRescan, elevateBlocked }: P
 
   return (
     <main className="screen suggestions">
-      <PageHeader title={tr.suggestions.heading} />
+      <PageHeader
+        title={tr.suggestions.heading}
+        actions={
+          view === 'ready' && (
+            <button type="button" className="ghost" disabled={busy} onClick={rescan}>
+              {tr.suggestions.rescan}
+            </button>
+          )
+        }
+      />
       {/* Announces phase changes only; counters and totals change too often for a live region. */}
       <p className="visually-hidden" role="status">
         {statusText}
@@ -440,7 +446,7 @@ export function Suggestions({ bridge, scan, clean, onRescan, elevateBlocked }: P
           onToggle={toggle}
           onClose={closeReview}
           onOpenInExplorer={openInExplorer}
-          onElevate={elevate}
+          onElevate={onElevate}
           elevateBlocked={elevateBlocked}
         />
       )}
@@ -451,6 +457,8 @@ export function Suggestions({ bridge, scan, clean, onRescan, elevateBlocked }: P
           bytes={chosenBytes}
           recycleBytes={sum(chosen.filter((i) => i.category !== 'Caches'))}
           recycleBudgetBytes={set?.recycleBudgetBytes}
+          deletes={chosen.some((i) => i.category === 'Caches')}
+          recycles={chosen.some((i) => i.category !== 'Caches')}
           hasPersonal={chosen.some((i) => i.isPersonal)}
           onConfirm={(personal) => void startClean(personal)}
           onCancel={() => setConfirming(false)}

@@ -245,3 +245,34 @@ test('screen transition class is present when motion is allowed', async () => {
     restore()
   }
 })
+
+const FREED = { ...INFO, freeBytes: 252.5 * GB }
+
+test.each([
+  ['scan.done', DONE],
+  ['clean.done', { freedBytes: GB, cleaned: 1, skipped: [] }],
+  ['clean.failed', { message: 'x' }],
+  ['leftovers.done', { cleaned: 1, freedBytes: GB, backedUp: 0, skipped: [], kept: [] }],
+])('disk usage in the sidebar is read again after %s', async (event, data) => {
+  const fake = setup()
+  await screen.findByText('C: 711,2 GB / 952,5 GB')
+  fake.responses['app.info'] = () => ({ ...FREED, startScreen: 'gecmis' })
+  act(() => fake.emit(event, data))
+  expect(await screen.findByText('C: 700,0 GB / 952,5 GB')).toBeInTheDocument()
+  // A refresh never moves the user to another screen.
+  expect(screen.getByRole('button', { name: tr.nav.suggestions })).toHaveAttribute('aria-current', 'page')
+})
+
+test('disk usage in the sidebar is read again after the bin was emptied', async () => {
+  const user = userEvent.setup()
+  const fake = setup({
+    'suggestions.get': () => ({ ...SET, recycleBin: { bytes: GB, count: 3 } }),
+    'suggestions.emptyRecycleBin': () => ({ emptied: true }),
+  })
+  await screen.findByText('C: 711,2 GB / 952,5 GB')
+  act(() => fake.emit('scan.done', DONE))
+  await user.click(await screen.findByRole('button', { name: tr.recycleBin.action }))
+  fake.responses['app.info'] = () => FREED
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: tr.recycleBin.action }))
+  expect(await screen.findByText('C: 700,0 GB / 952,5 GB')).toBeInTheDocument()
+})

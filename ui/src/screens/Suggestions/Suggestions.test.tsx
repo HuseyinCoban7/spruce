@@ -10,9 +10,10 @@ import { HUGE, item, MB, POSTMAN, SET, WINTEMP } from './fixtures'
 import { Suggestions } from './Suggestions'
 
 // The clean state lives in the shell (useClean), as in App.
-function Harness({ bridge, scan, onRescan }: { bridge: ReturnType<typeof fakeBridge>['bridge']; scan: ScanState; onRescan(): void }) {
+function Harness(props: { bridge: ReturnType<typeof fakeBridge>['bridge']; scan: ScanState; onRescan(): void; onElevate(): void }) {
+  const { bridge, scan, onRescan, onElevate } = props
   const clean = useClean(bridge)
-  return <Suggestions bridge={bridge} scan={scan} clean={clean} elevateBlocked={null} onRescan={onRescan} />
+  return <Suggestions bridge={bridge} scan={scan} clean={clean} elevateBlocked={null} onElevate={onElevate} onRescan={onRescan} />
 }
 
 const DONE: ScanState = {
@@ -27,6 +28,7 @@ const STALE = tr.suggestions.categories.StaleFiles.title
 
 function setup(responses: Record<string, (p: any) => unknown> = {}, scan: ScanState = DONE) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const onRescan = vi.fn()
+  const onElevate = vi.fn()
   const fake = fakeBridge({
     'suggestions.get': () => SET,
     'suggestions.clean': () => ({ started: true }),
@@ -34,9 +36,9 @@ function setup(responses: Record<string, (p: any) => unknown> = {}, scan: ScanSt
     'disk.openInExplorer': () => ({ opened: true }),
     ...responses,
   })
-  const view = render(<Harness bridge={fake.bridge} scan={scan} onRescan={onRescan} />)
-  const setScan = (next: ScanState) => view.rerender(<Harness bridge={fake.bridge} scan={next} onRescan={onRescan} />)
-  return { fake, onRescan, setScan, user: userEvent.setup(), ...view }
+  const view = render(<Harness bridge={fake.bridge} scan={scan} onRescan={onRescan} onElevate={onElevate} />)
+  const setScan = (next: ScanState) => view.rerender(<Harness bridge={fake.bridge} scan={next} onRescan={onRescan} onElevate={onElevate} />)
+  return { fake, onRescan, onElevate, setScan, user: userEvent.setup(), ...view }
 }
 
 const hero = () => screen.getByRole('region', { name: tr.suggestions.heroLabel })
@@ -115,9 +117,8 @@ test('too-large and admin-required items are not selectable and not counted', as
 })
 
 test('Windows Temp with unknown size is never selected or counted; its hint restarts elevated', async () => {
-  const { user, fake } = await ready({
+  const { user, fake, onElevate } = await ready({
     'suggestions.get': () => ({ ...SET, items: [...SET.items, WINTEMP] }),
-    'app.restartElevated': () => ({ accepted: true }),
   })
   // Same totals as without it: Postman 50 + Temp 200 + npm 100.
   heroTotal('350,0 MB')
@@ -136,13 +137,13 @@ test('Windows Temp with unknown size is never selected or counted; its hint rest
   expect(within(panel).getByText(tr.review.selected(2, 300 * MB))).toBeInTheDocument()
   expect(within(win).getByRole('checkbox', { name: 'Windows Temp' })).not.toBeChecked()
   await user.click(within(win).getByRole('button', { name: tr.review.restartElevated }))
-  await waitFor(() => expect(fake.callsTo('app.restartElevated')).toBe(1))
+  expect(onElevate).toHaveBeenCalledOnce()
 
   await user.keyboard('{Escape}')
   await user.click(cleanButton())
   const dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
   expect(within(dialog).getByText(/geçici dosyalar ve önbellekler kalıcı silinir/)).toBeInTheDocument()
-  expect(within(dialog).getByText(tr.clean.summary(3, 350 * MB))).toBeInTheDocument()
+  expect(within(dialog).getByText(tr.clean.summary(3, 350 * MB, true, true))).toBeInTheDocument()
   await user.click(within(dialog).getByRole('button', { name: tr.clean.confirm }))
   await waitFor(() => expect(fake.callsTo('suggestions.clean')).toBe(1))
   const sent = fake.calls.find(([m]) => m === 'suggestions.clean')![1] as { ids: string[] }
@@ -157,7 +158,7 @@ test('clean confirm with a personal item requires the extra checkbox and sends p
 
   await user.click(cleanButton())
   const dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
-  expect(within(dialog).getByText(tr.clean.summary(4, 350 * MB + 4096 * MB))).toBeInTheDocument()
+  expect(within(dialog).getByText(tr.clean.summary(4, 350 * MB + 4096 * MB, true, true))).toBeInTheDocument()
   const ok = within(dialog).getByRole('button', { name: tr.clean.confirm })
   expect(ok).toBeDisabled()
 
@@ -443,4 +444,28 @@ test('renders page header title', async () => {
   const h1 = screen.getByRole('heading', { level: 1, name: tr.suggestions.heading })
   expect(h1.closest('header.page-header')).not.toBeNull()
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+})
+
+test('the ready list offers a rescan in the header', async () => {
+  const { user, onRescan } = await ready()
+  await user.click(within(screen.getByRole('banner')).getByRole('button', { name: tr.suggestions.rescan }))
+  expect(onRescan).toHaveBeenCalledTimes(1)
+})
+
+test('the confirm speaks only of what is selected: caches are deleted, leftovers go to the bin', async () => {
+  const { user } = await ready()
+  await user.click(categoryBox(LEFT)) // all
+  await user.click(categoryBox(LEFT)) // none: only caches are left
+  await user.click(cleanButton())
+  let dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
+  expect(within(dialog).getByText(/kalıcı silinir/)).toBeInTheDocument()
+  expect(within(dialog).queryByText(/Geri Dönüşüm Kutusu/)).not.toBeInTheDocument()
+  await user.click(within(dialog).getByRole('button', { name: tr.confirm.cancel }))
+
+  await user.click(categoryBox(LEFT))
+  await user.click(categoryBox(CACHE)) // none
+  await user.click(cleanButton())
+  dialog = screen.getByRole('dialog', { name: tr.clean.confirmTitle })
+  expect(within(dialog).getByText(/Geri Dönüşüm Kutusu'na gider/)).toBeInTheDocument()
+  expect(within(dialog).queryByText(/kalıcı silinir/)).not.toBeInTheDocument()
 })

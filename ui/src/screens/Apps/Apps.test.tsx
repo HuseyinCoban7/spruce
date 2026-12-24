@@ -155,6 +155,16 @@ describe('Apps screen', () => {
     await waitFor(() => expect(container.querySelector('img.ap-ico.large')).toHaveAttribute('src', PNG('AAA')))
   })
 
+  test('search ignores the Turkish dotted and dotless i', async () => {
+    const { user } = setup([app('a', 'İŞLEM Aracı'), app('b', 'INTEL Driver'), app('c', 'Zoom')])
+    const search = await screen.findByRole('searchbox', { name: tr.apps.searchLabel })
+    await user.type(search, 'işlem araci')
+    expect(rowNames()).toEqual(['İŞLEM Aracı'])
+    await user.clear(search)
+    await user.type(search, 'ıntel')
+    expect(rowNames()).toEqual(['INTEL Driver'])
+  })
+
   test('search filters by name and publisher', async () => {
     const { user } = setup()
     const search = await screen.findByRole('searchbox', {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BridgeError, type Bridge } from '../bridge'
-import { tr } from '../strings/tr'
+import { errorText } from '../errorText'
 
 export interface ScanDone {
   rootPath: string
@@ -43,8 +43,7 @@ export function useScan(bridge: Bridge): { state: ScanState; start(): void } {
     bridge.call('scan.start').catch((e: unknown) => {
       // The host is already scanning (second start, page reload): keep following its events.
       if (e instanceof BridgeError && e.code === 'scan_busy') return
-      const error = (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
-      setState((s) => ({ ...s, phase: 'failed', error }))
+      setState((s) => ({ ...s, phase: 'failed', error: errorText(e) }))
     })
   }, [bridge])
 

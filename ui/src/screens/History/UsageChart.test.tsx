@@ -19,21 +19,34 @@ test('draws one circle per point and a dashed threshold line', () => {
   expect(container.innerHTML).not.toMatch(/NaN/)
 })
 
-test('point has accessible label with date, size and kind', async () => {
-  const user = userEvent.setup()
-  const { container } = render(<UsageChart points={GROWN_VIEW.points} thresholdBytes={THRESHOLD} />)
+test('points have accessible labels with date, size and kind', () => {
+  render(<UsageChart points={GROWN_VIEW.points} thresholdBytes={THRESHOLD} />)
   const label = tr.history.pointLabel('1 Ekim 2026', 420 * 1024 ** 3, 'Scheduled')
-  const dot = screen.getByLabelText(label)
-  expect(dot).toHaveAttribute('tabindex', '0')
+  expect(screen.getByRole('img', { name: label })).toBeInTheDocument()
   expect(label).toContain(formatBytes(420 * 1024 ** 3))
   expect(label).toContain(tr.history.kind.Scheduled)
-  // Focus shows the tooltip; leaving hides it.
+})
+
+test('the chart is one tab stop on the newest point; arrows, Home and End move between points', async () => {
+  const user = userEvent.setup()
+  const { container } = render(<UsageChart points={GROWN_VIEW.points} thresholdBytes={THRESHOLD} />)
+  const dots = [...container.querySelectorAll('circle')]
   expect(container.querySelector('.chart-tip')).toBeNull()
+
   await user.tab()
+  expect(dots[2]).toHaveFocus()
   expect(container.querySelector('.chart-tip')).not.toBeNull()
+  await user.keyboard('{ArrowRight}') // already at the end
+  expect(dots[2]).toHaveFocus()
+  await user.keyboard('{ArrowLeft}')
+  expect(dots[1]).toHaveFocus()
+  await user.keyboard('{Home}')
+  expect(dots[0]).toHaveFocus()
+  await user.keyboard('{End}')
+  expect(dots[2]).toHaveFocus()
+
   await user.tab()
-  await user.tab()
-  await user.tab()
+  expect(document.body).toHaveFocus()
   expect(container.querySelector('.chart-tip')).toBeNull()
 })
 

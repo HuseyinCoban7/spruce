@@ -3,6 +3,7 @@ import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
 import { Card } from '../../components/Card'
 import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
+import { errorText } from '../../errorText'
 import { formatBytes, shortenPath } from '../../format'
 import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
@@ -34,10 +35,6 @@ function crumbsTo(rootPath: string, path: string): Crumb[] | null {
   return crumbs
 }
 
-function errorText(e: unknown): string {
-  return (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
-}
-
 /**
  * Read-only disk dashboard for the scanned drive or any folder in it: file-type ring, largest children
  * as bars (folders drill down) and a last-used age histogram. Nothing here deletes or moves anything.
@@ -46,11 +43,14 @@ function errorText(e: unknown): string {
 export default function DiskMap({
   bridge = defaultBridge,
   scan,
+  onRescan,
   initialPath = null,
   onInitialPathUsed,
 }: {
   bridge?: Bridge
   scan: ScanState
+  /** Starts a new scan (the shell's), offered when the last one failed. */
+  onRescan?(): void
   /** Folder to open instead of the root once the scan result is ready (e.g. from the history screen). */
   initialPath?: string | null
   onInitialPathUsed?(): void
@@ -194,7 +194,17 @@ export default function DiskMap({
           onProtect={addProtection}
         />
       ) : scan.phase === 'failed' ? (
-        <EmptyState tone="error" title={tr.scan.failed(scan.error ?? tr.error.internal)} />
+        <EmptyState
+          tone="error"
+          title={tr.scan.failed(scan.error ?? tr.error.internal)}
+          action={
+            onRescan && (
+              <button type="button" className="primary" onClick={onRescan}>
+                {tr.diskMap.retry}
+              </button>
+            )
+          }
+        />
       ) : waiting ? (
         <EmptyState title={tr.diskMap.waiting} text={tr.diskMap.waitingHint} />
       ) : loadError ? (

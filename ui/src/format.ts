@@ -25,6 +25,11 @@ export function formatPercent(part: number, whole: number): string {
   return p < 0.1 ? '<%0,1' : `%${oneDecimal(p)}`
 }
 
+/** Lower-cased for searching, with İ, I, ı and i all the same letter: "ıntel" finds "INTEL". */
+export function foldText(s: string): string {
+  return s.toLocaleLowerCase('tr-TR').replaceAll('ı', 'i')
+}
+
 /** Middle-ellipsis: keeps the drive prefix and the tail of the path. */
 export function shortenPath(path: string, max = 60): string {
   if (path.length <= max) return path

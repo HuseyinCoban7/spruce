@@ -20,9 +20,9 @@ function Row({ row, checked, locked, onToggle }: { row: LeftoverRow; checked: bo
   const isFile = row.kind === 'Folder' || row.kind === 'File'
   return (
     <li className={`sg-item${locked ? ' locked' : ''}`} aria-labelledby={id}>
-      <input type="checkbox" className="check" aria-labelledby={id} checked={checked} disabled={locked} onChange={onToggle} />
+      <input id={`${id}-box`} type="checkbox" className="check" aria-labelledby={id} checked={checked} disabled={locked} onChange={onToggle} />
       <div className="sg-main">
-        <label id={id} className="sg-name" title={row.name}>
+        <label id={id} htmlFor={`${id}-box`} className="sg-name" title={row.name}>
           {row.name}
         </label>
         {row.location && (

@@ -4,6 +4,8 @@ import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
 import { Skeleton } from '../../components/Skeleton'
 import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
+import { errorText } from '../../errorText'
+import { foldText } from '../../format'
 import type { UninstallApi } from '../../shell/useUninstall'
 import { tr } from '../../strings/tr'
 import { AppList } from './AppList'
@@ -16,8 +18,6 @@ const NO_ICONS: Record<string, string> = {}
 const NEVER = new Date(0) // placeholder before the first load, when there is nothing to age
 const SORTS: SortKey[] = ['size', 'lastUsed', 'installed']
 const FILTERS: Filter[] = ['all', 'unused', 'store']
-
-const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 
 interface Loaded {
   result: AppsListResult
@@ -143,11 +143,11 @@ export function Apps(props: {
   const now = loaded?.now ?? NEVER
 
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const q = foldText(query.trim())
     const matches = apps.filter(
       (a) =>
         (filter === 'all' || (filter === 'store' ? a.kind === 'Store' : isUnused(a, months, now))) &&
-        (!q || a.name.toLowerCase().includes(q) || (a.publisher ?? '').toLowerCase().includes(q)),
+        (!q || foldText(a.name).includes(q) || foldText(a.publisher ?? '').includes(q)),
     )
     return sortApps(matches, sort)
   }, [apps, query, filter, sort, months, now])

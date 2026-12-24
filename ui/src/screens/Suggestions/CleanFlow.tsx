@@ -15,6 +15,8 @@ export function CleanConfirm({
   bytes,
   recycleBytes,
   recycleBudgetBytes,
+  recycles,
+  deletes,
   hasPersonal,
   onConfirm,
   onCancel,
@@ -25,6 +27,9 @@ export function CleanConfirm({
   recycleBytes: number
   /** Room left in the bin; null / undefined when unknown (no warning). */
   recycleBudgetBytes?: number | null
+  /** The selection holds something that goes to the Recycle Bin / that is deleted for good. */
+  recycles: boolean
+  deletes: boolean
   hasPersonal: boolean
   onConfirm(personalConfirmed: boolean): void
   onCancel(): void
@@ -39,7 +44,7 @@ export function CleanConfirm({
       onConfirm={() => onConfirm(hasPersonal && personalOk)}
       onCancel={onCancel}
     >
-      <p>{tr.clean.summary(count, bytes)}</p>
+      <p>{tr.clean.summary(count, bytes, recycles, deletes)}</p>
       {overBudget && (
         <p className="note warn" role="alert">
           <AlertIcon />

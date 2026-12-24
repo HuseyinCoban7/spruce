@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { StrictMode, type ReactNode } from 'react'
 import { expect, test } from 'vitest'
 import { BridgeError, type Bridge } from '../bridge'
+import { tr } from '../strings/tr'
 import { fakeBridge } from '../testing/fakeBridge'
 import { useScan } from './useScan'
 
@@ -74,4 +75,10 @@ test('subscribes before starting and unsubscribes on unmount', async () => {
   await waitFor(() => expect(seen).toEqual([1]))
   unmount()
   for (const e of ['scan.progress', 'scan.fallback', 'scan.done', 'scan.failed']) expect(fake.listenerCount(e)).toBe(0)
+})
+
+test('a scan refused because a clean is running fails with that reason, so it can be retried', async () => {
+  const fake = fakeBridge({ 'scan.start': () => new BridgeError('clean_busy', 'busy') })
+  const { result } = renderHook(() => useScan(fake.bridge))
+  await waitFor(() => expect(result.current.state).toMatchObject({ phase: 'failed', error: tr.error.clean_busy }))
 })

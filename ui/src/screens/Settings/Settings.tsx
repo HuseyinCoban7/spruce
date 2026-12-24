@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { bridge as defaultBridge, BridgeError, type Bridge } from '../../bridge'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { bridge as defaultBridge, type Bridge } from '../../bridge'
 import { Card } from '../../components/Card'
 import { PageHeader } from '../../components/PageHeader'
+import { Segmented } from '../../components/Segmented'
+import { errorText } from '../../errorText'
 import { tr } from '../../strings/tr'
 import { NotificationsCard } from './NotificationsCard'
 import { ScheduleCard } from './ScheduleCard'
 
-const OPTIONS = [3, 6, 12, 24] as const
-
-function errorText(e: unknown): string {
-  return (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
-}
+const OPTIONS = [3, 6, 12, 24].map((value) => ({ value, label: tr.settings.months(value) }))
 
 /** Settings: stale-file threshold (segmented radio group) and the user's protection list. */
 export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }) {
@@ -23,7 +21,6 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
   // Last value the backend accepted, and a counter so only the newest save may touch state.
   const confirmed = useRef<number | null>(null)
   const requestId = useRef(0)
-  const radios = useRef<Array<HTMLButtonElement | null>>([])
 
   const loadPaths = useCallback(() => {
     return bridge.call<{ paths: string[] }>('protection.list').then(
@@ -72,15 +69,6 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
     }
   }
 
-  function onKeyDown(e: KeyboardEvent, index: number) {
-    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-    if (!step) return
-    e.preventDefault()
-    const next = (index + step + OPTIONS.length) % OPTIONS.length
-    radios.current[next]?.focus()
-    void choose(OPTIONS[next])
-  }
-
   async function remove(path: string) {
     setError(null)
     try {
@@ -90,9 +78,6 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
       setError(errorText(e))
     }
   }
-
-  // Roving tabindex: the checked option is the tab stop (first one when nothing is loaded yet).
-  const tabStop = OPTIONS.findIndex((o) => o === months)
 
   return (
     <main className="screen settings">
@@ -107,25 +92,7 @@ export default function Settings({ bridge = defaultBridge }: { bridge?: Bridge }
       <Card title={tr.settings.staleTitle} aria-label={tr.settings.staleTitle}>
         <p className="muted">{tr.settings.staleHint}</p>
         <div className="seg-row">
-          <div className="segmented" role="radiogroup" aria-label={tr.settings.staleTitle}>
-            {OPTIONS.map((o, i) => (
-              <button
-                key={o}
-                ref={(el) => {
-                  radios.current[i] = el
-                }}
-                type="button"
-                role="radio"
-                aria-checked={months === o}
-                tabIndex={i === (tabStop < 0 ? 0 : tabStop) ? 0 : -1}
-                disabled={months === null}
-                onClick={() => void choose(o)}
-                onKeyDown={(e) => onKeyDown(e, i)}
-              >
-                {tr.settings.months(o)}
-              </button>
-            ))}
-          </div>
+          <Segmented label={tr.settings.staleTitle} options={OPTIONS} value={months} onChange={(v) => void choose(v)} disabled={months === null} />
           <span className="saved" role="status">
             {saved ? tr.settings.saved : ''}
           </span>

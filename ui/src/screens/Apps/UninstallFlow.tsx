@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { BridgeError, type Bridge } from '../../bridge'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ElevateButton } from '../../components/ElevateButton'
+import { errorText } from '../../errorText'
 import { formatBytes } from '../../format'
 import { AlertIcon } from '../../shell/icons'
 import type { UninstallApi, UninstallState } from '../../shell/useUninstall'
@@ -10,8 +11,7 @@ import { AppIcon } from './AppList'
 import { LeftoverList } from './LeftoverList'
 import { canSelectLeftover, knownSize, preTicked, type LeftoverRow } from './types'
 
-const errorText = (e: unknown) =>
-  e instanceof BridgeError && e.code === 'stale' ? tr.uninstall.staleSession : (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
+const flowError = (e: unknown) => (e instanceof BridgeError && e.code === 'stale' ? tr.uninstall.staleSession : errorText(e))
 
 /** 0-based index of the step bar's current step. */
 const STEP: Record<Exclude<UninstallState['phase'], 'idle'>, number> = {
@@ -89,7 +89,7 @@ export function UninstallFlow({
     try {
       await action()
     } catch (e) {
-      setError(errorText(e))
+      setError(flowError(e))
     } finally {
       setBusy(false)
     }

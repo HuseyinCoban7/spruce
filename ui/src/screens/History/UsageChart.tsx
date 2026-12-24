@@ -1,5 +1,5 @@
 import { area, line } from 'd3-shape'
-import { useState, type JSX } from 'react'
+import { useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { formatBytes, longDate } from '../../format'
 import { tr } from '../../strings/tr'
 import type { HistoryView } from './types'
@@ -12,9 +12,21 @@ const PLOT_H = H - PAD.top - PAD.bottom
 
 type Point = HistoryView['points'][number]
 
-/** Used-space line over time with the low-space threshold. Each point is one scan and focusable. */
+/** Used-space line over time with the low-space threshold. The points are one tab stop: arrows, Home and End move. */
 export function UsageChart({ points, thresholdBytes }: { points: Point[]; thresholdBytes: number }): JSX.Element {
   const [active, setActive] = useState<number | null>(null)
+  // The point Tab lands on: the last one focused, at first the newest.
+  const [stop, setStop] = useState<number | null>(null)
+  const dots = useRef<Array<SVGCircleElement | null>>([])
+  const end = points.length - 1
+  const tabStop = Math.min(stop ?? end, end)
+
+  function onKeyDown(e: KeyboardEvent, i: number) {
+    const target = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: end }[e.key]
+    if (target === undefined) return
+    e.preventDefault()
+    dots.current[Math.min(end, Math.max(0, target))]?.focus()
+  }
 
   const times = points.map((p) => new Date(p.takenUtc).getTime())
   const used = points.map((p) => p.usedBytes)
@@ -74,9 +86,17 @@ export function UsageChart({ points, thresholdBytes }: { points: Point[]; thresh
           cx={coords[i].x}
           cy={coords[i].y}
           r={i === points.length - 1 ? 5.5 : 3.5}
-          tabIndex={0}
+          ref={(el) => {
+            dots.current[i] = el
+          }}
+          role="img"
+          tabIndex={i === tabStop ? 0 : -1}
           aria-label={tr.history.pointLabel(longDate(p.takenUtc), p.usedBytes, p.kind)}
-          onFocus={() => setActive(i)}
+          onFocus={() => {
+            setActive(i)
+            setStop(i)
+          }}
+          onKeyDown={(e) => onKeyDown(e, i)}
           onBlur={() => setActive(null)}
           onMouseEnter={() => setActive(i)}
           onMouseLeave={() => setActive(null)}

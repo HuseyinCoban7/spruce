@@ -6,7 +6,7 @@ import { tr } from '../../strings/tr'
 import { fakeBridge } from '../../testing/fakeBridge'
 import Settings from './Settings'
 
-function setup(extra: Record<string, (p: unknown) => unknown> = {}, paths: string[] = ['C:\Games', 'D:\Keep']) {
+function setup(extra: Record<string, (p: unknown) => unknown> = {}, paths: string[] = ['C:\\Games', 'D:\\Keep']) {
   let list = [...paths]
   const fake = fakeBridge({
     'settings.get': () => ({ staleThresholdMonths: 6 }),
@@ -72,20 +72,20 @@ test('a stale failed save does not revert a newer successful choice', async () =
 test('lists protected paths and removes one', async () => {
   const user = userEvent.setup()
   const fake = setup()
-  expect(await screen.findByText('C:\Games')).toBeInTheDocument()
-  expect(screen.getByText('D:\Keep')).toBeInTheDocument()
-  await user.click(screen.getByRole('button', { name: tr.settings.remove('C:\Games') }))
-  expect(fake.calls).toContainEqual(['protection.remove', { path: 'C:\Games' }])
-  await waitFor(() => expect(screen.queryByText('C:\Games')).not.toBeInTheDocument())
-  expect(screen.getByText('D:\Keep')).toBeInTheDocument()
+  expect(await screen.findByText('C:\\Games')).toBeInTheDocument()
+  expect(screen.getByText('D:\\Keep')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: tr.settings.remove('C:\\Games') }))
+  expect(fake.calls).toContainEqual(['protection.remove', { path: 'C:\\Games' }])
+  await waitFor(() => expect(screen.queryByText('C:\\Games')).not.toBeInTheDocument())
+  expect(screen.getByText('D:\\Keep')).toBeInTheDocument()
 })
 
 test('keeps the item and shows the error when removal fails', async () => {
   const user = userEvent.setup()
   setup({ 'protection.remove': () => new BridgeError('not_found', 'x') })
-  await user.click(await screen.findByRole('button', { name: tr.settings.remove('C:\Games') }))
+  await user.click(await screen.findByRole('button', { name: tr.settings.remove('C:\\Games') }))
   expect(await screen.findByRole('alert')).toHaveTextContent(tr.error.not_found)
-  expect(screen.getByText('C:\Games')).toBeInTheDocument()
+  expect(screen.getByText('C:\\Games')).toBeInTheDocument()
 })
 
 test('empty protection list shows hint', async () => {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { BridgeError, type Bridge } from '../../bridge'
+import type { Bridge } from '../../bridge'
 import { Card } from '../../components/Card'
 import { Segmented } from '../../components/Segmented'
+import { errorText } from '../../errorText'
 import { tr } from '../../strings/tr'
 
 type Frequency = 'Daily' | 'Weekly' | 'Monthly' | 'Off'
@@ -14,7 +15,6 @@ interface ScheduleReply {
 }
 
 const OPTIONS = (['Daily', 'Weekly', 'Monthly', 'Off'] as const).map((value) => ({ value, label: tr.schedule.frequency[value] }))
-const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 
 interface Props {
   bridge: Bridge

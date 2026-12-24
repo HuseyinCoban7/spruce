@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { bridge as defaultBridge, BridgeError, type Bridge } from './bridge'
 import { elevateBlockedText } from './components/elevateBlocked'
+import { errorText } from './errorText'
 import { Apps } from './screens/Apps/Apps'
 import { History } from './screens/History/History'
 import DiskMap from './screens/DiskMap/DiskMap'
@@ -15,8 +16,6 @@ import { useUninstall } from './shell/useUninstall'
 import { tr } from './strings/tr'
 
 const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-
-const errorText = (e: unknown) => (e instanceof BridgeError && tr.error[e.code]) || tr.error.internal
 
 export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
   const [screen, setScreen] = useState<Screen>('suggestions')
@@ -58,6 +57,21 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
 
   useEffect(() => bridge.onEvent('app.navigate', (d) => openNamedScreen((d as { screen?: string | null } | null)?.screen)), [bridge])
 
+  // Disk usage only; the start screen and the history notice of the first answer are not applied again.
+  const refreshInfo = useCallback(() => {
+    bridge.call<AppInfo>('app.info').then(setInfo, () => {})
+  }, [bridge])
+
+  // Whatever may have changed the free space: a scan, or a clean (also one that stopped halfway).
+  useEffect(() => {
+    const offs = ['scan.done', 'clean.done', 'clean.failed', 'leftovers.done'].map((name) => bridge.onEvent(name, refreshInfo))
+    return () => offs.forEach((off) => off())
+  }, [bridge, refreshInfo])
+
+  // Emptying the bin has no event of its own: read again when it ends.
+  const { emptying } = clean
+  useEffect(() => (emptying ? refreshInfo : undefined), [emptying, refreshInfo])
+
   function openNamedScreen(name: string | null | undefined) {
     if (name === 'gecmis') {
       setAppsFilter(undefined)
@@ -88,7 +102,7 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
       setError(errorText(e))
       // Refused for a reason the buttons can show (set since app.info answered, or app.info never answered): show it.
       if (e instanceof BridgeError && (e.code === 'elevate_unsafe_environment' || e.code === 'elevate_unavailable'))
-        bridge.call<AppInfo>('app.info').then(setInfo, () => {})
+        refreshInfo()
     })
   }
 
@@ -113,11 +127,12 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
           </div>
         )}
         <div key={screen} className={prefersReducedMotion() ? undefined : 'screen-enter'}>
-        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} elevateBlocked={elevateBlocked} onRescan={scan.start} />}
+        {screen === 'suggestions' && <Suggestions bridge={bridge} scan={scan.state} clean={clean} elevateBlocked={elevateBlocked} onElevate={elevate} onRescan={scan.start} />}
         {screen === 'diskmap' && (
           <DiskMap
             bridge={bridge}
             scan={scan.state}
+            onRescan={scan.start}
             initialPath={diskMapPath}
             onInitialPathUsed={() => setDiskMapPath(null)}
           />
