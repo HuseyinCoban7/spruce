@@ -62,6 +62,18 @@ public class InstallerScriptTests
     public void Setup_InstallsPerMachineIntoProgramFiles(string name, string value) =>
         Assert.Equal(value, Directive(ReadScript(), name));
 
+    // Windows 10 2004 and later: setup refuses anything older than the Windows version the app is built against.
+    [Fact]
+    public void Setup_MinVersion_MatchesTheTargetFramework()
+    {
+        var script = ReadScript();
+        var framework = System.Reflection.CustomAttributeExtensions
+            .GetCustomAttribute<System.Runtime.Versioning.SupportedOSPlatformAttribute>(typeof(SelfIdentity).Assembly);
+        Assert.NotNull(framework);
+        Assert.Equal(framework.PlatformName, "Windows" + Directive(script, "MinVersion") + ".0");
+        Assert.Contains("Windows 10 sürüm 2004", Directive(script, "WinVersionTooLowError"));
+    }
+
     // Renamed from "PC Cleaner" to Spruce: the old machine-wide folder and shortcuts go, and only admin-only places are named.
     [Fact]
     public void Install_RemovesTheOldPcCleanerFolderAndShortcuts()

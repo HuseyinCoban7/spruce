@@ -25,6 +25,8 @@ OutputDir=..\artifacts
 OutputBaseFilename=Spruce-Setup-{#MyAppVersion}
 ; The app holds Local\PCCleaner.UI / Local\PCCleaner.Headless; unprefixed names resolve to the same session namespace.
 AppMutex=PCCleaner.UI,PCCleaner.Headless
+; Windows 10 2004, the version the app is built against (TargetFramework); InstallerScriptTests keeps them in step.
+MinVersion=10.0.19041
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
@@ -33,6 +35,7 @@ WizardStyle=modern
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 
 [Messages]
+WinVersionTooLowError=Spruce için Windows 10 sürüm 2004 ya da daha yenisi gerekir (Windows 11 de olur).
 ; AppMutex hits: the window may be closed while a scheduled scan still runs in the background, so name both.
 SetupAppRunningError=Spruce açık ya da arka planda tarama yapıyor.%n%nDevam etmek için Spruce'u kapat (arka plandaki taramanın bitmesini bekle) ve Tamam'a bas. Vazgeçmek için İptal'e bas.
 UninstallAppRunningError=Spruce açık ya da arka planda tarama yapıyor.%n%nDevam etmek için Spruce'u kapat (arka plandaki taramanın bitmesini bekle) ve Tamam'a bas. Vazgeçmek için İptal'e bas.

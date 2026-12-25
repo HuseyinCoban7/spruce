@@ -2,7 +2,7 @@
 
 _Eski adı: PC Cleaner._
 
-Windows 11 için kişisel disk temizleme uygulaması: .NET 10 WPF + WebView2 kabuğu (`src/PcCleaner.App`),
+Windows 10 (sürüm 2004 ve sonrası, 64 bit) ve Windows 11 için kişisel disk temizleme uygulaması: .NET 10 WPF + WebView2 kabuğu (`src/PcCleaner.App`),
 iş mantığı (`src/PcCleaner.Core`), React/Vite arayüzü (`ui/`).
 
 Disk haritası hiçbir şeyi kalıcı olarak silmez; seçilen öğeler yalnızca Geri Dönüşüm Kutusu'na gönderilir.
@@ -16,13 +16,13 @@ her temizlikten önce listeyi gözden geçirin ve önemli dosyalarınızın yede
 
 Setup dosyası kod imzası taşımaz; ilk kurulumda Windows SmartScreen uyarı verebilir (**Ek bilgi → Yine de çalıştır**).
 İndirdiğiniz dosyanın değiştirilmediğini, sürüm notlarındaki SHA-256 değeriyle karşılaştırarak doğrulayabilirsiniz:
-`Get-FileHash .\Spruce-Setup-1.0.1.exe`
+`Get-FileHash .\Spruce-Setup-1.1.0.exe`
 
 ## Gereksinimler
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - [Node.js 22](https://nodejs.org/)
-- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (Windows 11'de genellikle yüklüdür)
+- [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (Windows 11'de hazır gelir, Windows 10'da çoğunlukla yüklüdür)
 
 ## Derleme ve çalıştırma
 
@@ -46,8 +46,13 @@ Spruce tek bir setup dosyasıyla bilgisayara kurulur: `C:\Program Files\Spruce`.
 izni (UAC) ister; program her zamanki gibi UAC istemeden, kendi hesabınızın yetkisiyle açılır. Program klasörünü yalnız
 yöneticiler değiştirebildiği için "Yönetici olarak yeniden başlat" yalnız bu kurulu sürümde kullanılabilir.
 
-**Gereksinim:** yok. .NET çalışma ortamı setup'ın içindedir (ayrıca .NET kurmak gerekmez). Arayüz Windows 11'de hazır gelen
-Microsoft Edge WebView2 çalışma ortamını kullanır.
+**Gereksinim:** 64 bit Windows 10 sürüm 2004 (derleme 19041) ya da sonrası, veya Windows 11; setup daha eski sürümlerde
+kurulmaz. .NET çalışma ortamı setup'ın içindedir (ayrıca .NET kurmak gerekmez). Arayüz Microsoft Edge WebView2 çalışma
+ortamını kullanır: Windows 11'de hazır gelir, Windows 10'da çoğunlukla yüklüdür. Yoksa Spruce açılırken Microsoft'un indirme
+sayfasını önerir.
+
+Windows 10'da başlık çubuğu Windows'un kendi koyu renginde, yazı tipi Segoe UI'dir. Microsoft .NET 10 için ev kullanıcısı
+Windows 10 sürümlerini resmî destek listesinde tutmaz; uygulama Windows 10'lu bir bilgisayarda henüz denenmedi.
 
 **Setup'ı üretme:**
 
@@ -209,7 +214,7 @@ Sistem bileşenleri, güncellemeler, bir ürünün alt parçaları ve Windows'un
   zamanı kullanılmaz. Son kullanımı bilinmeyen programlar "6+ ay açılmayan" sayısına girmez; eşik Ayarlar'daki eski dosya
   eşiğidir.
 - **Etiketler:** Korunan (geliştirici araçları ve ortam değişkenlerinin gösterdiği klasörler), eski sürüm (daha yenisi kurulu),
-  Store, Yönetici gerekir ve "N+ ay" (uzun süredir açılmamış).
+  Store ve "N+ ay" (uzun süredir açılmamış). Kaldırmak için yönetici izni gereken programlarda adın yanında küçük bir kalkan durur.
 - Sağdaki panel boyut, son kullanım, kurulum tarihi, sürüm, konum ve kurulum türünü (kullanıcıya / makineye) gösterir;
   "Kaldır…" ve "Explorer'da aç" düğmeleri buradadır. Kaldırıcısı olmayan programlar listede görünür ama kaldırılamaz.
 

@@ -4,7 +4,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ElevateButton } from '../../components/ElevateButton'
 import { errorText } from '../../errorText'
 import { formatBytes } from '../../format'
-import { AlertIcon } from '../../shell/icons'
+import { AlertIcon, CheckIcon } from '../../shell/icons'
 import type { UninstallApi, UninstallState } from '../../shell/useUninstall'
 import { tr } from '../../strings/tr'
 import { AppIcon } from './AppList'
@@ -29,7 +29,7 @@ function StepBar({ current }: { current: number }) {
     <ol className="un-steps" aria-label={tr.uninstall.stepsLabel}>
       {tr.uninstall.steps.map((label, i) => (
         <li key={label} className={i < current ? 'done' : i === current ? 'on' : ''} aria-current={i === current ? 'step' : undefined}>
-          {i < current ? '✓ ' : `${i + 1} `}
+          {i < current ? <CheckIcon /> : `${i + 1} `}
           {label}
         </li>
       ))}

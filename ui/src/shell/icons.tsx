@@ -55,6 +55,26 @@ export const CheckIcon = () => (
   </Icon>
 )
 
+export const CloseIcon = () => (
+  <Icon>
+    <path d="M4 4l8 8M12 4l-8 8" />
+  </Icon>
+)
+
+export const LockIcon = () => (
+  <Icon>
+    <rect x="3.4" y="7" width="9.2" height="6.6" rx="1.4" fill="currentColor" fillOpacity=".18" />
+    <path d="M5.4 7V5a2.6 2.6 0 0 1 5.2 0v2" />
+  </Icon>
+)
+
+// Needs administrator rights (Windows marks this with a shield too).
+export const ShieldIcon = () => (
+  <Icon>
+    <path d="M8 1.8 13 3.6v4c0 3-2 5.4-5 6.6-3-1.2-5-3.6-5-6.6v-4Z" fill="currentColor" fillOpacity=".14" />
+  </Icon>
+)
+
 export const AlertIcon = () => (
   <Icon>
     <path d="M8 2 14.5 13.5h-13Z" />

@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { formatBytes, shortenPath } from '../../format'
+import { LockIcon } from '../../shell/icons'
 import { tr } from '../../strings/tr'
 import { canSelectLeftover, LEFTOVER_GROUPS, type LeftoverRow } from './types'
 
@@ -35,6 +36,7 @@ function Row({ row, checked, locked, onToggle }: { row: LeftoverRow; checked: bo
         </p>
         <p className="sg-tags">
           <span className={`tag${TAG_CLASS[row.label] ?? ''}`}>
+            {row.label === 'Personal' && <LockIcon />}
             {tr.uninstall.labels[row.label] ?? tr.uninstall.labelUnknown}
           </span>
           {row.requiresAdmin && <span className="tag tag-lock">{tr.review.admin}</span>}

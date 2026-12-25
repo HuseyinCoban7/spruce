@@ -55,3 +55,13 @@ test('single point renders without NaN', () => {
   expect(container.querySelectorAll('circle')).toHaveLength(1)
   expect(container.innerHTML).not.toMatch(/NaN/)
 })
+
+test('the value axis starts at zero and names round sizes up to the disk size', () => {
+  const { container } = render(<UsageChart points={GROWN_VIEW.points} thresholdBytes={THRESHOLD} />)
+  const ticks = [...container.querySelectorAll('.chart-tick')]
+  expect(ticks.map((t) => t.textContent)).toEqual(['0', '200 GB', '400 GB'])
+  // 400 of 500 GB used sits on the 400 GB grid line, well above the baseline.
+  const dot = container.querySelector('circle')!
+  const grid = [...container.querySelectorAll('.chart-grid')].at(-1)!
+  expect(Number(dot.getAttribute('cy'))).toBeCloseTo(Number(grid.getAttribute('y1')))
+})

@@ -1,5 +1,6 @@
 import { useId, type JSX } from 'react'
 import { formatBytes, formatPercent } from '../../format'
+import { LockIcon } from '../../shell/icons'
 import { tr } from '../../strings/tr'
 import { protectionView } from './protection'
 import type { ChildItem, Rest } from './types'
@@ -93,7 +94,8 @@ export function TopBars({ items, rest, parentBytes, onOpen, onExplorer, onProtec
             {prot &&
               (locked ? (
                 <span className="tb-lock">
-                  <span aria-hidden="true">{tr.item.lock}</span> <span>{prot.text}</span>
+                  <LockIcon />
+                  <span>{prot.text}</span>
                 </span>
               ) : (
                 <span className="tb-lock muted">{prot.text}</span>

@@ -9,6 +9,7 @@ import type { AppInfo } from './types'
 import type { Filter } from './screens/Apps/types'
 import Settings from './screens/Settings/Settings'
 import { Suggestions } from './screens/Suggestions/Suggestions'
+import { CloseIcon } from './shell/icons'
 import { Sidebar, type Screen } from './shell/Sidebar'
 import { useClean } from './shell/useClean'
 import { useScan } from './shell/useScan'
@@ -113,16 +114,16 @@ export default function App({ bridge = defaultBridge }: { bridge?: Bridge }) {
         {error && (
           <div className="toast error" role="alert">
             <span>{error}</span>
-            <button type="button" className="link" aria-label={tr.toast.dismiss} onClick={() => setError(null)}>
-              ✕
+            <button type="button" className="icon-btn" aria-label={tr.toast.dismiss} onClick={() => setError(null)}>
+              <CloseIcon />
             </button>
           </div>
         )}
         {notice && (
           <div className="toast info" role="status">
             <span>{notice}</span>
-            <button type="button" className="link" aria-label={tr.toast.dismiss} onClick={() => setNotice(null)}>
-              ✕
+            <button type="button" className="icon-btn" aria-label={tr.toast.dismiss} onClick={() => setNotice(null)}>
+              <CloseIcon />
             </button>
           </div>
         )}

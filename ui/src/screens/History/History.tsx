@@ -7,6 +7,7 @@ import { Segmented } from '../../components/Segmented'
 import { Skeleton } from '../../components/Skeleton'
 import { errorText } from '../../errorText'
 import { formatBytes } from '../../format'
+import { CloseIcon } from '../../shell/icons'
 import { tr } from '../../strings/tr'
 import { GrowthList } from './GrowthList'
 import type { HistoryView, Period } from './types'
@@ -64,8 +65,8 @@ export function History({ bridge = defaultBridge, onOpenFolder }: { bridge?: Bri
       {error && (
         <div className="toast error" role="alert">
           <span>{error}</span>
-          <button type="button" className="link" aria-label={tr.toast.dismiss} onClick={() => setError(null)}>
-            ✕
+          <button type="button" className="icon-btn" aria-label={tr.toast.dismiss} onClick={() => setError(null)}>
+            <CloseIcon />
           </button>
         </div>
       )}

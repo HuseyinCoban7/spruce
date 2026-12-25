@@ -256,7 +256,7 @@ export const tr = {
       Self: "Spruce kendini kaldıramaz; Windows Ayarlar > Uygulamalar'dan kaldır.",
       UserScopeElevated: 'Bu program senin hesabına kurulu; normal modda kaldır.',
     } as Record<string, string>,
-    protectedReason: (reason: string) => `Korunan geliştirici aracı: ${reason}`,
+    protectedReason: (reason: string): string => `Korunan program: ${tr.protection[reason] ?? reason}`,
     dependentsLabel: 'Bunlar bu programa bağlı:',
     protectedHint: 'Kaldırırsan ayrıca onay istenecek.',
     olderVersionHint: 'Aynı programın daha yeni bir sürümü kurulu.',
@@ -310,7 +310,7 @@ export const tr = {
     rebootPending: 'Windows yeniden başlatma bekliyor; bazı kalıntılar yeniden başlatınca kaybolabilir.',
     noLeftovers: 'Kalıntı bulunamadı.',
     groups: { Files: 'Dosya ve klasörler', Registry: 'Registry', Other: 'Kısayollar, açılış girdileri, görevler, servisler' } as Record<string, string>,
-    labels: { Certain: 'Kesin', Cache: 'Önbellek', Personal: '🔒 Kişisel', Suspicious: 'Şüpheli', Protected: 'Korunuyor' } as Record<string, string>,
+    labels: { Certain: 'Kesin', Cache: 'Önbellek', Personal: 'Kişisel', Suspicious: 'Şüpheli', Protected: 'Korunuyor' } as Record<string, string>,
     kinds: { Folder: 'klasör', File: 'dosya', RegKey: 'anahtar', RegValue: 'girdi', Shortcut: 'kısayol', Task: 'görev', Service: 'servis' } as Record<string, string>,
     reasons: {
       InstallFolder: 'Kurulum klasörü',
@@ -407,7 +407,7 @@ export const tr = {
     months: (n: number) => `${n} ay`,
     saved: 'Kaydedildi',
     protectionTitle: 'Koruma listesi',
-    protectionEmpty: 'Henüz eklediğin bir klasör yok. Disk haritasından ekleyebilirsin.',
+    protectionEmpty: 'Henüz eklediğin bir klasör yok. Disk haritasında bir klasörün üzerine gelip ekleyebilirsin.',
     remove: (path: string) => `Listeden çıkar: ${path}`,
     removeLabel: 'Listeden çıkar',
     loading: 'Yükleniyor…',
@@ -447,7 +447,6 @@ export const tr = {
   breadcrumb: { label: 'Konum' },
   item: {
     files: (n: number) => `${n.toLocaleString('tr-TR')} dosya`,
-    lock: '🔒',
     protectedContains: (reason: string) => `Korunan öğeler içeriyor: ${reason}`,
   },
   actions: {

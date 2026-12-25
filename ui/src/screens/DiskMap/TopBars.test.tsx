@@ -74,7 +74,7 @@ test('protected item shows lock and reason, has no add-protection button', () =>
   const [, windows, , tools] = rows()
 
   expect(within(windows).getByText(tr.protection.System)).toBeInTheDocument()
-  expect(within(windows).getByText(tr.item.lock)).toBeInTheDocument()
+  expect(windows.querySelector('.tb-lock .icon')).not.toBeNull()
   expect(within(windows).queryByRole('button', { name: new RegExp(tr.actions.protect) })).toBeNull()
   expect(within(windows).getByRole('button', { name: tr.actions.forItem(tr.actions.explorer, 'Windows') })).toBeInTheDocument()
 
@@ -92,13 +92,13 @@ test('exact-only System folder shows the muted folder-only note and keeps the pr
   const note = within(docsRow).getByText(tr.protection.exactSystem)
   expect(note).toHaveClass('muted')
   expect(within(docsRow).queryByText(tr.protection.System)).toBeNull()
-  expect(within(docsRow).queryByText(tr.item.lock)).toBeNull()
+  expect(docsRow.querySelector('.tb-lock .icon')).toBeNull()
   expect(docsRow).not.toHaveClass('locked')
   await user.click(within(docsRow).getByRole('button', { name: tr.actions.forItem(tr.actions.protect, 'Documents') }))
   expect(h.onProtect).toHaveBeenCalledWith(docs)
 
   expect(within(winRow).getByText(tr.protection.System)).toBeInTheDocument()
-  expect(within(winRow).getByText(tr.item.lock)).toBeInTheDocument()
+  expect(winRow.querySelector('.tb-lock .icon')).not.toBeNull()
   expect(winRow).toHaveClass('locked')
   expect(within(winRow).queryByRole('button', { name: new RegExp(tr.actions.protect) })).toBeNull()
 })

@@ -5,6 +5,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
 import { errorText } from '../../errorText'
 import { formatBytes, shortenPath } from '../../format'
+import { CloseIcon } from '../../shell/icons'
 import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
 import { AgeHistogram } from './AgeHistogram'
@@ -167,8 +168,8 @@ export default function DiskMap({
       {toast && (
         <div className={`toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'}>
           <span>{toast.text}</span>
-          <button type="button" className="link" aria-label={tr.toast.dismiss} onClick={() => setToast(null)}>
-            ✕
+          <button type="button" className="icon-btn" aria-label={tr.toast.dismiss} onClick={() => setToast(null)}>
+            <CloseIcon />
           </button>
         </div>
       )}

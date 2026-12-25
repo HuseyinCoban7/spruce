@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { trapTab } from '../../components/focusTrap'
 import { ElevateButton } from '../../components/ElevateButton'
 import { formatBytes, longDate, shortenPath } from '../../format'
+import { CloseIcon } from '../../shell/icons'
 import { tr } from '../../strings/tr'
 import { CATEGORY_ICON, reasonLine, TONE } from './meta'
 import { isSelectable, type Category, type SuggestionItem } from './types'
@@ -72,7 +73,7 @@ export function ReviewPanel({ category, items, selected, onToggle, onClose, onOp
             </p>
           </div>
           <button type="button" ref={closeRef} className="icon-btn" aria-label={tr.review.close} onClick={onClose}>
-            ✕
+            <CloseIcon />
           </button>
         </header>
 

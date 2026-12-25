@@ -14,6 +14,7 @@ namespace PcCleaner.App;
 public sealed class WebViewHost
 {
     private const string VirtualHost = "app.pccleaner.local";
+    private const string WebView2DownloadPage = "https://developer.microsoft.com/microsoft-edge/webview2/consumer/";
 
     private readonly BridgeRouter _router;
     private readonly string _userDataFolder;
@@ -63,8 +64,7 @@ public sealed class WebViewHost
         }
         catch (WebView2RuntimeNotFoundException)
         {
-            MessageBox.Show("WebView2 çalışma zamanı bulunamadı. Lütfen Microsoft Edge WebView2 Runtime'ı yükleyin.",
-                Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
+            OfferWebView2Download();
             Application.Current.Shutdown();
             return;
         }
@@ -93,6 +93,34 @@ public sealed class WebViewHost
         _router.EventEmitted += OnRouterEvent;
 
         core.Navigate(_startUrl);
+    }
+
+    /// <summary>
+    /// Part of Windows 11, but a few Windows 10 computers lack the runtime: Microsoft's download page is offered. Not from
+    /// an elevated copy, which must not start a browser with administrator rights.
+    /// </summary>
+    private static void OfferWebView2Download()
+    {
+        const string missing = "Spruce'un penceresi Microsoft Edge WebView2 Runtime ile çizilir ve bu bilgisayarda bulunamadı.";
+        if (new AppHost(null).IsElevated)
+        {
+            MessageBox.Show($"{missing}\n\nŞu adresten yükleyip Spruce'u yeniden aç:\n{WebView2DownloadPage}",
+                Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+        var answer = MessageBox.Show(
+            $"{missing}\n\nMicrosoft'un indirme sayfası açılsın mı? Yükledikten sonra Spruce'u yeniden aç.",
+            Product.Name, MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (answer != MessageBoxResult.Yes) return;
+        try
+        {
+            using var _ = System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(WebView2DownloadPage) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            MessageBox.Show($"Sayfa açılamadı. Adres:\n{WebView2DownloadPage}", Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     public void Detach()
@@ -144,6 +172,8 @@ public sealed class WebViewHost
                 return;
             }
             _closed = true;
+            await System.Windows.Threading.Dispatcher.Yield(); // the control must not be disposed inside its own event
+            DropWebView();
             MessageBox.Show("Arayüz beklenmedik şekilde kapandı. Uygulama kapatılıyor; yeniden açabilirsin.",
                 Product.Name, MessageBoxButton.OK, MessageBoxImage.Error);
             while (_router.IsDeleting) await Task.Delay(200);
@@ -152,6 +182,25 @@ public sealed class WebViewHost
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Handling a WebView2 failure failed: {ex}");
+        }
+    }
+
+    /// <summary>
+    /// Takes the dead control out of the window. Every later use of it, also by <see cref="Detach"/> when the window
+    /// closes, would throw and show the user a second, technical error.
+    /// </summary>
+    private void DropWebView()
+    {
+        if (_webView is not { } dead) return;
+        _webView = null;
+        try
+        {
+            if (dead.Parent is System.Windows.Controls.ContentControl parent) parent.Content = null;
+            dead.Dispose();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Disposing the dead WebView2 failed: {ex}");
         }
     }
 

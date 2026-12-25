@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react'
 import { ageOf, formatBytes } from '../../format'
+import { ShieldIcon } from '../../shell/icons'
 import { tr } from '../../strings/tr'
 import { isUnused, knownSize, type AppRow } from './types'
 
@@ -13,7 +14,7 @@ function sizeText(a: AppRow): string {
 function toneOf(name: string): string {
   let h = 0
   for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) % 360
-  return `hsl(${h} 48% 40%)`
+  return `hsl(${h} 48% 33%)`
 }
 
 /** The program's own icon when the host delivered one, else a coloured initial. 30 px in the list, 48 px large. */
@@ -52,11 +53,19 @@ export function AppList(props: {
             <AppIcon name={a.name} src={icons[a.id]} />
             <span className="ap-main">
               <span className="ap-name">
-                <span className="ap-title">{a.name}</span>
+                <span className="ap-title">
+                  {a.name}
+                  {a.blockedReason === 'NeedsAdmin' && !elevated && (
+                    // Most programs need it: a quiet mark, so it does not drown the tags that matter.
+                    <span className="ap-shield" title={tr.apps.tagAdmin}>
+                      <ShieldIcon />
+                      <span className="visually-hidden">{tr.apps.tagAdmin}</span>
+                    </span>
+                  )}
+                </span>
                 {a.protection && <span className="ap-tag lock">{tr.apps.tagProtected}</span>}
                 {a.olderVersion && <span className="ap-tag old">{tr.apps.tagOlder}</span>}
                 {a.kind === 'Store' && <span className="ap-tag info">{tr.apps.tagStore}</span>}
-                {a.blockedReason === 'NeedsAdmin' && !elevated && <span className="ap-tag info">{tr.apps.tagAdmin}</span>}
                 {isUnused(a, months, now) && <span className="ap-tag idle">{tr.apps.tagUnused(months)}</span>}
               </span>
               <span className="ap-sub">

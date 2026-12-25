@@ -481,3 +481,12 @@ test('a running scan can be stopped; a stopped one offers a new scan', async () 
   await user.click(within(hero()).getByRole('button', { name: tr.suggestions.rescan }))
   expect(onRescan).toHaveBeenCalledOnce()
 })
+
+test('the schedule offer comes after the cleaning summary and the categories', async () => {
+  setup({ 'schedule.get': () => ({ offerVisible: true }) })
+  const offer = await screen.findByText(tr.schedule.offerTitle)
+  const hero = await screen.findByRole('region', { name: tr.suggestions.heroLabel })
+  const categories = await screen.findByRole('region', { name: tr.suggestions.categoriesLabel })
+  expect(hero.compareDocumentPosition(offer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(categories.compareDocumentPosition(offer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})

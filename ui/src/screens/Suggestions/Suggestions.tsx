@@ -5,7 +5,7 @@ import { EmptyState } from '../../components/EmptyState'
 import { PageHeader } from '../../components/PageHeader'
 import { errorText } from '../../errorText'
 import { formatBytes, shortenPath } from '../../format'
-import { AlertIcon, TrashIcon } from '../../shell/icons'
+import { AlertIcon, CloseIcon, TrashIcon } from '../../shell/icons'
 import type { CleanApi } from '../../shell/useClean'
 import type { ScanState } from '../../shell/useScan'
 import { tr } from '../../strings/tr'
@@ -250,8 +250,6 @@ export function Suggestions({ bridge, scan, clean, onRescan, onCancelScan, onEle
       <p className="visually-hidden" role="status">
         {statusText}
       </p>
-      <ScheduleOffer bridge={bridge} />
-
       {busy && (
         <p className="note busy">
           <span className="pulse" aria-hidden="true" />
@@ -262,8 +260,8 @@ export function Suggestions({ bridge, scan, clean, onRescan, onCancelScan, onEle
       {notice && (
         <div className={`toast ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
           <span>{notice.text}</span>
-          <button type="button" className="link" aria-label={tr.toast.dismiss} onClick={() => setNotice(null)}>
-            ✕
+          <button type="button" className="icon-btn" aria-label={tr.toast.dismiss} onClick={() => setNotice(null)}>
+            <CloseIcon />
           </button>
         </div>
       )}
@@ -445,6 +443,9 @@ export function Suggestions({ bridge, scan, clean, onRescan, onCancelScan, onEle
           </section>
         </>
       )}
+
+      {/* After the main content: a one-time offer must not push the summary down. */}
+      <ScheduleOffer bridge={bridge} />
 
       {view !== 'clean' && phase === 'scanning' && scan.fallback && <p className="note warn">{tr.scan.fallbackStarted}</p>}
       {view !== 'clean' && phase === 'done' && done && done.skippedCount > 0 && (
